@@ -6,7 +6,7 @@ use crate::commands::{self, Command, Menu};
 use crate::theme::Palette;
 use crate::ui_tabs::tab_id;
 use crate::widgets::{Entry, entry, entry_width, line};
-use eframe::egui::{self, Id, Key, LayerId, Modifiers, Popup, PopupAnchor, PopupKind, Pos2, Ui};
+use eframe::egui::{self, EventFilter, Id, Key, LayerId, Modifiers, Popup, PopupAnchor, PopupKind, Pos2, Ui};
 
 const ROW: f32 = 30.0;
 
@@ -117,6 +117,14 @@ fn entries(
             if menu.focus_first && !ui.is_sizing_pass() {
                 menu.focus_first = false;
                 response.request_focus();
+            }
+            if response.has_focus() {
+                // Tab closes the menu, so egui does not go on to another widget with it.
+                let tab = EventFilter {
+                    tab: true,
+                    ..EventFilter::default()
+                };
+                ui.memory_mut(|m| m.set_focus_lock_filter(response.id, tab));
             }
             if response.clicked() {
                 run = Some(*command);

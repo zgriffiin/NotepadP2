@@ -44,18 +44,20 @@ pub const COMMANDS: &[Command] = &[
         when: |app| !app.others().is_empty(),
         menu: Menu::Tab,
         run: |app, _| {
-            let closed = app.others();
+            let before = app.closed.len();
             // From the last, so they come back in their order.
-            for id in closed.iter().rev() {
-                app.close_tab(*id);
+            for id in app.others().into_iter().rev() {
+                app.close_tab(id);
             }
-            app.tell(
-                match closed.len() {
-                    1 => "1 tab closed. To reopen it, press Ctrl+Shift+T.".to_owned(),
-                    n => format!("{n} tabs closed. To reopen them one at a time, press Ctrl+Shift+T."),
-                },
-                false,
-            );
+            // An empty note does not come back, so it does not count.
+            match app.closed.len() - before {
+                0 => {}
+                1 => app.tell("1 tab closed. To reopen it, press Ctrl+Shift+T.", false),
+                n => app.tell(
+                    format!("{n} tabs closed. To reopen them one at a time, press Ctrl+Shift+T."),
+                    false,
+                ),
+            }
         },
         ..BASE
     },

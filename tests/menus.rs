@@ -157,6 +157,7 @@ fn shortcuts_make_way_for_what_is_open_in_front() {
 #[test]
 fn closed_tabs_come_back_in_their_order() {
     let mut app = notes(&["one", "two", "three", "four"]);
+    app.ctrl(Key::N);
     app.right_click("four");
     app.click("Close other tabs");
     assert!(app.sees("3 tabs closed. To reopen them one at a time, press Ctrl+Shift+T."));
@@ -188,10 +189,15 @@ fn a_menu_makes_way_for_the_text() {
     app.type_text("x");
     assert_eq!(app.text(), "x");
 
-    app.right_click_at(text + vec2(300.0, 300.0));
-    app.press(Key::ArrowDown);
-    app.press(Key::Tab);
-    assert!(app.menu().is_empty(), "the Tab key closes it");
-    assert_eq!(app.focused().as_deref(), Some("Text"));
+    // The Tab key closes it, from the first entry and from the last.
+    for (key, entry) in [(Key::ArrowDown, "Paste"), (Key::ArrowUp, "Select all")] {
+        app.press_with(Modifiers::SHIFT, Key::F10);
+        while app.focused().as_deref() != Some(entry) {
+            app.press(key);
+        }
+        app.press(Key::Tab);
+        assert!(app.menu().is_empty(), "{entry}");
+        assert_eq!(app.focused().as_deref(), Some("Text"), "{entry}");
+    }
     assert_eq!(app.text(), "x");
 }

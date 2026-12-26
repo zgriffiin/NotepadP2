@@ -133,7 +133,7 @@ impl App {
                 if is_there {
                     at
                 } else {
-                    start.saturating_add((all - size).max(0) / 2)
+                    start.saturating_add(all.saturating_sub(size).max(0) / 2)
                 }
             };
             place = Place {

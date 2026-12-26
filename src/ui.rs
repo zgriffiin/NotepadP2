@@ -7,8 +7,7 @@ use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
 use crate::{commands, ui_commands, ui_go_to_line, ui_menu, ui_settings, ui_tabs};
 use eframe::egui::{
-    self, Align2, CornerRadius, Frame, Id, Key, Margin, Modifiers, Response, RichText, Stroke, Ui, ViewportCommand,
-    vec2,
+    self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
 };
 
 /// How long a message that is not a problem stays, in seconds.
@@ -32,7 +31,7 @@ impl eframe::App for App {
         // Escape dismisses a problem once nothing else is open that it closes.
         if self.message.as_ref().is_some_and(|m| m.is_problem)
             && !self.dialog_open()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && ctx.input(|i| i.key_pressed(Key::Escape))
         {
             self.message = None;
         }
@@ -117,6 +116,8 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
         });
     if close {
         app.message = None;
+        // This frame still shows it.
+        ctx.request_repaint();
     } else if !message.is_problem {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
     }
