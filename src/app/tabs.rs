@@ -59,8 +59,9 @@ impl Tab {
             let name = path.file_name().unwrap_or(path.as_os_str());
             return name.to_string_lossy().into_owned();
         }
-        let mut lines = self.doc.text().lines().take(50);
-        let line = lines.find_map(|line| {
+        // `lines()` would read a very long line to its end.
+        let text = self.doc.text();
+        let line = (0..text.len_lines().min(50)).map(|i| text.line(i)).find_map(|line| {
             let start: String = line.chars().take(TITLE * 2).collect();
             let start = start.trim_start_matches(|c: char| c.is_whitespace() || "#*->".contains(c));
             let title: String = start.trim_end().chars().take(TITLE).collect();

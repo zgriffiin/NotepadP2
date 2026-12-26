@@ -4,7 +4,7 @@ use crate::app::{App, Front};
 use crate::commands::{BASE, CTRL, Command, key};
 use crate::doc::{Document, Selection};
 use crate::theme::{self, Palette};
-use crate::widgets::in_front;
+use crate::widgets::{in_front, says_itself};
 use eframe::egui::{self, FontId, Key, Modifiers, RichText, TextEdit, Ui, WidgetInfo};
 
 const LABEL: &str = "Go to line";
@@ -59,7 +59,13 @@ fn contents(ui: &mut Ui, state: &mut GoToLine, doc: &Document, p: &Palette) -> O
     });
     field.request_focus();
     let lines = doc.text().len_lines();
-    let line = state.typed.trim().parse::<usize>().ok().filter(|n| *n > 0);
+    let line = state
+        .typed
+        .replace(',', "")
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0);
     if field.changed() {
         state.wrong = false;
     }
@@ -69,7 +75,10 @@ fn contents(ui: &mut Ui, state: &mut GoToLine, doc: &Document, p: &Palette) -> O
     } else {
         (place(doc), p.text_weak)
     };
-    ui.label(RichText::new(note).size(12.0).color(color));
+    let note = ui.label(RichText::new(note).size(12.0).color(color));
+    if state.wrong {
+        says_itself(&note);
+    }
     line.filter(|_| enter).map(|n| n.min(lines) - 1)
 }
 

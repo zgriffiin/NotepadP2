@@ -35,6 +35,8 @@ pub struct App {
     pub(crate) front: Option<Front>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) window: WindowPlace,
+    /// The title the window has.
+    pub(crate) window_title: String,
     /// Shows a file in Windows Explorer. Tests put their own in place.
     pub explorer: fn(&Path),
     pub(crate) message: Option<Message>,
@@ -74,6 +76,7 @@ impl App {
             front: None,
             menu: None,
             window: WindowPlace::default(),
+            window_title: String::new(),
             explorer: arrange::show_in_explorer,
             message: None,
             closed: Vec::new(),
@@ -139,13 +142,13 @@ impl App {
     }
 
     /// Runs a command whose shortcut was pressed. What is open in front makes room for it, but
-    /// a command that only changes a setting, such as the text size, leaves it open.
+    /// a command for how the app looks, such as the text size, leaves it open.
     pub(crate) fn run_shortcut(&mut self, command: &Command, ctx: &egui::Context) {
         self.menu = None;
-        let settings = self.settings.clone();
         let front = self.front.as_ref().map(discriminant);
         (command.run)(self, ctx);
-        if self.settings == settings && self.front.as_ref().map(discriminant) == front {
+        let changes_look = look::COMMANDS.iter().any(|c| c.name == command.name);
+        if !changes_look && self.front.as_ref().map(discriminant) == front {
             self.front = None;
         }
     }

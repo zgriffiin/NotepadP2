@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::commands::{self, Command, Menu};
 use crate::theme::Palette;
+use crate::ui_tabs::tab_id;
 use crate::widgets::{Entry, entry, entry_width, line};
 use eframe::egui::{self, Id, Key, LayerId, Modifiers, Popup, PopupAnchor, PopupKind, Pos2, Ui};
 
@@ -13,6 +14,9 @@ const ROW: f32 = 30.0;
 pub struct OpenMenu {
     kind: Menu,
     at: Pos2,
+    /// The tab it was opened for. When another comes in view, the menu closes.
+    tab: u64,
+    by_key: bool,
     /// True until the first entry has the keyboard, for a menu opened from the keyboard.
     focus_first: bool,
 }
@@ -22,24 +26,33 @@ pub fn key_pressed(ui: &Ui) -> bool {
     ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Menu) || i.consume_key(Modifiers::SHIFT, Key::F10))
 }
 
+/// The text takes the keyboard when nothing has it.
+fn drop_focus(ctx: &egui::Context) {
+    ctx.memory_mut(|m| {
+        if let Some(focused) = m.focused() {
+            m.surrender_focus(focused);
+        }
+    });
+}
+
 impl App {
     pub(crate) fn open_menu(&mut self, ctx: &egui::Context, kind: Menu, at: Pos2, by_key: bool) {
         // Without this, the arrow keys go to the text and not to the menu.
-        ctx.memory_mut(|m| {
-            if let Some(focused) = m.focused() {
-                m.surrender_focus(focused);
-            }
-        });
+        drop_focus(ctx);
         self.menu = Some(OpenMenu {
             kind,
             at,
+            tab: self.tab().id,
+            by_key,
             focus_first: by_key,
         });
     }
 }
 
 pub fn menu(app: &mut App, ctx: &egui::Context, p: &Palette) {
-    let Some(mut menu) = app.menu.take() else { return };
+    let Some(mut menu) = app.menu.take().filter(|m| m.tab == app.tab().id) else {
+        return;
+    };
     let groups: Vec<Vec<&'static Command>> = commands::groups()
         .map(|group| group.iter().filter(|c| c.menu == menu.kind && (c.when)(app)).collect())
         .filter(|group: &Vec<_>| !group.is_empty())
@@ -51,11 +64,23 @@ pub fn menu(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let id = Id::unique(("menu", menu.kind == Menu::Tab));
     let mut open = true;
     let mut run = None;
-    Popup::new(id, ctx.clone(), PopupAnchor::Position(menu.at), LayerId::background())
+    let popup = Popup::new(id, ctx.clone(), PopupAnchor::Position(menu.at), LayerId::background())
         .kind(PopupKind::Menu)
         .layout(egui::Layout::top_down_justified(egui::Align::Min))
         .open_bool(&mut open)
         .show(|ui| run = entries(app, ui, &groups, &mut menu, p));
+    // Escape goes back to the tab whose menu it was, and Tab back to the text.
+    let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+    if ctx.input(|i| i.key_pressed(Key::Tab)) {
+        open = false;
+        app.later(|_, ctx| drop_focus(ctx));
+    } else if escape && menu.by_key && menu.kind == Menu::Tab {
+        app.later(move |_, ctx| ctx.memory_mut(|m| m.request_focus(tab_id(menu.tab))));
+    }
+    // A press beside the menu closes it, also when a drag starts there.
+    let pressed = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
+    let inside = |pos| popup.as_ref().is_some_and(|p| p.response.rect.contains(pos));
+    open &= pressed.is_none_or(inside);
     match run {
         Some(command) => app.later(move |app, ctx| (command.run)(app, ctx)),
         None if open => app.menu = Some(menu),

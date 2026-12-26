@@ -112,6 +112,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
     v.selection.bg_fill = p.accent.gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.hyperlink_color = p.accent;
+    v.weak_text_color = Some(p.text_weak);
 
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.surface;

@@ -44,15 +44,15 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
-        name: "Move tabs to the top",
-        words: "bar position",
+        name: "Show tabs at the top",
+        words: "move bar position",
         when: |app| app.settings.tabs_at == TabsAt::Right,
         run: |app, _| app.change_settings(|s| s.tabs_at = TabsAt::Top),
         ..BASE
     },
     Command {
-        name: "Move tabs to the right",
-        words: "bar position side",
+        name: "Show tabs on the right",
+        words: "move bar position side",
         when: |app| app.settings.tabs_at == TabsAt::Top,
         run: |app, _| app.change_settings(|s| s.tabs_at = TabsAt::Right),
         ..BASE

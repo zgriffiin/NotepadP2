@@ -4,10 +4,11 @@ use crate::app::App;
 use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
-use crate::widgets::{Kind, button};
+use crate::widgets::{Kind, button, says_itself};
 use crate::{commands, ui_commands, ui_go_to_line, ui_menu, ui_settings, ui_tabs};
 use eframe::egui::{
-    self, Align2, CornerRadius, Frame, Id, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
+    self, Align2, CornerRadius, Frame, Id, Key, Margin, Modifiers, Response, RichText, Stroke, Ui, ViewportCommand,
+    vec2,
 };
 
 /// How long a message that is not a problem stays, in seconds.
@@ -28,6 +29,13 @@ impl eframe::App for App {
         self.finish_file_work();
         self.keep_window_place(ctx);
         commands::shortcuts(self, ctx);
+        // Escape dismisses a problem once nothing else is open that it closes.
+        if self.message.as_ref().is_some_and(|m| m.is_problem)
+            && !self.dialog_open()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.message = None;
+        }
         let zoom = ctx.input(|i| i.zoom_delta());
         if zoom != 1.0 {
             self.zoom_by(zoom);
@@ -60,7 +68,11 @@ impl eframe::App for App {
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());
-        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        // Each command to the window asks for another frame, so it is sent only when needed.
+        if self.window_title != title {
+            self.window_title.clone_from(&title);
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
     }
 }
 
@@ -98,9 +110,7 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                     let text = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), widest, egui::TextStyle::Body);
                     ui.horizontal(|ui| {
                         let label = ui.label(text);
-                        // A screen reader says it without going there.
-                        ui.ctx()
-                            .accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                        says_itself(&label);
                         close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });

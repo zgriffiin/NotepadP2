@@ -126,7 +126,19 @@ impl App {
         if place.maximized
             && let Some(before) = self.settings.window
         {
+            // It can be maximized on another screen than before. It goes back to its place there.
+            let within = |at: i32, size: i32, start: i32, all: i32| {
+                let middle = at.saturating_add(size / 2);
+                let is_there = (start..start.saturating_add(all)).contains(&middle);
+                if is_there {
+                    at
+                } else {
+                    start.saturating_add((all - size).max(0) / 2)
+                }
+            };
             place = Place {
+                x: within(before.x, before.width, place.x, place.width),
+                y: within(before.y, before.height, place.y, place.height),
                 maximized: true,
                 ..before
             };

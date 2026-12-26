@@ -97,14 +97,14 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
         (pressed(Key::ArrowDown), pressed(Key::ArrowUp), pressed(Key::Enter))
     });
     let field = TextEdit::singleline(&mut state.typed)
-        .hint_text(RichText::new("What do you want to do?").color(p.text_weak))
+        .hint_text(RichText::new("Find a command or an open tab").color(p.text_weak))
         .font(FontId::proportional(16.0))
         .frame(Frame::new().inner_margin(Margin::symmetric(8, 6)))
         .desired_width(f32::INFINITY);
     let field = ui.add(field);
     field.widget_info(|| {
         let mut info = WidgetInfo::text_edit(true, &state.typed, &state.typed, "");
-        info.label = Some("Find a command".into());
+        info.label = Some("Find a command or an open tab".into());
         info
     });
     field.request_focus();

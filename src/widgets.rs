@@ -192,6 +192,12 @@ pub fn line(ui: &mut Ui, p: &Palette) {
     );
 }
 
+/// Makes a screen reader say this text when it appears, without the user going there.
+pub fn says_itself(text: &Response) {
+    text.ctx
+        .accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
+}
+
 /// Shows what is open in front of the text, over a light veil. Returns what `contents` returns,
 /// and true when a click beside it or Escape closes it.
 pub fn in_front<R>(

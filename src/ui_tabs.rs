@@ -82,8 +82,10 @@ fn edge(app: &mut App, ui: &Ui, bar: Rect, width: f32, widest: f32, p: &Palette)
         ui.painter()
             .vline(bar.left() + 1.0, bar.y_range(), Stroke::new(2.0, p.accent));
     }
-    if let Some(pos) = response.interact_pointer_pos().filter(|_| response.dragged()) {
-        app.settings.tabs_width = (bar.right() - pos.x).clamp(NARROWEST_BAR, widest);
+    // A click on the edge does not change the width.
+    let moves = response.dragged() && ui.input(|i| i.pointer.is_decidedly_dragging());
+    if let Some(pos) = response.interact_pointer_pos().filter(|_| moves) {
+        app.settings.tabs_width = (bar.right() - pos.x + grip.width() / 2.0).clamp(NARROWEST_BAR, widest);
     }
     if response.drag_stopped() {
         app.change_settings(|_| {});
@@ -205,7 +207,9 @@ impl<'a> List<'a> {
 
     fn show(&self, app: &mut App, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-        let place = (self.shown, app.active, self.across);
+        // Also when it gets the keyboard, because the list can be scrolled away from it.
+        let has_keys = ui.memory(|m| m.has_focus(tab_id(self.shown)));
+        let place = (self.shown, app.active, self.across, has_keys);
         let reveal = ui.data_mut(|d| {
             let before = d.get_temp_mut_or_default::<Option<_>>(Id::unique("tab-in-view"));
             before.replace(place) != Some(place)

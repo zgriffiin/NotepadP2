@@ -70,6 +70,18 @@ pub fn start_in(data: Option<PathBuf>, files: Vec<PathBuf>) -> TestApp {
     app
 }
 
+/// Notes with these texts, the last in view.
+pub fn notes(texts: &[&str]) -> TestApp {
+    let mut app = start();
+    for (index, text) in texts.iter().enumerate() {
+        if index > 0 {
+            app.ctrl(Key::N);
+        }
+        app.type_text(text);
+    }
+    app
+}
+
 /// Titles of notes as the owner has them: many, and long.
 const NOTES: [&str; 9] = [
     "Permit review meeting, questions for the building department",
@@ -168,6 +180,27 @@ impl TestApp {
     pub fn labels(&self) -> Vec<String> {
         let nodes = self.harness.root().children_recursive();
         nodes.filter_map(|n| n.accesskit_node().label().or(n.value())).collect()
+    }
+
+    /// Where what has this label is.
+    pub fn rect(&self, label: &str) -> egui::Rect {
+        self.harness.get_by_label(label).rect()
+    }
+
+    /// The name of what has the keyboard.
+    pub fn focused(&self) -> Option<String> {
+        let nodes = self.harness.root().children_recursive();
+        nodes
+            .filter(|n| n.is_focused())
+            .find_map(|n| n.accesskit_node().label())
+    }
+
+    /// The commands on screen: the entries of the menu or of the commands box that is open.
+    pub fn menu(&self) -> Vec<String> {
+        let known: Vec<&str> = notepadp2::commands::all().map(|c| c.name).collect();
+        let buttons = self.harness.query_all_by_role(egui::accesskit::Role::Button);
+        let names = buttons.filter_map(|n| n.accesskit_node().label());
+        names.filter(|l| known.contains(&l.as_str())).collect()
     }
 
     pub fn sees(&self, label: &str) -> bool {

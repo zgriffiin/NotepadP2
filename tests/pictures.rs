@@ -34,7 +34,7 @@ fn pictures() {
     app.picture("commands-dark");
     app.press(Key::Escape);
     app.command("Use the light theme");
-    app.command("Move tabs to the top");
+    app.command("Show tabs at the top");
     app.picture("top");
 }
 
@@ -47,14 +47,14 @@ fn look() {
         app.command(&format!("Use the {theme} theme"));
         let mut picture = |app: &mut TestApp, name: &str| app.picture(&format!("look-{name}-{theme}"));
         states(&mut app, "right", &mut picture);
-        app.command("Move tabs to the top");
+        app.command("Show tabs at the top");
         states(&mut app, "top", &mut picture);
         for (scale, name) in [(1.5, "top-150"), (2.0, "top-200")] {
             app.harness.set_pixels_per_point(scale);
             app.settle();
             picture(&mut app, name);
         }
-        app.command("Move tabs to the right");
+        app.command("Show tabs on the right");
         app.harness.set_size(vec2(480.0, 320.0));
         for (open, name) in [
             (None, "narrow"),
@@ -71,7 +71,7 @@ fn look() {
         app.press(Key::Escape);
         app.ctrl(Key::W);
         picture(&mut app, "narrow-message");
-        app.command("Move tabs to the top");
+        app.command("Show tabs at the top");
         picture(&mut app, "narrow-top");
     }
 }

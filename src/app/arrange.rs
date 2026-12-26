@@ -3,7 +3,7 @@
 use super::App;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, Menu, key};
 use crate::ui_tabs::tab_id;
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers};
 use std::path::Path;
 
 pub const COMMANDS: &[Command] = &[
@@ -41,12 +41,21 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Close other tabs",
         words: "all",
-        when: |app| app.others().next().is_some(),
+        when: |app| !app.others().is_empty(),
         menu: Menu::Tab,
         run: |app, _| {
-            for id in app.others().collect::<Vec<_>>() {
-                app.close_tab(id);
+            let closed = app.others();
+            // From the last, so they come back in their order.
+            for id in closed.iter().rev() {
+                app.close_tab(*id);
             }
+            app.tell(
+                match closed.len() {
+                    1 => "1 tab closed. To reopen it, press Ctrl+Shift+T.".to_owned(),
+                    n => format!("{n} tabs closed. To reopen them one at a time, press Ctrl+Shift+T."),
+                },
+                false,
+            );
         },
         ..BASE
     },
@@ -63,7 +72,7 @@ pub const COMMANDS: &[Command] = &[
         ..BASE
     },
     Command {
-        name: "Show in Explorer",
+        name: "Show in File Explorer",
         words: "file folder open location",
         when: |app| app.tab().path.is_some(),
         menu: Menu::Tab,
@@ -95,15 +104,8 @@ pub const COMMANDS: &[Command] = &[
         keys: &[key(Modifiers::NONE, Key::F6)],
         words: "focus keyboard buttons",
         when: ALWAYS,
-        run: |app, ctx| {
-            // From the tab bar, it goes back to the text, which takes the keyboard when
-            // nothing else has it.
-            let tab = tab_id(app.tab().id);
-            ctx.memory_mut(|m| match m.focused() {
-                Some(id) if id == tab => m.surrender_focus(id),
-                _ => m.request_focus(tab),
-            });
-        },
+        // One frame later, because what was open in front keeps the keyboard until then.
+        run: |app, _| app.later(App::go_to_tab_bar),
         ..BASE
     },
 ];
@@ -115,12 +117,9 @@ impl App {
     }
 
     /// The tabs that "Close other tabs" closes.
-    fn others(&self) -> impl Iterator<Item = u64> {
-        let shown = self.tab().id;
-        self.tabs
-            .iter()
-            .filter(move |t| t.id != shown && !t.pinned)
-            .map(|t| t.id)
+    fn others(&self) -> Vec<u64> {
+        let others = self.tabs.iter().filter(|t| t.id != self.tab().id && !t.pinned);
+        others.map(|t| t.id).collect()
     }
 
     /// Pins or unpins the tab in view, and puts it at the end or the start of its new group.
@@ -133,14 +132,22 @@ impl App {
 
     /// Closes a tab, unless it is pinned.
     pub(crate) fn close_unless_pinned(&mut self, id: u64) {
-        if self.tabs.iter().any(|t| t.id == id && t.pinned) {
-            self.tell(
-                "This tab is pinned. To close it, right-click it and select Close pinned tab.",
-                false,
-            );
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id && t.pinned) {
+            let how = "To close it, right-click it and select Close pinned tab.";
+            self.tell(format!("“{}” is pinned. {how}", tab.title()), false);
         } else {
             self.close_tab(id);
         }
+    }
+
+    /// Goes to the tab in view, or from there back to the text, which takes the keyboard when
+    /// nothing else has it.
+    fn go_to_tab_bar(&mut self, ctx: &egui::Context) {
+        let tab = tab_id(self.tab().id);
+        ctx.memory_mut(|m| match m.focused() {
+            Some(id) if id == tab => m.surrender_focus(id),
+            _ => m.request_focus(tab),
+        });
     }
 
     /// Puts a tab before the tab that is at `to` now. Pinned tabs stay before the others.
@@ -184,5 +191,8 @@ pub fn show_in_explorer(path: &Path) {
     use std::os::windows::process::CommandExt;
     // A path cannot contain a quotation mark. Explorer reads its command line in its own way.
     let select = format!("/select,\"{}\"", path.display());
-    let _ = std::process::Command::new("explorer.exe").raw_arg(select).spawn();
+    // By its whole path, so no other explorer.exe can run in its place.
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let explorer = Path::new(&windows).join("explorer.exe");
+    let _ = std::process::Command::new(explorer).raw_arg(select).spawn();
 }
