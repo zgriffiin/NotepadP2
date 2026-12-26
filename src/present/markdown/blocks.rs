@@ -22,6 +22,11 @@ impl Container {
         self.sign == b'>'
     }
 
+    /// The number and the sign after it, as in `1.` or `1)`.
+    pub fn number(self) -> String {
+        format!("{}{}", self.number, char::from(self.sign))
+    }
+
     pub fn is_numbered(self) -> bool {
         matches!(self.sign, b'.' | b')')
     }

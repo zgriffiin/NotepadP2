@@ -4,7 +4,7 @@ use super::{Cx, View};
 use crate::doc::{Document, Kind, Selection};
 use crate::edits;
 use crate::present::{Action, Look};
-use eframe::egui::{Event, EventFilter, Id, ImeEvent, Key, Modifiers, Pos2, Rect, Response, Ui, pos2};
+use eframe::egui::{Context, Event, EventFilter, Id, ImeEvent, Key, Modifiers, Pos2, Rect, Response, Ui, pos2};
 use std::ops::Range;
 
 const KEPT_KEYS: EventFilter = EventFilter {
@@ -161,11 +161,8 @@ impl View {
                 self.put(doc, doc.selection().range(), text, kind);
             }
             Event::Paste(text) => self.put(doc, doc.selection().range(), text, Kind::Whole),
-            Event::Copy => self.copy(ui, doc),
-            Event::Cut => {
-                self.copy(ui, doc);
-                self.put(doc, edits::selected_or_line(doc), "", Kind::Whole);
-            }
+            Event::Copy => self.copy(ui.ctx(), doc),
+            Event::Cut => self.cut(ui.ctx(), doc),
             Event::Key {
                 key,
                 pressed: true,
@@ -192,10 +189,18 @@ impl View {
         }
     }
 
-    fn copy(&mut self, ui: &Ui, doc: &Document) {
+    /// Copies the selection, or the line when nothing is selected, and deletes it.
+    pub fn cut(&mut self, ctx: &Context, doc: &mut Document) {
+        self.copy(ctx, doc);
+        self.put(doc, edits::selected_or_line(doc), "", Kind::Whole);
+        self.reveal = true;
+    }
+
+    /// Copies the selection, or the line when nothing is selected.
+    pub fn copy(&mut self, ctx: &Context, doc: &Document) {
         let range = edits::selected_or_line(doc);
         let text = self.presenter.copied(doc, range.clone());
-        edits::copy(ui.ctx(), &text.unwrap_or_else(|| doc.slice(range)));
+        edits::copy(ctx, &text.unwrap_or_else(|| doc.slice(range)));
     }
 
     /// Moves the caret for a key that does that, and selects on the way when Shift is held.
@@ -232,7 +237,7 @@ impl View {
             Key::ArrowRight if command => self.word_beside(cx, from, true),
             Key::ArrowLeft => self.char_before(cx, from),
             Key::ArrowRight => self.char_after(cx, from),
-            Key::ArrowUp | Key::ArrowDown if command => return None,
+            Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown if command => return None,
             Key::ArrowUp => self.row_beside(cx, from, false),
             Key::ArrowDown => self.row_beside(cx, from, true),
             Key::PageUp => self.page_beside(cx, from, false),

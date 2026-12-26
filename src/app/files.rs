@@ -2,7 +2,7 @@
 //! at the start of a frame.
 
 use super::App;
-use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
+use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::files::{self, Loaded};
 use crate::fsutil::same_path;
 use crate::present::Kind;
@@ -75,18 +75,21 @@ pub const COMMANDS: &[Command] = &[
         keys: &[key(CTRL, Key::O)],
         when: ALWAYS,
         run: |app, _| app.ask_open(),
+        ..BASE
     },
     Command {
         name: "Save",
         keys: &[key(CTRL, Key::S)],
         when: ALWAYS,
         run: |app, _| app.save(false),
+        ..BASE
     },
     Command {
         name: "Save as…",
         keys: &[key(CTRL_SHIFT, Key::S)],
         when: ALWAYS,
         run: |app, _| app.save(true),
+        ..BASE
     },
 ];
 

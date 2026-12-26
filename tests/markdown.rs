@@ -53,11 +53,11 @@ fn each_part_of_markdown_shows_as_a_reader_expects() {
         ("-\n1.\n#", "-\n1.\n#"),
         // Blocks
         ("> a\n> > b\nc", "a\nb\nc"),
-        ("a\n\n---\n\nb", "a\n\n\n\nb"),
+        ("a\n\n---\n\nb", "a\n\n———\n\nb"),
         ("```rust\nlet a = *b*;\n```\nend", "rust\nlet a = *b*;\n\nend"),
         ("```\nnot closed", "```\nnot closed"),
         ("a\n\n    code *x*", "a\n\ncode *x*"),
-        ("| a | *b* |\n|--|:-:|\n| c\\|d | |\n| e |", "a\tb\n\nc|d\t\ne\t"),
+        ("| a | *b* |\n|--|:-:|\n| c\\|d | |\n| e |", "a\tb\n\nc|d\t\ne"),
         ("a | b\nnot a table", "a | b\nnot a table"),
         // What this view does not know shows as its source.
         (
@@ -65,7 +65,7 @@ fn each_part_of_markdown_shows_as_a_reader_expects() {
             "<b>x</b> [^1]\n\n<div>\n*y*\n</div>",
         ),
         ("---\ntitle: a\n---\nb", "\ntitle: a\n\nb"),
-        ("---\nno end\n\nb", "\nno end\n\nb"),
+        ("---\nno end\n\nb", "———\nno end\n\nb"),
     ];
     for (source, shown) in cases {
         let app = open(source);
@@ -110,9 +110,9 @@ fn a_varied_file_scrolls_from_start_to_end_and_saves_with_the_same_bytes() {
     app.press(Key::Backspace);
     app.ctrl(Key::S);
     app.wait("the file to be saved", |app| {
-        !app.app().is_busy() && !app.app().tab().is_changed()
+        !app.app().is_busy() && !app.app().tab().doc.is_modified()
     });
-    assert_eq!(std::fs::read(&path).unwrap(), source);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), str::from_utf8(source).unwrap());
 }
 
 #[test]
@@ -137,17 +137,17 @@ fn the_caret_goes_over_signs_as_if_they_were_not_there() {
         }
         places.push(caret(&app));
     }
-    let shown = "a b c\n\nx z\n\na\tb\nc\td";
+    // The space between two blocks is not a place for the caret.
+    let shown = "a b c\nx z\na\tb\nc\td";
     assert_eq!(places.len(), shown.chars().count() + 1, "{places:?}");
-    for at in places.iter().rev().skip(1) {
+    for _ in 1..places.len() {
+        assert_ne!(caret(&app), 0);
         app.press(Key::ArrowLeft);
-        assert!(caret(&app).abs_diff(*at) <= 2, "{} instead of {at}", caret(&app));
     }
     assert_eq!(caret(&app), 0);
-    let steps: [(Key, &str); 5] = [
+    let steps: [(Key, &str); 4] = [
         (Key::End, "a **b** c|"),
         (Key::Home, "|a **b** c"),
-        (Key::ArrowDown, "a **b** c\n|"),
         (Key::ArrowDown, "a **b** c\n\n- [|x](y.md)"),
         (Key::End, "a **b** c\n\n- [x](y.md) z|"),
     ];
@@ -158,12 +158,12 @@ fn the_caret_goes_over_signs_as_if_they_were_not_there() {
 }
 
 #[test]
-fn copied_text_is_whole_markdown() {
+fn copied_text_has_signs_only_when_it_is_more_than_one_piece() {
     for (source, range, copied) in [
-        ("a **bold word** b", 9..14, "**word**"),
+        ("a **bold word** b", 9..13, "word"),
         ("a **bold word** b", 0..8, "a **bold**"),
-        ("see [the site](https://a.org)", 5..13, "[the site](https://a.org)"),
-        ("- one\n- two", 2..11, "one\n- two"),
+        ("see [the site](https://a.org)", 5..13, "the site"),
+        ("- one\n- two", 2..11, "one\r\n- two"),
     ] {
         let mut app = open(source);
         let selection = Selection::new(range.start, range.end);

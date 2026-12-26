@@ -45,7 +45,7 @@ fn the_tabs_move_to_the_top_and_stay_there() {
     let place = |app: &common::TestApp| app.harness.get_by_label("New note (Ctrl+N)").rect().min;
     let mut app = start_in(Some(data.clone()), Vec::new());
     assert!(place(&app).x > 800.0, "the bar starts on the right");
-    app.command("Move tabs to the top");
+    app.command("Show tabs at the top");
     let text = app.harness.get_by_label("Text").rect();
     assert!(
         text.top() > 30.0 && text.width() > 1000.0,

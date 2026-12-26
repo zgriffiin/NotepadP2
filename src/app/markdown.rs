@@ -1,7 +1,7 @@
 //! Commands for Markdown: how the text looks, and links.
 
-use super::{App, Tab};
-use crate::commands::{CTRL, CTRL_SHIFT, Command, key};
+use super::{App, Front, Tab};
+use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, Menu, key};
 use crate::present::{Format, Kind, Plain};
 use crate::ui_link::LinkBox;
 use eframe::egui::{Key, Modifiers};
@@ -12,101 +12,154 @@ use std::path::{Path, PathBuf};
 /// starts a program.
 const DOCUMENTS: &str = " pdf docx xlsx pptx doc xls ppt png jpg jpeg gif webp bmp svg ";
 
-const EDITING: fn(&App) -> bool = |app| app.tab().is_formatted() && app.link_box.is_none();
+const FORMATTED: fn(&App) -> bool = |app| app.tab().is_formatted();
 
-const fn format(name: &'static str, run: fn(&mut App, &eframe::egui::Context)) -> Command {
-    Command {
-        name,
-        keys: &[],
-        when: EDITING,
-        run,
-    }
-}
-
-const fn with(command: Command, keys: &'static [eframe::egui::KeyboardShortcut]) -> Command {
-    Command {
-        name: command.name,
-        keys,
-        when: command.when,
-        run: command.run,
-    }
-}
+/// What the commands that change the formatted text have in common.
+const FORMAT: Command = Command {
+    when: FORMATTED,
+    ..BASE
+};
 
 pub const COMMANDS: &[Command] = &[
-    with(format("Bold", |app, _| app.format(Format::Bold)), &[key(CTRL, Key::B)]),
-    with(
-        format("Italic", |app, _| app.format(Format::Italic)),
-        &[key(CTRL, Key::I)],
-    ),
-    format("Strikethrough", |app, _| app.format(Format::Strike)),
-    with(
-        format("Heading 1", |app, _| app.format(Format::Heading(1))),
-        &[key(CTRL, Key::Num1)],
-    ),
-    with(
-        format("Heading 2", |app, _| app.format(Format::Heading(2))),
-        &[key(CTRL, Key::Num2)],
-    ),
-    with(
-        format("Heading 3", |app, _| app.format(Format::Heading(3))),
-        &[key(CTRL, Key::Num3)],
-    ),
-    with(
-        format("Normal text", |app, _| app.format(Format::Heading(0))),
-        &[key(CTRL_SHIFT, Key::N)],
-    ),
-    with(
-        format("Bulleted list", |app, _| app.format(Format::Bullets)),
-        &[key(CTRL_SHIFT, Key::L)],
-    ),
-    format("Numbered list", |app, _| app.format(Format::Numbers)),
-    format("Check list", |app, _| app.format(Format::Checks)),
-    with(
-        format("Check or uncheck item", |app, _| app.format(Format::Check)),
-        &[key(CTRL, Key::Enter)],
-    ),
-    format("Quote", |app, _| app.format(Format::Quote)),
-    format("Code", |app, _| app.format(Format::Code)),
-    with(
-        format("Insert link", |app, _| {
+    Command {
+        name: "Bold",
+        keys: &[key(CTRL, Key::B)],
+        words: "strong format",
+        run: |app, _| app.format(Format::Bold),
+        ..FORMAT
+    },
+    Command {
+        name: "Italic",
+        keys: &[key(CTRL, Key::I)],
+        words: "emphasis format",
+        run: |app, _| app.format(Format::Italic),
+        ..FORMAT
+    },
+    Command {
+        name: "Strikethrough",
+        words: "crossed out format",
+        run: |app, _| app.format(Format::Strike),
+        ..FORMAT
+    },
+    Command {
+        name: "Heading 1",
+        keys: &[key(CTRL, Key::Num1)],
+        words: "title format",
+        run: |app, _| app.format(Format::Heading(1)),
+        ..FORMAT
+    },
+    Command {
+        name: "Heading 2",
+        keys: &[key(CTRL, Key::Num2)],
+        words: "title format",
+        run: |app, _| app.format(Format::Heading(2)),
+        ..FORMAT
+    },
+    Command {
+        name: "Heading 3",
+        keys: &[key(CTRL, Key::Num3)],
+        words: "title format",
+        run: |app, _| app.format(Format::Heading(3)),
+        ..FORMAT
+    },
+    Command {
+        name: "Normal text",
+        keys: &[key(CTRL_SHIFT, Key::N)],
+        words: "paragraph body format",
+        run: |app, _| app.format(Format::Heading(0)),
+        ..FORMAT
+    },
+    Command {
+        name: "Bulleted list",
+        keys: &[key(CTRL_SHIFT, Key::L)],
+        words: "items format",
+        run: |app, _| app.format(Format::Bullets),
+        ..FORMAT
+    },
+    Command {
+        name: "Numbered list",
+        words: "items format",
+        run: |app, _| app.format(Format::Numbers),
+        ..FORMAT
+    },
+    Command {
+        name: "Check list",
+        words: "items tasks to-do format",
+        run: |app, _| app.format(Format::Checks),
+        ..FORMAT
+    },
+    Command {
+        name: "Check or uncheck item",
+        keys: &[key(CTRL, Key::Enter)],
+        words: "task done to-do",
+        run: |app, _| app.format(Format::Check),
+        ..FORMAT
+    },
+    Command {
+        name: "Quote",
+        words: "format",
+        run: |app, _| app.format(Format::Quote),
+        ..FORMAT
+    },
+    Command {
+        name: "Code",
+        words: "format",
+        run: |app, _| app.format(Format::Code),
+        ..FORMAT
+    },
+    Command {
+        name: "Insert link",
+        keys: &[key(CTRL, Key::K)],
+        words: "change remove address web page",
+        menu: Menu::Text,
+        run: |app, _| {
             let tab = app.tab_mut();
-            app.link_box = Some(LinkBox::new(tab.view.link(&tab.doc)));
-        }),
-        &[key(CTRL, Key::K)],
-    ),
+            let link = LinkBox::new(tab.view.link(&tab.doc));
+            app.toggle(Front::Link(link));
+        },
+        ..FORMAT
+    },
     Command {
         name: "Open link",
         keys: &[key(Modifiers::ALT, Key::Enter)],
-        when: |app| EDITING(app) && app.tab().view.address_at_caret(&app.tab().doc).is_some(),
+        words: "follow go to address web page",
+        when: |app| app.tab().is_formatted() && app.tab().view.address_at_caret(&app.tab().doc).is_some(),
+        menu: Menu::Text,
         run: |app, _| {
             if let Some(address) = app.tab().view.address_at_caret(&app.tab().doc) {
                 app.open_link(&address);
             }
         },
+        ..BASE
     },
     Command {
         name: "Show Markdown source",
         keys: &[key(CTRL_SHIFT, Key::M)],
-        when: EDITING,
+        words: "signs raw text view",
         run: |app, _| app.tab_mut().show_source(true),
+        ..FORMAT
     },
     Command {
         name: "Show formatted",
         keys: &[key(CTRL_SHIFT, Key::M)],
+        words: "Markdown view",
         when: |app| app.tab().shows_source,
         run: |app, _| app.tab_mut().show_source(false),
+        ..BASE
     },
     Command {
         name: "Show as Markdown",
-        keys: &[],
+        words: "note format view",
         when: |app| app.tab().path.is_none() && app.tab().kind != Kind::Markdown,
         run: |app, _| app.tab_mut().set_kind(Kind::Markdown),
+        ..BASE
     },
     Command {
         name: "Show as plain text",
-        keys: &[],
+        words: "note Markdown view",
         when: |app| app.tab().path.is_none() && app.tab().kind == Kind::Markdown,
         run: |app, _| app.tab_mut().set_kind(Kind::Plain),
+        ..BASE
     },
 ];
 

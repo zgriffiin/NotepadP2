@@ -1,15 +1,10 @@
 //! The box that asks for the text and the address of a link.
 
-use crate::app::App;
+use crate::app::{App, Front};
 use crate::present::{Format, Link};
 use crate::theme::{self, Palette};
-use crate::widgets::{Kind, button};
-use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, RichText, Stroke, TextEdit, Ui,
-    WidgetInfo, vec2,
-};
-
-const WIDTH: f32 = 420.0;
+use crate::widgets::{Kind, button, in_front};
+use eframe::egui::{self, FontId, Key, Margin, Modifiers, RichText, TextEdit, Ui, WidgetInfo};
 
 pub struct LinkBox {
     link: Link,
@@ -35,38 +30,32 @@ enum Choice {
 }
 
 pub fn link_box(app: &mut App, ctx: &egui::Context, p: &Palette) {
-    let Some(mut state) = app.link_box.take() else { return };
-    let mut choice = None;
-    let modal = egui::Modal::new(Id::unique("link-box"))
-        .area(egui::Modal::default_area(Id::unique("link-box")).anchor(Align2::CENTER_TOP, vec2(0.0, 100.0)))
-        .backdrop_color(Color32::from_black_alpha(40))
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
-        .show(ctx, |ui| choice = contents(ui, &mut state, p));
+    let Some(Front::Link(state)) = &mut app.front else {
+        return;
+    };
+    let (choice, close) = in_front(ctx, "link", 420.0, p, |ui| contents(ui, state, p));
     let mut link = state.link.clone();
+    if choice.is_some() || close {
+        app.front = None;
+    }
     match choice {
         Some(Choice::Save) => app.format(Format::Link(link)),
         Some(Choice::Remove) => {
             link.address.clear();
             app.format(Format::Link(link));
         }
-        Some(Choice::Cancel) => {}
-        None if modal.should_close() => {}
-        None => app.link_box = Some(state),
+        Some(Choice::Cancel) | None => {}
     }
 }
 
 fn contents(ui: &mut Ui, state: &mut LinkBox, p: &Palette) -> Option<Choice> {
-    ui.set_width(WIDTH);
+    ui.spacing_mut().item_spacing.y = 6.0;
     let title = if state.is_change { "Change link" } else { "Insert link" };
-    ui.label(RichText::new(title).font(theme::bold(16.0)).color(p.text));
+    ui.label(RichText::new(title).font(theme::bold(14.0)).color(p.text));
     let mut choice = None;
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) && !state.link.address.trim().is_empty() {
+    let in_field = ui.ctx().text_edit_focused();
+    let enter = in_field && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+    if enter && !state.link.address.trim().is_empty() {
         choice = Some(Choice::Save);
     }
     let text = field(ui, "Text", &mut state.link.text, p);
@@ -76,7 +65,11 @@ fn contents(ui: &mut Ui, state: &mut LinkBox, p: &Palette) -> Option<Choice> {
         let first = if state.link.text.is_empty() { text } else { address };
         first.request_focus();
     }
-    ui.label(RichText::new("A web page, an e-mail address, or a file.").color(p.text_weak));
+    ui.label(
+        RichText::new("A web page, an e-mail address, or a file.")
+            .size(12.0)
+            .color(p.text_weak),
+    );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let save = if state.is_change { "Save link" } else { "Insert" };

@@ -18,7 +18,16 @@ fn a_large_file_costs_only_what_is_on_screen() {
     let many_lines: String = (0..200_000)
         .map(|i| format!("2026-10-08 07:{:02}:12 event {i}\n", i % 60))
         .collect();
-    for (name, content) in [("one-line.xml", one_line), ("many-lines.log", many_lines)] {
+    let markdown = include_str!("files/guide.md")
+        .split_once("---\n\n")
+        .unwrap()
+        .1
+        .repeat(700);
+    for (name, content) in [
+        ("one-line.xml", one_line),
+        ("many-lines.log", many_lines),
+        ("many-blocks.md", markdown),
+    ] {
         let mut app = start_with(vec![file(name, &content)]);
         assert!(app.text().len() > 1_800_000);
         let steps: [(&str, Step); 4] = [
@@ -41,6 +50,23 @@ fn a_large_file_costs_only_what_is_on_screen() {
                     "{name}, {what}: laid out {laid_out} pieces in one frame"
                 );
             }
+        }
+    }
+}
+
+/// Drawing without a reason costs battery and slows down everything else.
+#[test]
+fn nothing_is_drawn_while_nothing_happens() {
+    let mut app = common::start_with_many_tabs(None);
+    for front in [None, Some(Key::Comma), Some(Key::G)] {
+        if let Some(key) = front {
+            app.ctrl(key);
+        }
+        app.harness.run_steps(30);
+        for _ in 0..5 {
+            app.harness.step();
+            let output = &app.harness.output().viewport_output[&egui::ViewportId::ROOT];
+            assert!(!output.repaint_delay.is_zero(), "{front:?}");
         }
     }
 }

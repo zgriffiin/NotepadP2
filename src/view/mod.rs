@@ -54,6 +54,7 @@ pub struct Options {
     /// The text size in points, with the zoom applied.
     pub size: f32,
     pub wrap: bool,
+    pub line_numbers: bool,
     /// True while something else, such as a dialog, has the keyboard.
     pub blocked: bool,
 }
@@ -92,6 +93,8 @@ pub struct View {
     reveal: bool,
     /// The marks of each layer, the first drawn first.
     marks: [Marks; LAYERS],
+    /// True while line numbers show.
+    numbered: bool,
     last_input: f64,
     /// The address of a link that was clicked.
     asked: Option<String>,
@@ -129,6 +132,7 @@ impl View {
             goal_x: None,
             reveal: false,
             marks: Default::default(),
+            numbered: false,
             last_input: 0.0,
             asked: None,
             laid_now: 0,
@@ -205,6 +209,7 @@ impl View {
         ui.set_clip_rect(room.intersect(ui.clip_rect()));
         self.laid_out = 0;
         let (frame, bar) = room.split_left_right_at_x(room.right() - scroll::BAR);
+        self.numbered = options.line_numbers && self.presenter.line_numbers();
         let (area, look) = self.areas(ui, &p, frame, options);
         self.follow(doc);
         self.apply_look(ui, look.clone());
@@ -263,7 +268,7 @@ impl View {
     fn areas(&self, ui: &Ui, p: &Palette, frame: Rect, options: Options) -> (Rect, Look) {
         let mut area = frame.shrink2(egui::vec2(MARGIN, 0.0));
         area.min.y += TOP;
-        if self.presenter.line_numbers() {
+        if self.numbered {
             area.min.x += self.number_width(ui, options.size);
         }
         if let Some(column) = self.presenter.column(options.size) {

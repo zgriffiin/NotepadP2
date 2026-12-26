@@ -45,7 +45,7 @@ impl View {
             self.line_end_selected(&text, placed, origin, &selection.range(), selected);
             placed.laid.paint(&text, origin);
         }
-        if self.presenter.line_numbers() {
+        if self.numbered {
             self.numbers(cx, frame, p);
         }
         if focused {
@@ -85,7 +85,7 @@ impl View {
             let color = if placed.at.line == caret_line {
                 p.text
             } else {
-                p.text_weak.gamma_multiply(0.8)
+                p.text_weak
             };
             cx.ui.painter().with_clip_rect(frame).text(
                 pos2(cx.area.left() - 14.0, y),

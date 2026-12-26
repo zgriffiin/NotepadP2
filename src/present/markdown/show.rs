@@ -189,12 +189,24 @@ impl Shower<'_> {
             base.row = (self.body() * 0.75).round();
             base.size = base.row * 0.7;
         }
-        Shown {
-            parts: vec![Part {
+        // Spaces show, so the caret moves when they are typed.
+        let here = self.text_here(line);
+        let spaces: String = self.source.text.chars().skip(here.start).filter(|_| !is_gap).collect();
+        let part = if spaces.is_empty() {
+            Part {
                 job: base.empty(),
-                map: nothing(self.text_here(line).start),
+                map: nothing(here.start),
                 left,
-            }],
+            }
+        } else {
+            Part {
+                job: base.plain(self.look, &spaces),
+                map: as_is(here.start, spaces.chars().count()),
+                left,
+            }
+        };
+        Shown {
+            parts: vec![part],
             skip: is_gap && self.is_passed(at),
             ..Shown::default()
         }
@@ -409,8 +421,8 @@ impl Shower<'_> {
             });
             check_box(self.look, at, done)
         } else if container.is_numbered() {
-            shown.says = format!("{}. ", container.number);
-            let (text, color) = (format!("{}.", container.number), self.look.palette.text_weak);
+            shown.says = container.number() + " ";
+            let (text, color) = (container.number(), self.look.palette.text_weak);
             let font = FontId::proportional(body);
             let at = vec2(left - body * 0.45, middle);
             let paint: Paint = Box::new(move |painter, rect| {
