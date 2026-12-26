@@ -62,7 +62,7 @@ fn find_pictures() {
         app.picture(&format!("replace-{theme}"));
         app.press(Key::Escape);
         app.ctrl_shift(Key::H);
-        app.wait("the list", |app| app.sees("903 matches in 3 tabs"));
+        app.wait("the list", |app| app.sees("901 of 903 in 3 tabs"));
         app.press(Key::Enter);
         app.press(Key::Enter);
         app.settle();
@@ -78,7 +78,9 @@ fn find_pictures() {
     app.ctrl(Key::H);
     app.type_text("(permit");
     app.click("Regular expression");
-    app.wait("the problem", |app| app.sees("Pattern error: unclosed group"));
+    app.wait("the problem", |app| {
+        app.sees("Regular expression error: a “(” has no “)”")
+    });
     app.picture("find-wrong-pattern");
     app.harness.set_size(egui::vec2(480.0, 420.0));
     app.settle();

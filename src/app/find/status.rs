@@ -1,0 +1,124 @@
+//! What the panel for find and replace says about the search.
+
+use crate::app::App;
+
+/// A search that takes longer than this says so, in seconds.
+pub(super) const PATIENCE: f64 = 0.3;
+
+pub struct Status {
+    pub text: String,
+    pub is_problem: bool,
+}
+
+impl App {
+    /// What to say about the search now.
+    pub fn find_status(&self, now: f64) -> Option<Status> {
+        let find = &self.find;
+        if find.query.text.is_empty() {
+            return None;
+        }
+        let say = |text: String| {
+            Some(Status {
+                text,
+                is_problem: false,
+            })
+        };
+        if let Some((_, text)) = find.outcome.as_ref().filter(|(of, _)| *of == self.moment()) {
+            return say(text.clone());
+        }
+        if find.busy.as_ref().is_some_and(|(_, since)| now - since > PATIENCE) {
+            return say("Searching…".into());
+        }
+        let found = match &find.here.as_ref()?.result {
+            Ok(found) => found,
+            Err(why) => {
+                return Some(Status {
+                    text: why.clone(),
+                    is_problem: true,
+                });
+            }
+        };
+        if !find.all {
+            return say(counted(found.total, self.current()));
+        }
+        if find.list.query.text.is_empty() {
+            return None;
+        }
+        let totals: Vec<usize> = find.listed().map(|t| t.total).collect();
+        let matches = counted(totals.iter().sum(), self.current_in_list());
+        say(if totals.is_empty() {
+            matches
+        } else {
+            format!("{matches} in {}", count(totals.len(), "tab", "tabs"))
+        })
+    }
+
+    /// The number of the match that is selected, from 0.
+    pub(super) fn current(&self) -> Option<usize> {
+        let found = self.find.found().filter(|_| self.here_is_fresh())?;
+        let selected = self.tab().doc.selection().range();
+        let at = found.kept.binary_search_by_key(&selected.start, |r| r.start).ok()?;
+        (found.kept[at] == selected).then_some(found.first + at)
+    }
+
+    /// The number of the match that is selected among those of all tabs, from 0.
+    fn current_in_list(&self) -> Option<usize> {
+        let before = self.find.listed().take_while(|t| t.tab() != self.tab().id);
+        Some(before.map(|t| t.total).sum::<usize>() + self.chosen_hit()?)
+    }
+
+    /// Which of the listed matches of the tab in view is selected.
+    pub fn chosen_hit(&self) -> Option<usize> {
+        let selected = self.tab().doc.selection().range();
+        let hits = &self.find.listed().find(|t| t.tab() == self.tab().id)?.hits;
+        let at = hits.binary_search_by_key(&selected.start, |h| h.range.start).ok()?;
+        (hits[at].range == selected).then_some(at)
+    }
+
+    /// True when the text has more matches than are marked.
+    pub fn some_unmarked(&self) -> bool {
+        let found = self.find.found();
+        !self.find.query.text.is_empty() && found.is_some_and(|f| f.total > f.kept.len())
+    }
+
+    /// What a replace in all tabs does, for the question before it.
+    pub fn replace_question(&self) -> String {
+        let (query, with) = (&self.find.query, &self.find.with);
+        let any_case = if query.case {
+            ""
+        } else {
+            ", in capital or small letters,"
+        };
+        let becomes = if with.is_empty() {
+            "is deleted".into()
+        } else {
+            format!("becomes “{with}”")
+        };
+        format!("Every match of “{}”{any_case} {becomes}.", query.text)
+    }
+}
+
+fn counted(total: usize, current: Option<usize>) -> String {
+    match (total, current) {
+        (0, _) => "No matches".into(),
+        (total, Some(at)) => format!("{} of {}", number(at + 1), number(total)),
+        (total, None) => count(total, "match", "matches"),
+    }
+}
+
+pub fn count(count: usize, one: &str, many: &str) -> String {
+    format!("{} {}", number(count), if count == 1 { one } else { many })
+}
+
+/// A number with commas between the thousands.
+pub fn number(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}

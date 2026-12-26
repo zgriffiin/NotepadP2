@@ -183,16 +183,18 @@ fn a_wrong_pattern_says_what_is_wrong_and_changes_nothing() {
     app.type_text("(b");
     says(&mut app, "1 of 1");
     app.click("Regular expression");
-    says(&mut app, "Pattern error: unclosed group");
+    says(&mut app, "Regular expression error: a “(” has no “)”");
     app.click("Replace all");
+    app.press(Key::Tab);
     app.press(Key::Enter);
+    app.press_with(Modifiers::SHIFT, Key::Tab);
     assert_eq!(app.text(), "a (b)");
     app.type_text(")");
     says(&mut app, "1 of 1");
     // The part that may repeat is far too large, which is told as well.
     app.ctrl(Key::A);
     app.type_text(r"(\w{900}){900}");
-    says(&mut app, "Pattern error: it is too large");
+    says(&mut app, "Regular expression error: it is too large");
 }
 
 /// Two files and a note with the word "permit" in two of them.
@@ -218,14 +220,12 @@ fn all_tabs_are_listed_with_their_lines_and_the_next_match_is_one_key_away() {
     assert!(lines[2].starts_with("Call, line 2: …") && lines[2].ends_with("a permit"));
     assert!(app.sees("notes.md: 1 match") && app.sees("Call: 2 matches"));
     app.click("notes.md, line 1: # Permit list");
+    says(&mut app, "1 of 3 in 2 tabs");
     assert!(app.shown().contains("Permit list"));
     assert_eq!(app.copy().as_deref(), Some("Permit"));
     app.press(Key::F3);
     app.press(Key::F3);
-    app.wait("the last match", |app| {
-        let tab = app.app().tab();
-        tab.title() == "Call" && tab.doc.selection().head == tab.doc.len()
-    });
+    says(&mut app, "3 of 3 in 2 tabs");
     app.type_text("licence");
     assert!(app.text().ends_with("a licence"));
     says(&mut app, "2 matches in 2 tabs");

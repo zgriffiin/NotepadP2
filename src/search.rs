@@ -58,13 +58,28 @@ impl Query {
     }
 }
 
+/// What the crate says about the mistakes that are easy to make, and what the user reads.
+const MISTAKES: &[(&str, &str)] = &[
+    ("unclosed group", "a “(” has no “)”"),
+    ("unopened group", "a “)” has no “(”"),
+    ("unclosed character class", "a “[” has no “]”"),
+    ("unclosed counted repetition", "a “{” has no “}”"),
+    (
+        "repetition operator missing expression",
+        "nothing comes before a “*”, “+”, “?” or “{”",
+    ),
+    ("incomplete escape sequence", "nothing comes after the last “\\”"),
+];
+
 /// The problem with a pattern on one line, without the picture of it that the crate draws.
 fn explain(error: &regex::Error) -> String {
     let whole = error.to_string();
-    match (error, whole.rsplit_once("error: ")) {
-        (regex::Error::Syntax(_), Some((_, why))) => format!("Pattern error: {}", why.trim()),
-        _ => "Pattern error: it is too large".into(),
-    }
+    let why = match (error, whole.rsplit_once("error: ")) {
+        (regex::Error::Syntax(_), Some((_, why))) => why.trim(),
+        _ => "it is too large",
+    };
+    let known = MISTAKES.iter().find(|(said, _)| why.starts_with(said));
+    format!("Regular expression error: {}", known.map_or(why, |(_, plain)| plain))
 }
 
 /// Turns ascending byte positions into character positions.

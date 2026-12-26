@@ -1,12 +1,14 @@
 //! The panel for find and replace. It is under the text, so it covers none of it, and the text
 //! does not move when it opens. For all tabs it has the list of matches.
 
+mod list;
+
 use crate::app::App;
-use crate::app::find::{Ask, Focus, InTab, count, number};
-use crate::search::{Hit, KEPT, LISTED};
+use crate::app::find::{Ask, count, number};
+use crate::search::KEPT;
 use crate::theme::{self, Palette, icon};
-use crate::widgets::{Kind, button, icon_button, one_line};
-use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat, TextWrapping};
+use crate::widgets::{Kind, button, icon_button};
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     self, Align, Align2, Checkbox, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
     Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
@@ -20,7 +22,6 @@ const THREE_BUTTONS: f32 = 3.0 * 40.0;
 const WIDEST_FIELD: f32 = 340.0;
 /// With less room than this, the parts go under each other.
 const NARROW: f32 = 600.0;
-const HIT: f32 = 24.0;
 
 pub fn panel(app: &mut App, ui: &mut Ui, p: &Palette) {
     if !app.find.open {
@@ -41,13 +42,16 @@ pub fn panel(app: &mut App, ui: &mut Ui, p: &Palette) {
     };
     let shown = panel.frame(frame).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-        if ui.available_width() < NARROW {
-            narrow(app, ui, p);
-        } else {
-            wide(app, ui, p);
-        }
+        let fields = ui.scope(|ui| {
+            if ui.available_width() < NARROW {
+                narrow(app, ui, p);
+            } else {
+                wide(app, ui, p);
+            }
+        });
+        keep_keyboard(ui, fields.response.rect);
         if app.find.all {
-            list(app, ui, p);
+            list::list(app, ui, p);
         }
     });
     app.find.height = shown.response.rect.height();
@@ -110,7 +114,7 @@ fn narrow(app: &mut App, ui: &mut Ui, p: &Palette) {
 
 /// The fields come one after the other, so Tab goes from what to find to its replacement.
 fn fields(app: &mut App, ui: &mut Ui, p: &Palette) {
-    let id = Id::unique("find-field");
+    let id = find_field();
     let focused = ui.memory(|m| m.has_focus(id));
     // Taken before the field sees them. Shift goes first, because Enter alone also fits it.
     let pressed = |ui: &mut Ui, modifiers, key| focused && ui.input_mut(|i| i.consume_key(modifiers, key));
@@ -127,11 +131,9 @@ fn fields(app: &mut App, ui: &mut Ui, p: &Palette) {
     if field.changed() {
         changed(app, ui);
     }
-    if let Some(focus) = app.find.focus.take() {
+    if std::mem::take(&mut app.find.focus) {
         field.request_focus();
-        if focus == Focus::Fresh {
-            select_all(ui, id, app.find.query.text.chars().count());
-        }
+        select_all(ui, id, app.find.query.text.chars().count());
     }
     if app.find.replacing {
         let id = Id::unique("replace-field");
@@ -188,12 +190,20 @@ fn changed(app: &mut App, ui: &Ui) {
     ui.ctx().request_repaint();
 }
 
-/// After a click with the mouse, the keyboard goes back to the find field, so what the user
+/// After a click between the fields, the keyboard stays with the find field, so what the user
 /// types next does not go into the text.
-fn back_to_field(app: &mut App, clicked: &Response) {
-    if !clicked.has_focus() {
-        app.find.focus = Some(Focus::Back);
+fn keep_keyboard(ui: &Ui, fields: Rect) {
+    let clicked = ui.input(|i| {
+        let released = i.pointer.any_released() || i.pointer.any_down();
+        released && i.pointer.interact_pos().is_some_and(|at| fields.contains(at))
+    });
+    if clicked && ui.memory(|m| m.focused().is_none()) {
+        ui.memory_mut(|m| m.request_focus(find_field()));
     }
+}
+
+fn find_field() -> Id {
+    Id::unique("find-field")
 }
 
 fn step_buttons(app: &mut App, ui: &mut Ui) {
@@ -202,10 +212,8 @@ fn step_buttons(app: &mut App, ui: &mut Ui) {
         (icon::DOWN, "Next match (Enter)", Ask::Next),
     ];
     for (icon, name, step) in steps {
-        let button = icon_button(ui, icon, name, true);
-        if button.clicked() {
+        if icon_button(ui, icon, name, true).clicked() {
             ask(app, ui, step);
-            back_to_field(app, &button);
         }
     }
 }
@@ -217,11 +225,12 @@ fn close_button(app: &mut App, ui: &mut Ui) {
 }
 
 fn replace_buttons(app: &mut App, ui: &mut Ui) {
+    if status_is_problem(app, ui) {
+        ui.disable();
+    }
     for (name, all) in [("Replace", Ask::Replace), ("Replace all", Ask::ReplaceAll)] {
-        let button = button(ui, name, Kind::Secondary);
-        if button.clicked() {
+        if button(ui, name, Kind::Secondary).clicked() {
             ask(app, ui, all);
-            back_to_field(app, &button);
         }
     }
 }
@@ -248,17 +257,13 @@ fn options(app: &mut App, ui: &mut Ui) {
             "Find a pattern. In the replacement, $1 is what the first group found and \\n is a new line.",
         ),
     ];
-    let mut clicked = None;
+    let mut clicked = false;
     for (on, name, help) in options {
         let text = RichText::new(name).size(12.5);
-        let response = ui.add(Checkbox::new(on, text)).on_hover_text(help);
-        if response.changed() {
-            clicked = Some(response);
-        }
+        clicked |= ui.add(Checkbox::new(on, text)).on_hover_text(help).changed();
     }
-    if let Some(response) = clicked {
+    if clicked {
         changed(app, ui);
-        back_to_field(app, &response);
     }
 }
 
@@ -285,137 +290,6 @@ fn status(app: &App, ui: &mut Ui, p: &Palette) {
     });
 }
 
-/// The matches in all tabs: the name of each tab, and under it the lines.
-fn list(app: &mut App, ui: &mut Ui, p: &Palette) {
-    if app.find.query.text.is_empty() {
-        ui.label(RichText::new("Type what to find in all open tabs and notes.").color(p.text_weak));
-        return;
-    }
-    let tabs: Vec<_> = app.find.listed().cloned().collect();
-    let chosen = chosen(app, &tabs);
-    let key = Id::unique("find-chosen");
-    let before = ui.data_mut(|d| {
-        let before = d.get_temp::<Option<usize>>(key).flatten();
-        d.insert_temp(key, chosen);
-        before
-    });
-    let reveal = chosen.filter(|_| chosen != before);
-    let rows: usize = tabs.iter().map(|tab| tab.hits.len() + 1).sum();
-    let mut go = None;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::vertical()
-        .auto_shrink(false)
-        .show_rows(ui, HIT, rows, |ui, shown| {
-            let top = ui.max_rect().top() - shown.start as f32 * HIT;
-            if let Some(row) = reveal {
-                // The name of the tab above the first match comes into view with it.
-                let y = top + row.saturating_sub(1) as f32 * HIT;
-                let rect = Rect::from_min_size(pos2(ui.max_rect().left(), y), vec2(10.0, 2.0 * HIT));
-                ui.scroll_to_rect(rect, None);
-            }
-            let mut first = 0;
-            for tab in &tabs {
-                let own = first..first + tab.hits.len() + 1;
-                for row in shown.start.max(own.start)..shown.end.min(own.end) {
-                    let title = title(app, tab);
-                    match row.checked_sub(first + 1) {
-                        None => tab_row(ui, tab, &title, p),
-                        Some(at) => {
-                            let hit = &tab.hits[at];
-                            if hit_row(ui, hit, &title, chosen == Some(row), p).clicked() {
-                                go = Some((tab.tab(), hit.range.clone()));
-                            }
-                        }
-                    }
-                }
-                first = own.end;
-            }
-        });
-    if let Some((tab, range)) = go {
-        app.later(move |app, _| app.go_to(tab, range));
-    }
-}
-
-/// The row of the match that is selected in the text.
-fn chosen(app: &App, tabs: &[std::sync::Arc<InTab>]) -> Option<usize> {
-    let active = app.tab();
-    let selected = active.doc.selection().range();
-    let mut first = 0;
-    for tab in tabs {
-        if tab.tab() == active.id {
-            let at = tab.hits.binary_search_by_key(&selected.start, |h| h.range.start).ok()?;
-            return (tab.hits[at].range == selected).then_some(first + 1 + at);
-        }
-        first += tab.hits.len() + 1;
-    }
-    None
-}
-
-fn title(app: &App, tab: &InTab) -> String {
-    let open = app.tabs.iter().find(|t| t.id == tab.tab());
-    open.map(|t| t.title()).unwrap_or_default()
-}
-
-fn tab_row(ui: &mut Ui, tab: &InTab, title: &str, p: &Palette) {
-    let mut matches = count(tab.total, "match", "matches");
-    if tab.total > tab.hits.len() {
-        matches = format!("the first {} of {matches}", number(LISTED));
-    }
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), HIT), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, format!("{title}: {matches}")));
-    let name = one_line(ui, title, theme::bold(13.0), p.text, rect.width() * 0.6);
-    let width = name.size().x;
-    let painter = ui.painter();
-    painter.galley(pos2(rect.left(), rect.center().y - name.size().y / 2.0), name, p.text);
-    painter.text(
-        pos2(rect.left() + width + 10.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        matches,
-        FontId::proportional(12.0),
-        p.text_weak,
-    );
-}
-
-fn hit_row(ui: &mut Ui, hit: &Hit, title: &str, chosen: bool, p: &Palette) -> Response {
-    const NUMBER: f32 = 56.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), HIT), Sense::click());
-    let name = format!("{title}, line {}: {}", hit.line, hit.shown);
-    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, chosen, &name));
-    let fill = match (chosen, response.hovered() || response.has_focus()) {
-        (true, _) => p.accent_soft,
-        (false, true) => p.surface_hover,
-        (false, false) => Color32::TRANSPARENT,
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(5), fill);
-    painter.text(
-        pos2(rect.left() + NUMBER, rect.center().y),
-        Align2::RIGHT_CENTER,
-        number(hit.line),
-        FontId::monospace(12.0),
-        p.text_weak,
-    );
-    let mut line = LayoutJob::default();
-    let plain = TextFormat::simple(FontId::monospace(13.0), p.text);
-    let marked = TextFormat {
-        background: if chosen { p.mark_current } else { p.mark },
-        ..plain.clone()
-    };
-    line.append(&hit.shown[..hit.mark.start], 0.0, plain.clone());
-    line.append(&hit.shown[hit.mark.clone()], 0.0, marked);
-    line.append(&hit.shown[hit.mark.end..], 0.0, plain);
-    line.wrap = TextWrapping {
-        max_width: rect.width() - NUMBER - 20.0,
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    let line = painter.layout_job(line);
-    let at = pos2(rect.left() + NUMBER + 12.0, rect.center().y - line.size().y / 2.0);
-    painter.galley(at, line, p.text);
-    response
-}
-
 /// Asks before a replace in all tabs, with how many matches it changes.
 pub fn confirm(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let Some((matches, tabs)) = app.find.confirm else {
@@ -426,11 +300,6 @@ pub fn confirm(app: &mut App, ctx: &egui::Context, p: &Palette) {
         count(matches, "match", "matches"),
         count(tabs, "tab", "tabs")
     );
-    let with = if app.find.with.is_empty() {
-        format!("“{}” is deleted.", app.find.query.text)
-    } else {
-        format!("“{}” becomes “{}”.", app.find.query.text, app.find.with)
-    };
     let (mut replace, mut cancel) = (false, false);
     let modal = egui::Modal::new(Id::unique("replace-in-tabs"))
         .backdrop_color(Color32::from_black_alpha(40))
@@ -444,8 +313,9 @@ pub fn confirm(app: &mut App, ctx: &egui::Context, p: &Palette) {
         .show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new(question).font(theme::bold(16.0)));
-            ui.label(with);
-            ui.label(RichText::new("You can undo this in each tab.").color(p.text_weak));
+            ui.label(app.replace_question());
+            let after = "Files keep their old text until you save them. In each tab, one Undo takes back all changes.";
+            ui.label(RichText::new(after).color(p.text_weak));
             ui.add_space(6.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let agree = button(ui, "Replace all", Kind::Primary);
@@ -461,7 +331,7 @@ pub fn confirm(app: &mut App, ctx: &egui::Context, p: &Palette) {
     }
     if replace || cancel || modal.should_close() {
         app.find.confirm = None;
-        app.find.focus = Some(Focus::Back);
+        ctx.memory_mut(|m| m.request_focus(find_field()));
         ctx.request_repaint();
     }
 }

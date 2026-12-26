@@ -1,12 +1,16 @@
 //! Find and replace, in the tab in view or in all tabs. The searches run on a thread, one at a
 //! time. What the user asks for waits in `asks` until the results fit the text and the query.
 
+mod replace;
+mod status;
+
 use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
-use crate::doc::{Edit, Kind, Selection};
+use crate::doc::{Edit, Selection};
 use crate::search::{self, Found, Hit, Query};
 use crate::view::{Layer, Mark};
 use eframe::egui::{self, Key, Modifiers};
+pub use status::{count, number};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -14,8 +18,6 @@ use std::sync::mpsc::{Receiver, channel};
 
 /// The longest selection that is filled in as the text to find, in characters.
 const FILLED_IN: usize = 200;
-/// A search that takes longer than this says so, in seconds.
-const PATIENCE: f64 = 0.3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
@@ -69,21 +71,6 @@ enum Done {
     Replace(Ask, Vec<(Moment, Vec<Edit>)>),
 }
 
-/// What the panel says beside the field.
-pub struct Status {
-    pub text: String,
-    pub is_problem: bool,
-}
-
-/// Where the keyboard is to go in the panel.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Focus {
-    /// To the find field, with its text selected.
-    Fresh,
-    /// Back to the find field after a click beside it.
-    Back,
-}
-
 #[derive(Default)]
 pub struct Find {
     pub open: bool,
@@ -91,7 +78,8 @@ pub struct Find {
     pub replacing: bool,
     pub query: Query,
     pub with: String,
-    pub focus: Option<Focus>,
+    /// The find field is to take the keyboard, with its text selected.
+    pub focus: bool,
     /// How many matches in how many tabs to replace, while the user is asked.
     pub confirm: Option<(usize, usize)>,
     /// How much of the window the panel takes, from the foot.
@@ -142,7 +130,7 @@ impl Find {
         let (done, results) = channel();
         self.busy = Some((results, ctx.input(|i| i.time)));
         let ctx = ctx.clone();
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(PATIENCE));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(status::PATIENCE));
         std::thread::spawn(move || {
             let _ = done.send(work());
             ctx.request_repaint();
@@ -205,7 +193,7 @@ impl App {
             find.here = None;
         }
         (find.open, find.all, find.replacing) = (true, all, replacing);
-        find.focus = Some(Focus::Fresh);
+        find.focus = true;
         if let Some(text) = selected {
             find.query.text = if find.query.regex { regex::escape(&text) } else { text };
             find.outcome = None;
@@ -354,14 +342,6 @@ impl App {
         self.find.here = Some(here);
     }
 
-    /// The number of the match that is selected, from 0.
-    fn current(&self) -> Option<usize> {
-        let found = self.find.found().filter(|_| self.here_is_fresh())?;
-        let selected = self.tab().doc.selection().range();
-        let at = found.kept.binary_search_by_key(&selected.start, |r| r.start).ok()?;
-        (found.kept[at] == selected).then_some(found.first + at)
-    }
-
     fn mark_current(&mut self) {
         if self.find.marked.is_some() {
             let selected = self.tab().doc.selection().range();
@@ -461,119 +441,6 @@ impl App {
         let selection = tab.doc.selection();
         self.find.went = Some((id, selection));
     }
-
-    /// Makes the edits for a replace on a thread.
-    fn start_replace(&mut self, ctx: &egui::Context, ask: Ask) {
-        let texts: Vec<_> = self
-            .tabs
-            .iter()
-            .filter(|tab| ask == Ask::ReplaceInTabs || tab.id == self.tab().id)
-            .map(|tab| ((tab.id, tab.doc.version()), tab.doc.text().clone()))
-            .collect();
-        let only = (ask == Ask::Replace).then(|| self.tab().doc.selection().range().start);
-        let (query, with) = (self.find.query.clone(), self.find.with.clone());
-        self.find.start(ctx, move || {
-            let edits = texts.into_iter().map(|(of, text)| {
-                let edits = search::replace(&text, &query, &with, only).unwrap_or_default();
-                (of, edits)
-            });
-            Done::Replace(ask, edits.collect())
-        });
-    }
-
-    /// Makes the edits of a replace, in each tab as one undo step.
-    fn make_edits(&mut self, ask: Ask, edits: Vec<(Moment, Vec<Edit>)>) {
-        let is_now = |of: Moment| self.tabs.iter().any(|t| (t.id, t.doc.version()) == of);
-        if !edits.iter().all(|(of, _)| is_now(*of)) {
-            // A text changed in the meantime, so the edits do not fit it.
-            return self.find.asks.push_front(ask);
-        }
-        let (mut matches, mut tabs) = (0, 0);
-        for ((id, _), edits) in edits {
-            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && !edits.is_empty()) {
-                (matches, tabs) = (matches + edits.len(), tabs + 1);
-                let after = after(&edits, tab.doc.selection(), ask);
-                tab.doc.apply(edits, after, Kind::Whole);
-            }
-        }
-        if ask == Ask::Replace {
-            self.tab_mut().view.reveal_caret();
-            return self.find.asks.push_front(Ask::Next);
-        }
-        let mut text = format!("Replaced {}", count(matches, "match", "matches"));
-        if ask == Ask::ReplaceInTabs {
-            text = format!("{text} in {}", count(tabs, "tab", "tabs"));
-        }
-        self.find.outcome = Some((self.moment(), text));
-    }
-
-    /// What to say about the search now.
-    pub fn find_status(&self, now: f64) -> Option<Status> {
-        let find = &self.find;
-        if find.query.text.is_empty() {
-            return None;
-        }
-        let say = |text: String| {
-            Some(Status {
-                text,
-                is_problem: false,
-            })
-        };
-        if let Some((_, text)) = find.outcome.as_ref().filter(|(of, _)| *of == self.moment()) {
-            return say(text.clone());
-        }
-        if find.busy.as_ref().is_some_and(|(_, since)| now - since > PATIENCE) {
-            return say("Searching…".into());
-        }
-        let found = match &find.here.as_ref()?.result {
-            Ok(found) => found,
-            Err(why) => {
-                return Some(Status {
-                    text: why.clone(),
-                    is_problem: true,
-                });
-            }
-        };
-        if find.all {
-            if find.list.query.text.is_empty() {
-                return None;
-            }
-            let totals: Vec<usize> = find.listed().map(|t| t.total).collect();
-            let matches = count(totals.iter().sum(), "match", "matches");
-            let tabs = count(totals.len(), "tab", "tabs");
-            return say(if totals.is_empty() {
-                "No matches".into()
-            } else {
-                format!("{matches} in {tabs}")
-            });
-        }
-        say(match (found.total, self.current()) {
-            (0, _) => "No matches".into(),
-            (total, Some(at)) => format!("{} of {}", number(at + 1), number(total)),
-            (total, None) => count(total, "match", "matches"),
-        })
-    }
-
-    /// True when the text has more matches than are marked.
-    pub fn some_unmarked(&self) -> bool {
-        let found = self.find.found();
-        !self.find.query.text.is_empty() && found.is_some_and(|f| f.total > f.kept.len())
-    }
-}
-
-/// The selection after a replace: right after the match that was replaced, or, when all were,
-/// the caret at the same text as before.
-fn after(edits: &[Edit], before: Selection, ask: Ask) -> Selection {
-    let mut at = before.head;
-    if ask == Ask::Replace {
-        at = edits.first().map_or(at, |e| e.range.end);
-    }
-    let (mut added, mut taken) = (0, 0);
-    for edit in edits.iter().take_while(|e| e.range.end <= at) {
-        added += edit.text.chars().count();
-        taken += edit.range.len();
-    }
-    Selection::caret(at + added - taken)
 }
 
 /// Takes the keyboard from what has it. The text, or a dialog, takes it next.
@@ -583,21 +450,4 @@ fn drop_focus(ctx: &egui::Context) {
             m.surrender_focus(id);
         }
     });
-}
-
-pub fn count(count: usize, one: &str, many: &str) -> String {
-    format!("{} {}", number(count), if count == 1 { one } else { many })
-}
-
-/// A number with commas between the thousands.
-pub fn number(number: usize) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
 }
