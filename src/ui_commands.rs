@@ -1,15 +1,13 @@
 //! The commands box: type a few letters of what you want to do, and choose it. It lists every
-//! command that can be used now, with its shortcut.
+//! command that can be used now, with its shortcut, and finds open tabs by their name.
 
-use crate::app::App;
-use crate::commands::{self, ALWAYS, CTRL_SHIFT, Command, key};
+use crate::app::{App, Front};
+use crate::commands::{self, BASE, CTRL_SHIFT, Command, key};
 use crate::theme::{self, Palette};
-use eframe::egui::{
-    self, Align2, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, RichText, Sense, TextEdit, Ui, WidgetInfo,
-    pos2, vec2,
-};
+use crate::widgets::{Entry, entry, in_front, line};
+use eframe::egui::{self, FontId, Frame, Key, Margin, Modifiers, RichText, TextEdit, Ui, WidgetInfo, vec2};
 
-const WIDTH: f32 = 480.0;
+const WIDTH: f32 = 500.0;
 const ROW: f32 = 32.0;
 const ROWS: f32 = 10.0;
 
@@ -22,60 +20,84 @@ pub struct CommandsBox {
 pub const COMMANDS: &[Command] = &[Command {
     name: "All commands",
     keys: &[key(CTRL_SHIFT, Key::P), key(Modifiers::NONE, Key::F1)],
-    when: ALWAYS,
-    run: |app, _| {
-        app.commands_box = match app.commands_box {
-            None => Some(CommandsBox::default()),
-            Some(_) => None,
-        };
-    },
+    run: |app, _| app.toggle(Front::Commands(CommandsBox::default())),
+    ..BASE
 }];
 
-/// The commands that fit what was typed: each word is somewhere in the name.
-fn found(app: &App, typed: &str) -> Vec<&'static Command> {
-    let typed = typed.to_lowercase();
-    commands::all()
-        .filter(|c| (c.when)(app) && c.name != COMMANDS[0].name)
-        .filter(|c| {
-            let name = c.name.to_lowercase();
-            typed.split_whitespace().all(|word| name.contains(word))
-        })
-        .collect()
+#[derive(Clone, Copy)]
+enum Found {
+    Command(&'static Command),
+    /// An open tab, by its place.
+    Tab(usize),
 }
 
-pub fn commands_box(app: &mut App, ctx: &egui::Context, p: &Palette) {
-    let Some(mut state) = app.commands_box.take() else {
-        return;
-    };
-    let mut run = None;
-    let modal = egui::Modal::new(Id::unique("commands-box"))
-        .area(egui::Modal::default_area(Id::unique("commands-box")).anchor(Align2::CENTER_TOP, vec2(0.0, 60.0)))
-        .backdrop_color(egui::Color32::from_black_alpha(40))
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(10)),
-        )
-        .show(ctx, |ui| run = contents(app, ui, &mut state, p));
-    match run {
-        Some(command) => app.later(move |app, ctx| (command.run)(app, ctx)),
-        None if modal.should_close() => {}
-        None => app.commands_box = Some(state),
+/// How well a name fits what was typed: 0 is best, `None` is not at all. `more` holds other
+/// words for it, which count when they start with what was typed.
+fn rank(typed: &str, name: &str, more: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    let starts = |text: &str, word: &str| text.split_whitespace().any(|w| w.starts_with(word));
+    let all = |fits: &dyn Fn(&str) -> bool| typed.split_whitespace().all(fits);
+    if name.starts_with(typed) {
+        Some(0)
+    } else if all(&|word| starts(&name, word)) {
+        Some(1)
+    } else if all(&|word| starts(&name, word) || starts(more, word)) {
+        Some(2)
+    } else if all(&|word| name.contains(word)) {
+        Some(3)
+    } else {
+        None
     }
 }
 
-/// Draws the box. Returns the command that was chosen.
-fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Option<&'static Command> {
-    ui.set_width(WIDTH);
+/// What fits what was typed, the best first. When two fit as well, the one used last is first.
+/// Before anything is typed, that is every command.
+fn found(app: &App, typed: &str) -> Vec<Found> {
+    let typed = typed.trim().to_lowercase();
+    let recent = &app.settings.recent_commands;
+    let mut found: Vec<(u8, usize, Found)> = commands::all()
+        .filter(|c| (c.when)(app) && c.name != COMMANDS[0].name)
+        .filter_map(|c| {
+            let used = recent.iter().position(|n| n == c.name).unwrap_or(recent.len());
+            Some((rank(&typed, c.name, c.words)?, used, Found::Command(c)))
+        })
+        .collect();
+    if !typed.is_empty() {
+        let tabs = app.tabs.iter().enumerate().filter(|(index, _)| *index != app.active);
+        found.extend(
+            tabs.filter_map(|(index, tab)| Some((rank(&typed, &tab.title(), "")?, recent.len(), Found::Tab(index)))),
+        );
+    }
+    // The sort keeps the order of what is equal.
+    found.sort_by_key(|(rank, used, _)| (*rank, *used));
+    found.into_iter().map(|(_, _, found)| found).collect()
+}
+
+pub fn commands_box(app: &mut App, ctx: &egui::Context, p: &Palette) {
+    let Some(Front::Commands(mut state)) = app.front.take_if(|f| matches!(f, Front::Commands(_))) else {
+        return;
+    };
+    let (run, close) = in_front(ctx, "commands-box", WIDTH, p, |ui| contents(app, ui, &mut state, p));
+    match run {
+        Some(Found::Command(command)) => app.later(move |app, ctx| {
+            app.change_settings(|s| s.used_command(command.name));
+            (command.run)(app, ctx);
+        }),
+        Some(Found::Tab(index)) => app.active = index,
+        None if close => {}
+        None => app.front = Some(Front::Commands(state)),
+    }
+}
+
+/// Draws the box. Returns what was chosen.
+fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Option<Found> {
     // Taken before the text field sees them.
     let (down, up, enter) = ui.input_mut(|i| {
         let mut pressed = |key| i.consume_key(Modifiers::NONE, key);
         (pressed(Key::ArrowDown), pressed(Key::ArrowUp), pressed(Key::Enter))
     });
     let field = TextEdit::singleline(&mut state.typed)
-        .hint_text("What do you want to do?")
+        .hint_text(RichText::new("What do you want to do?").color(p.text_weak))
         .font(FontId::proportional(16.0))
         .frame(Frame::new().inner_margin(Margin::symmetric(8, 6)))
         .desired_width(f32::INFINITY);
@@ -89,71 +111,84 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
     if field.changed() {
         state.chosen = 0;
     }
-    let commands = found(app, &state.typed);
-    if commands.is_empty() {
+    let all = found(app, &state.typed);
+    if all.is_empty() {
         ui.add_space(6.0);
-        ui.label(RichText::new("No command has those words. Try others.").color(p.text_weak));
+        ui.label(RichText::new("No command or tab has those words. Try others.").color(p.text_weak));
         return None;
     }
-    let last = commands.len() - 1;
+    let last = all.len() - 1;
     state.chosen = match (down, up) {
         (true, _) => (state.chosen + 1).min(last),
         (_, true) => state.chosen.saturating_sub(1),
         _ => state.chosen.min(last),
     };
-    let mut run = enter.then(|| commands[state.chosen]);
+    // Before anything is typed, a line sets the commands used last apart from the others.
+    let used = if state.typed.trim().is_empty() {
+        recently_used(app, &all)
+    } else {
+        0
+    };
+    let mut run = enter.then(|| all[state.chosen]);
     ui.spacing_mut().item_spacing.y = 0.0;
+    let height = (ROW * ROWS).min(ui.ctx().content_rect().height() - 140.0);
     egui::ScrollArea::vertical()
-        .max_height(ROW * ROWS)
-        .min_scrolled_height(ROW * ROWS)
+        .max_height(height)
+        .min_scrolled_height(height)
         .show(ui, |ui| {
-            for (index, command) in commands.iter().enumerate() {
+            for (index, one) in all.iter().enumerate() {
+                if index > 0 && index == used {
+                    line(ui, p);
+                }
                 let chosen = index == state.chosen;
-                let response = row(ui, command, chosen, p);
+                let response = row(app, ui, *one, chosen, p);
+                if chosen {
+                    // A screen reader says the chosen command while the field has the keyboard.
+                    let id = response.id.accesskit_id();
+                    let field = field.id;
+                    ui.ctx()
+                        .accesskit_node_builder(field, |node| node.set_active_descendant(id));
+                }
                 if chosen && (down || up) {
                     response.scroll_to_me(None);
                 }
                 if response.clicked() {
-                    run = Some(command);
+                    run = Some(*one);
                 }
             }
         });
     run
 }
 
-fn row(ui: &mut Ui, command: &Command, chosen: bool, p: &Palette) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, chosen, command.name));
-    let fill = match (chosen, response.hovered()) {
-        (true, _) => p.accent_soft,
-        (false, true) => p.surface_hover,
-        (false, false) => egui::Color32::TRANSPARENT,
+fn recently_used(app: &App, all: &[Found]) -> usize {
+    let is_recent = |found: &&Found| {
+        let names = &app.settings.recent_commands;
+        matches!(found, Found::Command(c) if names.iter().any(|n| n == c.name))
     };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(6), fill);
-    let font = FontId::proportional(14.0);
-    painter.text(
-        pos2(rect.left() + 10.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        command.name,
-        font,
-        p.text,
-    );
-    if let Some(keys) = command.keys.first() {
-        painter.text(
-            pos2(rect.right() - 10.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            ui.ctx().format_shortcut(keys),
-            FontId::proportional(12.0),
-            p.text_weak,
-        );
+    all.iter().take_while(is_recent).count()
+}
+
+fn row(app: &App, ui: &mut Ui, found: Found, chosen: bool, p: &Palette) -> egui::Response {
+    let size = vec2(ui.available_width(), ROW);
+    match found {
+        Found::Command(command) => entry(ui, &Entry::of(app, ui.ctx(), command), chosen, size, p),
+        Found::Tab(index) => {
+            let name = app.tabs[index].title();
+            let label = format!("Go to {name}");
+            let shown = Entry {
+                name: &name,
+                label: &label,
+                hint: "Open tab".into(),
+                on: None,
+            };
+            entry(ui, &shown, chosen, size, p)
+        }
     }
-    response
 }
 
 /// The button that opens the box.
 pub fn button(app: &mut App, ui: &mut Ui) {
     if crate::widgets::icon_button(ui, theme::icon::MORE, "All commands (Ctrl+Shift+P)", true).clicked() {
-        app.commands_box = Some(CommandsBox::default());
+        app.toggle(Front::Commands(CommandsBox::default()));
     }
 }
