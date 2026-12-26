@@ -166,7 +166,7 @@ impl App {
             }
             None if tab.path.is_some() => {
                 self.read_restored(record.id, record.path().unwrap_or_default());
-                tab.loading = Some(Loading { record, problem: None });
+                tab.wait_for(record, None);
             }
             None => {}
         }
@@ -371,8 +371,14 @@ impl Tab {
         if let Some(path) = record.path() {
             tab.set_path(path);
         }
-        tab.loading = Some(Loading { record, problem });
+        tab.wait_for(record, problem);
         tab
+    }
+
+    /// Until the text is here, no command can change or save the tab.
+    fn wait_for(&mut self, record: Record, problem: Option<String>) {
+        self.loading = Some(Loading { record, problem });
+        self.doc.read_only = true;
     }
 
     /// True when the tab has text that is in no file of the user.

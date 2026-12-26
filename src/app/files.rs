@@ -387,10 +387,7 @@ impl App {
             // After the answer, the tab still closes.
             return self.ask_for_utf8(id, path, chosen, char);
         }
-        // The user may have gone back to another tab, and this one is still open.
-        if std::mem::take(&mut tab.close_when_saved) {
-            self.activate(id);
-        }
+        tab.close_when_saved = false;
         if let NotSaved::Failed(why) = why {
             return self.tell(format!("Couldn't save {}. {why}", path.display()), true);
         }
