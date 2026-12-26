@@ -58,6 +58,7 @@ pub struct Options {
     /// The text size in points, with the zoom applied.
     pub size: f32,
     pub wrap: bool,
+    pub line_numbers: bool,
     /// True while something else, such as a dialog, has the keyboard.
     pub blocked: bool,
     /// How much at the foot can be covered, so the last lines scroll out of there.
@@ -103,6 +104,8 @@ pub struct View {
     signs: Vec<Rect>,
     /// The selection that is known to be out of the collapsed sections.
     shown_selection: Option<Selection>,
+    /// True while line numbers show.
+    numbered: bool,
     last_input: f64,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
@@ -141,6 +144,7 @@ impl View {
             sections: Sections::default(),
             signs: Vec::new(),
             shown_selection: None,
+            numbered: false,
             last_input: 0.0,
             laid_now: 0,
             laid_out: 0,
@@ -199,6 +203,7 @@ impl View {
         ui.set_clip_rect(room.intersect(ui.clip_rect()));
         self.laid_out = 0;
         let (frame, bar) = room.split_left_right_at_x(room.right() - scroll::BAR);
+        self.numbered = options.line_numbers && self.presenter.line_numbers();
         let (area, look) = self.areas(ui, &p, frame, options);
         self.follow(doc);
         if let Some(range) = self.presenter.poll(doc, ui.ctx()) {
@@ -247,8 +252,11 @@ impl View {
     fn areas(&self, ui: &Ui, p: &Palette, frame: Rect, options: Options) -> (Rect, Look) {
         let mut area = frame.shrink2(egui::vec2(MARGIN, 0.0));
         area.min.y += TOP;
-        if self.presenter.line_numbers() {
+        if self.numbered {
             area.min.x += self.number_width(ui, options.size);
+        } else if self.presenter.sections() {
+            // The signs that collapse sections stay without the numbers.
+            area.min.x += sections::SIGN;
         }
         if let Some(column) = self.presenter.column(options.size) {
             let spare = (area.width() - column).max(0.0) / 2.0;

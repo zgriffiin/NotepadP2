@@ -235,9 +235,9 @@ impl Tag<'_> {
                 return false;
             }
             if rest.is_empty() || rest.starts_with('<') {
-                let name = shorten(&self.text[self.name.clone()]);
+                let tag = shorten(&self.text[start..self.name.end]);
                 reading.report(start..self.name.end, |line| {
-                    format!("The tag <{name} on line {line} has no closing >.")
+                    format!("The tag {tag} on line {line} has no closing >.")
                 });
                 return false;
             }

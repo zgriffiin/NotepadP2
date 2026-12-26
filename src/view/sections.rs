@@ -145,15 +145,29 @@ impl View {
     /// so, also when it is not among them: while a comment is typed, everything after it is no
     /// section for a moment.
     pub fn set_sections(&mut self, mut sections: Vec<Section>) {
-        let collapsed = &self.sections.collapsed;
+        let collapsed = std::mem::take(&mut self.sections.collapsed);
         if !collapsed.is_empty() {
+            let found = |old: &Section| sections.binary_search_by_key(&old.head, |s| s.head).ok();
+            let (mut now, mut gone) = (Vec::new(), Vec::new());
+            for old in collapsed {
+                match found(&old) {
+                    Some(index) => now.push(sections[index].clone()),
+                    None => gone.push(old),
+                }
+            }
             // Two that start on the same line hide lines from the same place.
-            let starts: HashSet<usize> = collapsed.iter().map(|section| section.hidden.start).collect();
+            let starts: HashSet<usize> = gone.iter().map(|section| section.hidden.start).collect();
             sections.retain(|section| !starts.contains(&section.hidden.start));
-            sections.extend_from_slice(collapsed);
+            sections.extend_from_slice(&gone);
             sections.sort_by_key(|section| section.head);
+            now.append(&mut gone);
+            now.sort_by_key(|section| section.head);
+            self.sections.collapsed = now;
+            self.sections.all = sections;
+            self.hide();
+        } else {
+            self.sections.all = sections;
         }
-        self.sections.all = sections;
     }
 
     pub fn has_sections(&self) -> bool {

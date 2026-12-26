@@ -2,7 +2,7 @@
 //! collapsing its sections. Checking and laying out read the whole text, so threads do it.
 
 use super::{App, Message, Tab};
-use crate::commands::{CTRL_SHIFT, Command, key};
+use crate::commands::{BASE, CTRL_SHIFT, Command, Menu, key};
 use crate::doc::{Edit, Kind as EditKind, Selection};
 use crate::present::Kind;
 use crate::structure::{self, Problem, Structure, Style};
@@ -81,23 +81,29 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Format",
         keys: &[key(Modifiers::ALT.plus(Modifiers::SHIFT), Key::F)],
+        words: "pretty print indent beautify",
+        menu: Menu::Text,
         when: can_lay_out,
         run: |app, ctx| app.lay_out(ctx, Style::Open),
+        ..BASE
     },
     Command {
         name: "Make compact",
-        keys: &[],
+        words: "minify one line",
         when: can_lay_out,
         run: |app, ctx| app.lay_out(ctx, Style::Compact),
+        ..BASE
     },
     Command {
         name: "Go to the error",
         keys: &[key(Modifiers::NONE, Key::F8)],
         when: |app| app.problem().is_some(),
         run: |app, _| app.go_to_problem(),
+        ..BASE
     },
     Command {
         name: "Collapse section",
+        words: "fold",
         // The second is what Windows reports for the first on many keyboards.
         keys: &[
             key(CTRL_SHIFT, Key::OpenBracket),
@@ -108,9 +114,11 @@ pub const COMMANDS: &[Command] = &[
             let tab = app.tab_mut();
             tab.view.collapse_at_caret(&mut tab.doc, true);
         },
+        ..BASE
     },
     Command {
         name: "Expand section",
+        words: "unfold",
         keys: &[
             key(CTRL_SHIFT, Key::CloseBracket),
             key(CTRL_SHIFT, Key::CloseCurlyBracket),
@@ -120,25 +128,30 @@ pub const COMMANDS: &[Command] = &[
             let tab = app.tab_mut();
             tab.view.collapse_at_caret(&mut tab.doc, false);
         },
+        ..BASE
     },
     // Before the next one, whose shortcut is the same without Shift.
     Command {
         name: "Expand all sections",
+        words: "unfold",
         keys: &[key(Modifiers::ALT.plus(Modifiers::SHIFT), Key::Num0)],
         when: has_sections,
         run: |app, _| {
             let tab = app.tab_mut();
             tab.view.collapse_all(&mut tab.doc, false);
         },
+        ..BASE
     },
     Command {
         name: "Collapse all sections",
+        words: "fold",
         keys: &[key(Modifiers::ALT, Key::Num0)],
         when: has_sections,
         run: |app, _| {
             let tab = app.tab_mut();
             tab.view.collapse_all(&mut tab.doc, true);
         },
+        ..BASE
     },
 ];
 

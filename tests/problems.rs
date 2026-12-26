@@ -226,7 +226,7 @@ fn good_text_has_no_error_and_an_error_goes_away_when_it_is_corrected() {
     app.wait("the error to go", |app| !app.sees(says));
     app.press(Key::Backspace);
     app.wait("another error", |app| {
-        app.sees("The tag <a on line 2 has no closing >.") || app.sees("The tag </a on line 2 has no closing >.")
+        app.sees("The tag </a on line 2 has no closing >.")
     });
     app.click(&app.labels().into_iter().find(|l| l.contains("has no closing")).unwrap());
     app.type_text("|");

@@ -3,8 +3,9 @@
 
 mod common;
 
-use common::{file, start_with};
-use egui::{Key, Modifiers};
+use common::{TestApp, file, start_with, start_with_many_tabs};
+use egui::{Key, Modifiers, vec2};
+use egui_kittest::kittest::Queryable;
 
 #[test]
 #[ignore = "makes pictures to look at"]
@@ -33,7 +34,7 @@ fn pictures() {
     app.picture("commands-dark");
     app.press(Key::Escape);
     app.command("Use the light theme");
-    app.command("Move tabs to the top");
+    app.command("Show tabs at the top");
     app.picture("top");
 }
 
@@ -91,4 +92,74 @@ fn structured_text() {
             }
         }
     }
+}
+
+/// Everything the "Look" section of docs/product.md names, in both themes.
+#[test]
+#[ignore = "makes pictures to look at"]
+fn look() {
+    for theme in ["light", "dark"] {
+        let mut app = start_with_many_tabs(None);
+        app.command(&format!("Use the {theme} theme"));
+        let mut picture = |app: &mut TestApp, name: &str| app.picture(&format!("look-{name}-{theme}"));
+        states(&mut app, "right", &mut picture);
+        app.command("Show tabs at the top");
+        states(&mut app, "top", &mut picture);
+        for (scale, name) in [(1.5, "top-150"), (2.0, "top-200")] {
+            app.harness.set_pixels_per_point(scale);
+            app.settle();
+            picture(&mut app, name);
+        }
+        app.command("Show tabs on the right");
+        app.harness.set_size(vec2(480.0, 320.0));
+        for (open, name) in [
+            (None, "narrow"),
+            (Some((Modifiers::COMMAND, Key::Comma)), "narrow-settings"),
+            (Some((Modifiers::NONE, Key::F1)), "narrow-commands"),
+            (Some((Modifiers::COMMAND, Key::G)), "narrow-line"),
+        ] {
+            if let Some((modifiers, key)) = open {
+                app.press_with(modifiers, key);
+            }
+            app.settle();
+            picture(&mut app, name);
+        }
+        app.press(Key::Escape);
+        app.ctrl(Key::W);
+        picture(&mut app, "narrow-message");
+        app.command("Show tabs at the top");
+        picture(&mut app, "narrow-top");
+    }
+}
+
+fn states(app: &mut TestApp, place: &str, picture: &mut dyn FnMut(&mut TestApp, &str)) {
+    let mut take = |app: &mut TestApp, name: &str| picture(app, &format!("{place}-{name}"));
+    app.harness.hover_at(app.harness.get_by_label("Text").rect().center());
+    app.settle();
+    take(app, "tabs");
+    app.press(Key::F6);
+    take(app, "focus");
+    app.press_with(Modifiers::SHIFT, Key::F10);
+    take(app, "tab-menu-keys");
+    app.press(Key::Escape);
+    app.right_click("Readme.md (pinned)");
+    take(app, "tab-menu");
+    app.press(Key::Escape);
+    app.ctrl(Key::A);
+    app.right_click_at(app.harness.get_by_label("Text").rect().min + vec2(60.0, 30.0));
+    take(app, "text-menu");
+    app.press(Key::Escape);
+    app.press(Key::F1);
+    take(app, "commands");
+    app.type_text("wrap");
+    take(app, "commands-found");
+    app.press(Key::Escape);
+    app.ctrl(Key::G);
+    take(app, "line");
+    app.press(Key::Enter);
+    take(app, "line-wrong");
+    app.press(Key::Escape);
+    app.ctrl(Key::Comma);
+    take(app, "settings");
+    app.press(Key::Escape);
 }
