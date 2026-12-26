@@ -62,6 +62,7 @@ pub fn groups() -> impl Iterator<Item = &'static [Command]> {
         crate::ui_go_to_line::COMMANDS,
         crate::app::arrange::COMMANDS,
         crate::app::text::COMMANDS,
+        crate::app::structure::COMMANDS,
         crate::app::look::COMMANDS,
         crate::ui_settings::COMMANDS,
         crate::ui_commands::COMMANDS,
@@ -104,4 +105,6 @@ pub fn keys_text(ctx: &Context, keys: &KeyboardShortcut) -> String {
         .replace("Comma", ",")
         .replace("PageUp", "Page Up")
         .replace("PageDown", "Page Down")
+        .replace("OpenBracket", "[")
+        .replace("CloseBracket", "]")
 }
