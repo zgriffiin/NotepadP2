@@ -82,7 +82,7 @@ fn the_tabs_of_notepad_plus_plus_come_over_once() {
     write_session(&notepad, &entries, 6);
 
     let mut app = start_beside(folder(), notepad);
-    let offer = "Import 6 open tabs from Notepad++, with all unsaved text? Notepad++ stays as it is. \
+    let offer = "Import 6 open tabs from Notepad++, including unsaved notes and changes? Notepad++ is not changed. \
                  You can also do this later from All commands (Ctrl+Shift+P).";
     assert!(app.sees(offer));
     app.click("Import tabs");

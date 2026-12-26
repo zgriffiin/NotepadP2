@@ -387,11 +387,14 @@ impl App {
             // After the answer, the tab still closes.
             return self.ask_for_utf8(id, path, chosen, char);
         }
-        tab.close_when_saved = false;
+        // The user may have gone back to another tab, and this one is still open.
+        if std::mem::take(&mut tab.close_when_saved) {
+            self.activate(id);
+        }
         if let NotSaved::Failed(why) = why {
             return self.tell(format!("Couldn't save {}. {why}", path.display()), true);
         }
-        if tab.doc.is_modified() {
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id && t.doc.is_modified()) {
             let text = format!("{} isn't saved yet: choose which version to keep.", tab.title());
             self.tell(text, false);
         }

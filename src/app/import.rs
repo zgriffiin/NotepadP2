@@ -45,8 +45,8 @@ impl App {
         let tabs = if count == 1 { "tab" } else { "tabs" };
         self.message = Some(Message {
             text: format!(
-                "Import {count} open {tabs} from Notepad++, with all unsaved text? Notepad++ stays as it is. \
-                 You can also do this later from All commands (Ctrl+Shift+P)."
+                "Import {count} open {tabs} from Notepad++, including unsaved notes and changes? Notepad++ is not \
+                 changed. You can also do this later from All commands (Ctrl+Shift+P)."
             ),
             is_problem: false,
             until: None,

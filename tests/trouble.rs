@@ -47,7 +47,7 @@ fn text_that_cannot_be_written_while_the_app_closes_is_tried_again() {
 
 #[test]
 fn the_user_is_told_each_time_writing_starts_to_fail() {
-    let problem = "Couldn't save your notes and unsaved changes.";
+    let problem = "Couldn't back up your notes and unsaved changes.";
     let data = folder();
     let mut app = start_on(&data);
     note(&mut app, "0");
@@ -85,7 +85,10 @@ fn a_kept_text_that_cannot_be_read_keeps_its_tab_and_its_file() {
     let mut app = start_on(&data);
     assert!(is_told(&app, "Couldn't open this note."));
     app.click("plan.md");
-    assert!(is_told(&app, &format!("Couldn't open {}.", path.display())));
+    assert!(is_told(
+        &app,
+        &format!("Couldn't open the unsaved changes to {}.", path.display())
+    ));
     app.type_text("lost?");
     app.ctrl(Key::S);
     wait(&mut app);
@@ -109,18 +112,79 @@ fn a_kept_text_that_cannot_be_read_keeps_its_tab_and_its_file() {
 }
 
 #[test]
+fn unsaved_changes_that_could_not_be_read_outlive_the_same_file_opened_again() {
+    // Closes the file that was opened again first, or not.
+    for closes in [true, false] {
+        let data = folder();
+        let path = file("plan.md", "old");
+        let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+        app.type_text("!");
+        drop(app);
+        let held = hold(&text_file(&data, "!old"));
+        let mut app = start_on(&data);
+        drop(held);
+        app.ctrl(Key::W);
+        app.app_mut().open(vec![path]);
+        wait(&mut app);
+        assert_eq!(app.shown(), "old");
+        if closes {
+            app.ctrl(Key::W);
+            app.ctrl_shift(Key::T);
+            wait(&mut app);
+        }
+        app.ctrl_shift(Key::T);
+        wait(&mut app);
+        assert_eq!(app.shown(), "!old");
+        drop(app);
+        assert_eq!(start_on(&data).shown(), "!old");
+    }
+}
+
+#[test]
+fn a_tab_of_another_window_waits_until_its_text_can_be_read() {
+    let data = folder();
+    let path = file("plan.md", "old");
+    let first = start_on(&data);
+    let mut second = start_in(Some(data.clone()), vec![path.clone()]);
+    second.type_text("!");
+    drop(second);
+    drop(first);
+    std::fs::write(&path, "from another program").unwrap();
+    let mut texts = std::fs::read_dir(data.join("session-2"))
+        .unwrap()
+        .map(|f| f.unwrap().path());
+    let held = hold(&texts.find(|p| p.extension().is_some_and(|e| e == "txt")).unwrap());
+
+    let app = start_on(&data);
+    assert_eq!(app.tabs(), ["New note"]);
+    assert!(is_told(&app, "Some tabs of another window couldn't be restored yet"));
+    drop(app);
+    drop(held);
+    let mut app = start_on(&data);
+    app.click("plan.md (unsaved changes)");
+    assert_eq!(app.shown(), "!old");
+    app.ctrl(Key::S);
+    app.wait("the question", |app| app.sees("Keep my version"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "from another program");
+}
+
+#[test]
 fn a_closed_note_whose_text_is_gone_is_told() {
     let data = folder();
     let mut app = start_on(&data);
     note(&mut app, "My note");
+    note(&mut app, "Closed first");
+    app.ctrl(Key::W);
     app.ctrl(Key::W);
     drop(app);
     let mut app = start_on(&data);
     std::fs::remove_file(text_file(&data, "My note")).unwrap();
     app.ctrl_shift(Key::T);
     wait(&mut app);
-    assert!(is_told(&app, "Couldn't restore the unsaved text"), "{:?}", app.labels());
-    assert_eq!(app.tabs(), ["New note"]);
+    assert!(is_told(&app, "Couldn't restore the text of a note"));
+    app.ctrl_shift(Key::T);
+    wait(&mut app);
+    assert_eq!(app.shown(), "Closed first", "it does not block the one before it");
 }
 
 #[test]

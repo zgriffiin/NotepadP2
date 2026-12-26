@@ -177,7 +177,8 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     retry(|| replace_own(path, bytes))
 }
 
-fn retry<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+/// Does it again a few times when another program holds the file for a moment.
+pub(crate) fn retry<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 1;
     loop {
         match work() {

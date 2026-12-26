@@ -10,7 +10,7 @@ use crate::encoding::Format;
 use crate::files::Stamp;
 use crate::fsutil::TEMP;
 use crate::present::Kind;
-use crate::store::Store;
+use crate::store::{Store, retry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -134,6 +134,8 @@ pub struct Found {
     pub is_first_start: bool,
     /// The list of tabs could not be read, so some tabs may be missing.
     pub is_damaged: bool,
+    /// Another program holds texts of a window that ended, so its tabs come at a later start.
+    pub is_held: bool,
 }
 
 /// The folder of this window in the data folder.
@@ -164,9 +166,12 @@ impl Slot {
                 && let Ok(Some(lock)) = lock_slot(&folder.join(&other))
             {
                 locks.push(lock);
-                adopt(store, &mut found.saved, &name, &other);
-                adopted.push(format!("{other}/{FILE}"));
-                adopted.push(format!("{other}/{BACKUP}"));
+                if adopt(store, &mut found.saved, &name, &other) {
+                    adopted.push(format!("{other}/{FILE}"));
+                    adopted.push(format!("{other}/{BACKUP}"));
+                } else {
+                    found.is_held = true;
+                }
             }
         }
         let mut texts = texts_in(&folder.join(&name));
@@ -278,32 +283,40 @@ fn read(store: &Store, slot: &str) -> Found {
         saved,
         is_first_start: !was_used && texts.is_empty(),
         is_damaged: was_used,
+        is_held: false,
     }
 }
 
 /// Moves the tabs of a window that ended into `saved`. Its session file is deleted when `saved`
 /// is on disk; if the app ends before that, the same tabs are found again and known by their ids.
-fn adopt(store: &Store, saved: &mut Saved, slot: &str, other: &str) {
-    let Some(folder) = store.folder() else { return };
+/// A tab whose text cannot be moved now stays there, and then this returns false.
+fn adopt(store: &Store, saved: &mut Saved, slot: &str, other: &str) -> bool {
+    let Some(folder) = store.folder() else { return false };
     let found = read(store, other).saved;
+    let mut held = HashSet::new();
     for text in texts_in(&folder.join(other)) {
         let from = folder.join(other).join(&text);
-        let _ = if found.gone.contains(&text) {
-            std::fs::remove_file(from)
-        } else {
-            std::fs::rename(from, folder.join(slot).join(&text))
-        };
+        if found.gone.contains(&text) {
+            let _ = std::fs::remove_file(from);
+        } else if retry(|| std::fs::rename(&from, folder.join(slot).join(&text))).is_err() {
+            held.insert(text);
+        }
     }
+    let is_here = |r: &Record| r.text.as_ref().is_none_or(|text| !held.contains(text));
     let known: HashSet<u64> = saved.records().map(|r| r.id).collect();
     let paths: HashSet<String> = saved.tabs.iter().filter_map(|r| r.path.clone()).collect();
     let is_new = |r: &Record| {
         let open = r.text.is_none() && r.path.as_ref().is_none_or(|p| paths.contains(p));
-        !known.contains(&r.id) && !open
+        !known.contains(&r.id) && !open && is_here(r)
     };
     saved.tabs.extend(found.tabs.into_iter().filter(is_new));
-    let closed = found.closed.into_iter().filter(|c| !known.contains(&c.tab.id));
+    let closed = found
+        .closed
+        .into_iter()
+        .filter(|c| !known.contains(&c.tab.id) && is_here(&c.tab));
     saved.closed.extend(closed);
     saved.closed.sort_by_key(|c| c.at);
+    held.is_empty()
 }
 
 fn names_in(folder: &Path) -> impl Iterator<Item = String> {

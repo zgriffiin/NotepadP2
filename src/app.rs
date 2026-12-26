@@ -2,6 +2,7 @@
 //! modules below, each with its list of commands.
 
 pub mod arrange;
+mod closed;
 pub mod files;
 pub mod import;
 pub mod look;
@@ -22,10 +23,11 @@ use crate::ui_commands::CommandsBox;
 use crate::ui_go_to_line::GoToLine;
 use crate::ui_menu::OpenMenu;
 use crate::window_place::{self, WindowPlace};
+use closed::Closed;
 use eframe::egui;
 use files::Files;
 use outside::Watcher;
-use session::{Closed, Session};
+use session::Session;
 use std::collections::VecDeque;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,7 @@
 //! Keeps the tabs and all text that is not in a file, so they are there again after closing, a
 //! crash or a restart. What is on disk, and in which order it is written, is in `saved.rs`.
 
+use super::closed::{Closed, What};
 use super::files::Done;
 use super::saved::{self, ClosedRecord, Found, Record, Saved, Slot};
 use super::{App, Tab};
@@ -34,19 +35,6 @@ pub struct Loading {
     pub problem: Option<String>,
 }
 
-/// A closed tab, to open again.
-pub struct Closed {
-    /// When it was closed, in seconds since 1970.
-    at: u64,
-    what: What,
-}
-
-enum What {
-    /// A note closed since the app started, with its undo history.
-    Tab(Box<Tab>),
-    Record(Record),
-}
-
 #[derive(Default)]
 pub struct Session {
     slot: Option<Slot>,
@@ -60,7 +48,7 @@ pub struct Session {
     told: bool,
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     since.map_or(0, |d| d.as_secs())
 }
@@ -105,11 +93,23 @@ impl App {
         // Pinned tabs come first, also those of another window that ended.
         restored.sort_by_key(|(place, tab)| (!tab.pinned, *place));
         if found.is_damaged {
-            let text = "The list of open tabs was damaged. All notes and unsaved changes are restored. If a file is \
-                        missing from the tabs, open it again.";
+            let texts = if self.session.is_missing {
+                "The text of some notes is no longer on this PC"
+            } else {
+                "All notes and unsaved changes are restored"
+            };
+            let text = format!(
+                "The list of open tabs was damaged. {texts}, and some files may be missing from the tabs. Open those \
+                 again."
+            );
             self.tell(text, true);
         } else if self.session.is_missing {
-            let text = "Couldn't restore all notes and unsaved changes, because their text is no longer on this PC.";
+            let text =
+                "Some notes or unsaved changes couldn't be restored, because their text is no longer on this PC.";
+            self.tell(text, true);
+        } else if found.is_held {
+            let text = "Some tabs of another window couldn't be restored yet, because another program is using their \
+                        files. Close NotepadP2 and start it again to restore them.";
             self.tell(text, true);
         }
         self.tabs = restored.into_iter().map(|(_, tab)| tab).collect();
@@ -214,7 +214,7 @@ impl App {
     }
 
     /// A tab that gets its text a moment later.
-    fn reread(&mut self, record: Record) -> Tab {
+    pub(super) fn reread(&mut self, record: Record) -> Tab {
         let id = record.id;
         match self.text_reader(&record) {
             Some(read) => self.read(move || Done::TextRead(id, read())),
@@ -233,73 +233,28 @@ impl App {
         let Some(loading) = &self.tabs[index].loading else {
             return;
         };
-        let (record, pinned, title) = (
-            loading.record.clone(),
-            self.tabs[index].pinned,
-            self.tabs[index].title(),
-        );
+        let (record, pinned) = (loading.record.clone(), self.tabs[index].pinned);
+        let is_note = record.path.is_none();
         self.session.is_missing = false;
         match self.restore(record, Some(text)) {
             Some(tab) => self.tabs[index] = Tab { pinned, ..tab },
-            None => self.close_now(id),
+            None => {
+                self.close_now(id);
+                // There is nothing left to open again.
+                self.closed.retain(|c| c.record().id != id);
+            }
         }
         if self.session.is_missing {
+            let whose = if is_note {
+                "the text of a note"
+            } else {
+                "the unsaved changes to a file"
+            };
             self.tell(
-                format!("Couldn't restore the unsaved text of {title}, because it is no longer on this PC."),
+                format!("Couldn't restore {whose}, because the text is no longer on this PC."),
                 true,
             );
         }
-    }
-
-    /// Puts a tab that left the window with the closed ones. Text of a file that is not saved
-    /// is given up here, so ask first.
-    pub(super) fn keep_closed(&mut self, tab: Tab) {
-        let what = if tab.path.is_some() || tab.loading.is_some() {
-            // Its file has the text. It is read again then, because it may change until then.
-            let path = tab.path.clone();
-            self.closed
-                .retain(|c| c.record().path().is_none() || c.record().path() != path);
-            let mut record = tab.record();
-            if tab.loading.is_none() {
-                record.text = None;
-            }
-            if tab.doc.is_modified() {
-                // Another import can bring the changes back that the user gave up here.
-                record.origin = None;
-            }
-            What::Record(record)
-        } else {
-            What::Tab(Box::new(tab))
-        };
-        if !matches!(&what, What::Tab(tab) if tab.is_blank()) {
-            self.closed.push(Closed { at: now(), what });
-        }
-    }
-
-    pub fn reopen_tab(&mut self) {
-        let Some(closed) = self.closed.pop() else { return };
-        let tab = match closed.what {
-            What::Tab(tab) => *tab,
-            What::Record(record) => {
-                if let Some(path) = record.path()
-                    && let Some(id) = self.tab_of(&path)
-                {
-                    return self.activate(id);
-                }
-                self.reread(record)
-            }
-        };
-        self.add_tab(tab);
-    }
-
-    /// True when a note of Notepad++ is here, open or closed, with this text.
-    pub(super) fn has_origin(&self, origin: &saved::Origin) -> bool {
-        let closed = self.closed.iter().filter_map(|c| match &c.what {
-            What::Tab(tab) => tab.origin.as_ref(),
-            What::Record(record) => record.origin.as_ref(),
-        });
-        let open = self.tabs.iter().filter_map(|t| t.origin.as_ref());
-        open.chain(closed).any(|o| o == origin)
     }
 
     /// Writes what changed, a moment after the last change. Call it in every frame: it only
@@ -335,7 +290,8 @@ impl App {
         self.session.told = problem.is_some();
         if let Some(why) = problem.filter(|_| is_new) {
             let text = format!(
-                "Couldn't save your notes and unsaved changes. Leave NotepadP2 open: it tries again every second. {why}"
+                "Couldn't back up your notes and unsaved changes. If you close NotepadP2 now, the latest text may be \
+                 lost. It tries again every second. {why}"
             );
             self.tell(text, true);
         }
@@ -405,22 +361,6 @@ impl Drop for App {
     }
 }
 
-impl Closed {
-    fn record(&self) -> Record {
-        match &self.what {
-            What::Tab(tab) => tab.record(),
-            What::Record(record) => record.clone(),
-        }
-    }
-
-    fn saved(&self) -> ClosedRecord {
-        ClosedRecord {
-            at: self.at,
-            tab: self.record(),
-        }
-    }
-}
-
 impl Tab {
     /// A tab whose text is on disk but is not read yet, or could not be read.
     fn unread(record: Record, problem: Option<String>) -> Self {
@@ -445,7 +385,7 @@ impl Tab {
             }
     }
 
-    fn record(&self) -> Record {
+    pub(super) fn record(&self) -> Record {
         let (selection, top) = (self.doc.selection(), self.view.anchor());
         let record = Record {
             id: self.id,

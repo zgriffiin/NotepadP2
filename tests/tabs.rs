@@ -114,3 +114,20 @@ fn pinned_tabs_and_their_order_come_back() {
     drop(app);
     assert_eq!(state(&start_in(Some(data), Vec::new())), before);
 }
+
+#[test]
+fn closing_other_tabs_ends_at_the_tab_that_was_kept() {
+    let paths = ["a.txt", "b.txt", "c.txt"].map(|name| file(name, "old"));
+    for answer in ["Save", "Don't save"] {
+        let mut app = start_with(paths.to_vec());
+        app.type_text("!");
+        for name in ["b.txt", "a.txt"] {
+            app.click(name);
+            app.command("Pin tab");
+        }
+        app.command("Close other tabs");
+        app.click(answer);
+        app.wait("the save", |app| !app.app().is_busy());
+        assert_eq!((app.tabs().len(), app.app().tab().title().as_str()), (2, "a.txt"));
+    }
+}

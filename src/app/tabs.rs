@@ -179,12 +179,15 @@ impl App {
         }
         let (name, path) = (tab.title(), tab.path.as_deref().unwrap_or(Path::new("")).display());
         let (title, text) = if tab.outside.is_gone() {
-            let text = format!("{path} was deleted, moved or renamed. If you don't save, the text will be lost.");
+            let text = format!(
+                "{path} was deleted, moved or renamed. If you save, it is created there again. If you don't save, the text will be lost."
+            );
             (format!("Save {name}?"), text)
         } else {
             let text = format!("If you don't save, your changes to {path} will be lost.");
             (format!("Save changes to {name}?"), text)
         };
+        let back = self.tab().id;
         self.ask(Question {
             title,
             text,
@@ -195,13 +198,23 @@ impl App {
                         app.tab_mut().close_when_saved = true;
                         app.save(false);
                     }
+                    app.after_question(back);
                 }),
-                Choice::new("Don't save", move |app, _| app.close_now(id)),
+                Choice::new("Don't save", move |app, _| {
+                    app.close_now(id);
+                    app.after_question(back);
+                }),
                 // It also ends the closing of several tabs.
                 Choice::new("Cancel", |app, _| app.questions.retain(|q| q.closes.is_none())),
             ],
             closes: Some(id),
         });
+    }
+
+    /// Shows the tab that the next question is about, or else the one that was in view before.
+    fn after_question(&mut self, back: u64) {
+        let next = self.questions.front().and_then(|question| question.closes);
+        self.activate(next.unwrap_or(back));
     }
 
     /// Closes a tab without a question. Unsaved changes of a file are lost.
