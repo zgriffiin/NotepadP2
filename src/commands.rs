@@ -30,6 +30,7 @@ pub fn all() -> impl Iterator<Item = &'static Command> {
         crate::app::files::COMMANDS,
         crate::app::tabs::COMMANDS,
         crate::app::text::COMMANDS,
+        crate::app::markdown::COMMANDS,
         crate::app::look::COMMANDS,
         crate::ui_commands::COMMANDS,
     ]

@@ -5,6 +5,7 @@ use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::files::{self, Loaded};
 use crate::fsutil::same_path;
+use crate::present::Kind;
 use eframe::egui::{self, Key};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,6 +19,8 @@ enum Done {
         path: PathBuf,
         result: Result<(), String>,
     },
+    /// The file of a link, to open here, or why it does not open.
+    Found(Result<Option<PathBuf>, String>),
 }
 
 /// The dialogs that ask for files. Tests put their own in place.
@@ -49,6 +52,11 @@ impl Files {
             busy: 0,
             ctx: ctx.clone(),
         }
+    }
+
+    /// Looks for the file of a link on a thread. When `find` returns one, it opens here.
+    pub(super) fn look_up(&mut self, find: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static) {
+        self.start(move || Done::Found(find()));
     }
 
     fn start(&mut self, work: impl FnOnce() -> Done + Send + 'static) {
@@ -121,7 +129,12 @@ impl App {
             Some(path) if !ask => Some(path.clone()),
             path => {
                 let title = tab.title();
-                let name = if path.is_some() { title } else { file_name(&title) };
+                let extension = if tab.kind == Kind::Markdown { "md" } else { "txt" };
+                let name = if path.is_some() {
+                    title
+                } else {
+                    file_name(&title, extension)
+                };
                 (self.files.dialogs.save)(&name)
             }
         };
@@ -156,6 +169,8 @@ impl App {
                         tab.set_path(path);
                     }
                 }
+                Done::Found(Ok(path)) => self.open(path.into_iter().collect()),
+                Done::Found(Err(why)) => self.tell(why, true),
                 Done::Saved {
                     path, result: Err(why), ..
                 } => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
@@ -176,7 +191,7 @@ impl App {
 }
 
 /// A file name for a note with this title.
-fn file_name(title: &str) -> String {
+fn file_name(title: &str, extension: &str) -> String {
     let name: String = title
         .chars()
         .map(|c| {
@@ -188,5 +203,5 @@ fn file_name(title: &str) -> String {
         })
         .take(60)
         .collect();
-    format!("{}.txt", name.trim().trim_end_matches('.'))
+    format!("{}.{extension}", name.trim().trim_end_matches('.'))
 }

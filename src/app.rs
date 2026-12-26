@@ -3,6 +3,7 @@
 
 pub mod files;
 pub mod look;
+pub mod markdown;
 pub mod tabs;
 pub mod text;
 
@@ -10,6 +11,7 @@ use crate::settings::{self, Settings};
 use crate::store::Store;
 use crate::theme;
 use crate::ui_commands::CommandsBox;
+use crate::ui_link::LinkBox;
 use eframe::egui;
 use files::Files;
 use std::path::PathBuf;
@@ -27,6 +29,9 @@ pub struct App {
     pub(crate) store: Store,
     pub(crate) files: Files,
     pub(crate) commands_box: Option<CommandsBox>,
+    pub(crate) link_box: Option<LinkBox>,
+    /// Opens an address or a document in the program that Windows has for it.
+    pub(crate) show: fn(&std::ffi::OsStr),
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
@@ -54,6 +59,8 @@ impl App {
             store,
             files: Files::new(&cc.egui_ctx),
             commands_box: None,
+            link_box: None,
+            show: markdown::show,
             message: None,
             closed: Vec::new(),
             next_tab: 1,
@@ -102,6 +109,6 @@ impl App {
 
     /// True while something in front of the text has the keyboard.
     pub fn dialog_open(&self) -> bool {
-        self.commands_box.is_some()
+        self.commands_box.is_some() || self.link_box.is_some()
     }
 }

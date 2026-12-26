@@ -21,6 +21,8 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// What kind of text it holds. Change it with `set_kind`.
     pub kind: Kind,
+    /// Shows Markdown with its signs, until the tab is closed.
+    pub shows_source: bool,
     pub format: Format,
     pub pinned: bool,
 }
@@ -34,6 +36,7 @@ impl Tab {
             doc,
             path: None,
             kind: Kind::Plain,
+            shows_source: false,
             format: Format::default(),
             pinned: false,
         }
@@ -50,6 +53,7 @@ impl Tab {
 
     pub fn set_kind(&mut self, kind: Kind) {
         self.kind = kind;
+        self.shows_source = false;
         self.view.present(kind.presenter());
     }
 
@@ -138,7 +142,10 @@ impl App {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        let tab = self.tabs.remove(index);
+        let mut tab = self.tabs.remove(index);
+        if tab.shows_source {
+            tab.show_source(false);
+        }
         if !tab.is_blank() {
             self.closed.push(tab);
         }

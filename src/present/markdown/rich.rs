@@ -1,0 +1,367 @@
+//! Text with its looks, apart from the signs that make them. Bold, italic and the like change
+//! here, and `write` puts the signs back in places where Markdown accepts them.
+
+use super::inline::{self, Kind, is_sign};
+use super::para::Para;
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// A look of some text, with what is needed to write it as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Bold and italic keep the sign they were made with, `*` or `_`.
+    Strong(char),
+    Emphasis(char),
+    Strike,
+    /// One of the `wraps`.
+    Link(usize),
+    Code(usize),
+}
+
+/// The wrap of code that has none yet.
+pub const NEW_CODE: usize = usize::MAX;
+
+impl Mark {
+    /// True for the same look, whatever sign makes it.
+    pub fn is(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Strong(_), Self::Strong(_))
+            | (Self::Emphasis(_), Self::Emphasis(_))
+            | (Self::Code(_), Self::Code(_)) => true,
+            _ => self == other,
+        }
+    }
+
+    /// Looks whose signs do not work next to a space.
+    fn is_tight(self) -> bool {
+        matches!(self, Self::Strong(_) | Self::Emphasis(_) | Self::Strike)
+    }
+}
+
+pub fn has(marks: &[Mark], mark: Mark) -> bool {
+    marks.iter().any(|m| m.is(mark))
+}
+
+/// One shown character.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub shown: char,
+    /// How it is written, such as with a backslash before it.
+    pub raw: String,
+    pub marks: Vec<Mark>,
+}
+
+#[derive(Clone, Default)]
+pub struct Rich {
+    pub cells: Vec<Cell>,
+    /// What is written before and after the text of each link, picture and piece of code.
+    wraps: Vec<(String, String)>,
+}
+
+/// What is beside a text that is written.
+#[derive(Clone, Copy)]
+pub struct Beside<'a> {
+    pub before: Option<char>,
+    pub after: Option<char>,
+    /// The addresses of links that are used by name.
+    pub addresses: &'a HashMap<String, String>,
+}
+
+/// Text with its signs, and where each character of it is.
+pub struct Written {
+    pub text: String,
+    /// The places right before and right after each character, inside the signs around it.
+    pub starts: Vec<usize>,
+    pub ends: Vec<usize>,
+}
+
+impl Rich {
+    /// The characters `range` of a paragraph. `raw` gives the source between two positions.
+    pub fn new(para: &Para, range: Range<usize>, raw: impl Fn(Range<usize>) -> String) -> Self {
+        let mut rich = Self::default();
+        let mut marks = vec![Vec::new(); range.len()];
+        let mut hidden = vec![false; range.len()];
+        let mut before = vec![String::new(); range.len() + 1];
+        let inside = |r: &Range<usize>| r.start.max(range.start)..r.end.min(range.end).max(r.start.max(range.start));
+        let text = |r: Range<usize>| raw(para.at[r.start]..para.at[r.end]);
+        for span in &para.spans {
+            let whole = span.whole();
+            if whole.end <= range.start || whole.start >= range.end || span.kind == Kind::Quiet {
+                continue;
+            }
+            if span.inside().is_empty() && !span.open.is_empty() {
+                // A picture without a text stays whole.
+                before[whole.start - range.start] = text(whole.clone());
+                hidden[whole.start - range.start..whole.end - range.start].fill(true);
+                continue;
+            }
+            for sign in [&span.open, &span.close] {
+                inside(sign).for_each(|i| hidden[i - range.start] = true);
+            }
+            let mark = match span.kind {
+                Kind::Strong => Mark::Strong(para.text[span.open.start]),
+                Kind::Emphasis => Mark::Emphasis(para.text[span.open.start]),
+                Kind::Strike => Mark::Strike,
+                Kind::Escaped => {
+                    before[span.inside().start - range.start] = "\\".into();
+                    continue;
+                }
+                Kind::Address(_) if span.open.is_empty() => continue,
+                Kind::Code => Mark::Code(rich.wrap(text(span.open.clone()), text(span.close.clone()))),
+                _ => Mark::Link(rich.wrap(text(span.open.clone()), text(span.close.clone()))),
+            };
+            inside(&span.inside()).for_each(|i| marks[i - range.start].push(mark));
+        }
+        for index in range.clone() {
+            let place = index - range.start;
+            if hidden[place] {
+                let raw = std::mem::take(&mut before[place]);
+                if !raw.is_empty() {
+                    let marks = std::mem::take(&mut marks[place]);
+                    rich.cells.push(Cell {
+                        shown: '\u{FFFC}',
+                        raw,
+                        marks,
+                    });
+                }
+                continue;
+            }
+            rich.cells.push(Cell {
+                shown: para.text[index],
+                raw: std::mem::take(&mut before[place]) + &text(index..index + 1),
+                marks: std::mem::take(&mut marks[place]),
+            });
+        }
+        rich
+    }
+
+    pub fn wrap(&mut self, open: String, close: String) -> usize {
+        self.wraps.push((open, close));
+        self.wraps.len() - 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    /// Writes the line ends in another way.
+    pub fn set_line_ends(&mut self, raw: &str) {
+        for cell in self.cells.iter_mut().filter(|c| c.shown == '\n') {
+            cell.shown = if raw.starts_with('\n') { '\n' } else { ' ' };
+            raw.clone_into(&mut cell.raw);
+        }
+    }
+
+    /// Adds the text after this one.
+    pub fn append(&mut self, other: Self) {
+        let moved = self.wraps.len();
+        self.wraps.extend(other.wraps);
+        self.cells.extend(other.cells.into_iter().map(|mut cell| {
+            for mark in &mut cell.marks {
+                match mark {
+                    Mark::Link(wrap) | Mark::Code(wrap) if *wrap != NEW_CODE => *wrap += moved,
+                    _ => {}
+                }
+            }
+            cell
+        }));
+    }
+
+    /// Adds text with these looks at the end.
+    pub fn push(&mut self, text: &str, marks: &[Mark]) {
+        self.cells.extend(text.chars().map(|c| Cell {
+            shown: c,
+            raw: c.to_string(),
+            marks: marks.to_vec(),
+        }));
+    }
+
+    pub fn is_all(&self, range: Range<usize>, mark: Mark) -> bool {
+        let mut cells = self.cells[range].iter().filter(|c| !c.shown.is_whitespace()).peekable();
+        cells.peek().is_some() && cells.all(|c| has(&c.marks, mark))
+    }
+
+    pub fn set(&mut self, range: Range<usize>, mark: Mark, on: bool) {
+        for cell in &mut self.cells[range] {
+            cell.marks.retain(|m| !m.is(mark));
+            let is_code = has(&cell.marks, Mark::Code(0));
+            if on {
+                cell.marks.push(mark);
+            }
+            // Signs mean nothing inside code; outside of it they need a backslash.
+            if matches!(mark, Mark::Code(_)) && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
+                cell.raw = if !on && !is_code && "\\`*_[]<~".contains(cell.shown) {
+                    format!("\\{}", cell.shown)
+                } else {
+                    cell.shown.to_string()
+                };
+            }
+        }
+    }
+
+    /// Takes looks away from the ends of a run where their signs would not work: from spaces,
+    /// and from a sign such as a colon with a letter right outside.
+    fn tidy(&mut self, before: Option<char>, after: Option<char>) {
+        let kinds: Vec<Mark> = self.cells.iter().flat_map(|c| c.marks.iter().copied()).collect();
+        for mark in [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike] {
+            if !has(&kinds, mark) {
+                continue;
+            }
+            let mut start = 0;
+            while start < self.cells.len() {
+                let end = self.run_end(start, mark);
+                if end > start {
+                    self.tidy_run(start..end, mark, before, after);
+                }
+                start = end.max(start + 1);
+            }
+        }
+    }
+
+    /// The end of the run of characters with this look that starts at `from`.
+    fn run_end(&self, from: usize, mark: Mark) -> usize {
+        let run = self.cells[from..].iter().take_while(|c| has(&c.marks, mark));
+        from + run.count()
+    }
+
+    fn tidy_run(&mut self, run: Range<usize>, mark: Mark, before: Option<char>, after: Option<char>) {
+        let shown = |i: usize| self.cells.get(i).map(|c| c.shown);
+        let stuck = |edge: Option<char>, outside: Option<char>| match edge {
+            Some(c) => c.is_whitespace() || (is_sign(c) && outside.is_some_and(char::is_alphanumeric)),
+            None => false,
+        };
+        let (mut start, mut end) = (run.start, run.end);
+        while start < end && stuck(shown(start), start.checked_sub(1).map_or(before, shown)) {
+            start += 1;
+        }
+        while end > start && stuck(shown(end - 1), if end < self.cells.len() { shown(end) } else { after }) {
+            end -= 1;
+        }
+        for edge in [run.start..start, end..run.end] {
+            for cell in &mut self.cells[edge] {
+                cell.marks.retain(|m| !m.is(mark));
+            }
+        }
+    }
+
+    /// The text with signs.
+    pub fn write(&mut self, beside: Beside<'_>) -> Written {
+        self.tidy(beside.before, beside.after);
+        let written = self.write_with(None);
+        if self.is_right(&written.text, beside) {
+            return written;
+        }
+        // Italic text beside bold text can need the other sign.
+        let written = self.write_with(Some('_'));
+        if self.is_right(&written.text, beside) {
+            return written;
+        }
+        // Rather plain than with signs that show.
+        for cell in &mut self.cells {
+            cell.marks.retain(|m| !m.is_tight());
+        }
+        self.write_with(None)
+    }
+
+    /// True when the text means what this says.
+    fn is_right(&self, text: &str, beside: Beside<'_>) -> bool {
+        let Beside {
+            before,
+            after,
+            addresses,
+        } = beside;
+        let chars: Vec<char> = before.into_iter().chain(text.chars()).chain(after).collect();
+        let shown = usize::from(before.is_some())..chars.len() - usize::from(after.is_some());
+        let para = Para {
+            at: (0..=chars.len()).collect(),
+            spans: inline::spans(&chars, addresses),
+            text: chars.clone(),
+        };
+        let again = Self::new(&para, shown, |range| chars[range].iter().collect());
+        let is_look = |m: &&Mark| m.is_tight() || matches!(m, Mark::Code(_));
+        let same = |a: &Cell, b: &Cell| {
+            let looks = |c: &Cell| c.marks.iter().filter(is_look).count();
+            looks(a) == looks(b) && a.marks.iter().filter(is_look).all(|m| has(&b.marks, *m))
+        };
+        // The signs before the lines of a quote are part of a line end here, and not read again.
+        let mut again = again.cells.iter();
+        self.cells.iter().all(|cell| {
+            let chars = if cell.shown == '\n' {
+                cell.raw.trim_start_matches('\\').chars().count()
+            } else {
+                1
+            };
+            let mut found = again.by_ref().take(chars);
+            let first = found.next();
+            found.for_each(drop);
+            first.is_some_and(|c| c.shown == cell.shown && same(cell, c))
+        }) && again.next().is_none()
+    }
+
+    fn write_with(&self, emphasis: Option<char>) -> Written {
+        let mut written = Written {
+            text: String::new(),
+            starts: Vec::with_capacity(self.cells.len()),
+            ends: Vec::with_capacity(self.cells.len()),
+        };
+        let mut open: Vec<(Mark, String)> = Vec::new();
+        let mut len = 0;
+        for (index, cell) in self.cells.iter().enumerate() {
+            let mut keep = open.iter().take_while(|(m, _)| has(&cell.marks, *m)).count();
+            let is_new = |m: &&Mark, open: &[(Mark, String)]| !open.iter().any(|(o, _)| o.is(**m));
+            // Nothing starts inside code, so code ends first and starts again.
+            let code = open.iter().position(|(m, _)| matches!(m, Mark::Code(_)));
+            if let Some(code) = code.filter(|_| cell.marks.iter().any(|m| is_new(&m, &open[..keep]))) {
+                keep = keep.min(code);
+            }
+            for (_, close) in open.drain(keep..).rev() {
+                len += close.chars().count();
+                written.text.push_str(&close);
+            }
+            let mut new: Vec<Mark> = cell.marks.iter().filter(|m| is_new(m, &open)).copied().collect();
+            // The one that goes on the longest is the outer one.
+            new.sort_by_key(|m| {
+                let is_code = matches!(m, Mark::Code(_));
+                (is_code, std::cmp::Reverse(self.run_end(index, *m)))
+            });
+            for mark in new {
+                let (start, end) = self.signs(mark, index, emphasis);
+                len += start.chars().count();
+                written.text.push_str(&start);
+                open.push((mark, end));
+            }
+            written.starts.push(len);
+            len += cell.raw.chars().count();
+            written.text.push_str(&cell.raw);
+            written.ends.push(len);
+        }
+        for (_, close) in open.into_iter().rev() {
+            written.text.push_str(&close);
+        }
+        written
+    }
+
+    /// The signs before and after text with this look that starts at `index`.
+    fn signs(&self, mark: Mark, index: usize, emphasis: Option<char>) -> (String, String) {
+        let both = |sign: String| (sign.clone(), sign);
+        match mark {
+            Mark::Strong(sign) => both(format!("{sign}{sign}")),
+            Mark::Emphasis(sign) => both(emphasis.unwrap_or(sign).to_string()),
+            Mark::Strike => both("~~".into()),
+            Mark::Link(wrap) => self.wraps[wrap].clone(),
+            Mark::Code(wrap) => {
+                let run = index..self.run_end(index, mark);
+                let text: String = self.cells[run].iter().map(|c| c.shown).collect();
+                let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                match self.wraps.get(wrap) {
+                    Some((open, close)) if longest == 0 => (open.clone(), close.clone()),
+                    _ => {
+                        let ticks = "`".repeat(longest + 1);
+                        let pad = if longest > 0 { " " } else { "" };
+                        (format!("{ticks}{pad}"), format!("{pad}{ticks}"))
+                    }
+                }
+            }
+        }
+    }
+}

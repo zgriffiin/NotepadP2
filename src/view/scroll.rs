@@ -63,7 +63,7 @@ impl View {
 
     /// The top of the piece `target`, from the top of the view; `None` when it is more than one
     /// view away.
-    fn y_of(&mut self, cx: Cx<'_>, target: At) -> Option<f32> {
+    pub(super) fn y_of(&mut self, cx: Cx<'_>, target: At) -> Option<f32> {
         let limit = cx.area.height();
         let mut at = self.index.at_char(self.anchor.start);
         let mut y = -self.anchor.below;

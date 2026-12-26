@@ -1,6 +1,7 @@
 //! One piece of text, laid out: where its characters are on screen.
 
-use crate::present::{Backdrop, Look, Presenter, Side, Source, SourceMap};
+use super::motion;
+use crate::present::{Action, Backdrop, Fill, Look, Presenter, Side, Source, SourceMap, Target};
 use eframe::egui::text::{CCursor, CharIndex};
 use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use std::ops::Range;
@@ -12,6 +13,13 @@ pub struct Laid {
     pub height: f32,
     pub width: f32,
     pub backdrop: Option<Backdrop>,
+    pub fills: Vec<Fill>,
+    /// The caret goes over the piece.
+    pub skip: bool,
+    targets: Vec<Target>,
+    /// Where the room of each part starts, when it is wider than its text.
+    columns: Vec<f32>,
+    says: String,
     above: f32,
 }
 
@@ -50,14 +58,20 @@ impl Laid {
             width,
             above: shown.above,
             backdrop: shown.backdrop,
+            fills: shown.fills,
+            skip: shown.skip,
+            targets: shown.targets,
+            columns: shown.columns,
+            says: shown.says,
             parts,
         }
     }
 
-    /// The shown text, with a tab between parts.
+    /// The shown text, with a tab between parts. Signs from the icon font have no text.
     pub fn text(&self) -> String {
         let texts: Vec<&str> = self.parts.iter().map(|p| p.galley.text()).collect();
-        texts.join("\t")
+        let text = self.says.clone() + &texts.join("\t");
+        text.replace(|c| matches!(c, '\u{E000}'..='\u{F8FF}'), "")
     }
 
     pub fn paint(&self, painter: &Painter, origin: Pos2) {
@@ -84,8 +98,11 @@ impl Laid {
 
     /// The source position nearest to `pos`, which is relative to the piece.
     pub fn hit(&self, pos: Pos2) -> usize {
-        let part = self.parts.iter().rev().find(|p| p.left <= pos.x).or(self.parts.first());
-        let Some(part) = part else { return 0 };
+        let left = |(index, part): &(usize, &LaidPart)| self.columns.get(*index).copied().unwrap_or(part.left);
+        let part = self.parts.iter().enumerate().rev().find(|p| left(p) <= pos.x);
+        let Some(part) = part.map(|(_, part)| part).or(self.parts.first()) else {
+            return 0;
+        };
         // Above and below the text count as its first and last row.
         let mut inside: Vec2 = pos - pos2(part.left, self.above);
         inside.y = inside.y.min(part.galley.size().y - 1.0).max(1.0);
@@ -97,9 +114,39 @@ impl Laid {
         if !cursor.prefer_next_row && row + 1 < part.galley.rows.len() {
             shown = shown.saturating_sub(1);
         }
-        let at_end = shown == part.len;
-        part.map
-            .to_source(shown, if at_end { Side::Before } else { Side::After })
+        // Text typed at the end of bold text is bold too, so the caret stays inside.
+        part.map.to_source(shown, Side::Before)
+    }
+
+    /// The source position of the first shown character.
+    pub fn start(&self) -> usize {
+        self.parts.first().map_or(0, |p| p.map.to_source(0, Side::Before))
+    }
+
+    /// What a click on `pos` does, other than placing the caret.
+    pub fn action(&self, pos: Pos2) -> Option<&Action> {
+        let target = self.targets.iter().find(|target| match target.action {
+            Action::Open(_) => self.rects(&target.range).iter().any(|r| r.contains(pos)),
+            Action::Check(_) => {
+                let row = self.caret(target.range.start);
+                let box_width = row.height() * 1.4;
+                (row.left() - box_width..row.left() - 4.0).contains(&pos.x) && row.y_range().contains(pos.y)
+            }
+        });
+        target.map(|t| &t.action)
+    }
+
+    /// The address of the link at the source position `at`.
+    pub fn address(&self, at: usize) -> Option<&str> {
+        self.targets.iter().find_map(|target| match &target.action {
+            Action::Open(address) if target.range.start <= at && at <= target.range.end => Some(address.as_str()),
+            _ => None,
+        })
+    }
+
+    /// True when the shown text is just the text of the document.
+    pub fn is_whole(&self) -> bool {
+        self.parts.iter().all(|p| p.map.is_whole())
     }
 
     /// The source position after the shown character that follows `at`; `None` at the end.
@@ -107,17 +154,17 @@ impl Laid {
         let spot = self.spot(at);
         let part = self.parts.get(spot.part)?;
         let text = part.galley.text();
-        let from = byte_of(text, spot.shown);
-        match text[from..].graphemes(true).next() {
-            Some(next) => {
-                let shown = spot.shown + next.chars().count();
-                Some(part.map.to_source(shown, Side::Before))
-            }
-            None => {
-                let next = self.parts.get(spot.part + 1)?;
-                Some(next.map.to_source(0, Side::After))
+        let mut shown = spot.shown;
+        for next in text[byte_of(text, shown)..].graphemes(true) {
+            shown += next.chars().count();
+            // A sign that is only shown has no place in the source.
+            let to = part.map.to_source(shown, Side::Before);
+            if to > at {
+                return Some(to);
             }
         }
+        let next = self.parts.get(spot.part + 1)?;
+        Some(next.map.to_source(0, Side::Before))
     }
 
     /// The source position before the shown character that comes before `at`; `None` at the start.
@@ -125,16 +172,46 @@ impl Laid {
         let spot = self.spot(at);
         let part = self.parts.get(spot.part)?;
         let text = part.galley.text();
-        match text[..byte_of(text, spot.shown)].graphemes(true).next_back() {
-            Some(before) => {
-                let shown = spot.shown - before.chars().count();
-                Some(part.map.to_source(shown, Side::After))
-            }
-            None => {
-                let before = &self.parts[spot.part.checked_sub(1)?];
-                Some(before.map.to_source(before.len, Side::Before))
+        let mut shown = spot.shown;
+        for before in text[..byte_of(text, shown)].graphemes(true).rev() {
+            shown -= before.chars().count();
+            let to = part.map.to_source(shown, Side::After);
+            if to < at {
+                return Some(to);
             }
         }
+        let before = &self.parts[spot.part.checked_sub(1)?];
+        Some(before.map.to_source(before.len, Side::Before))
+    }
+
+    /// The source position of the next word in the shown text, or of the one before; `None` at
+    /// the end of a part.
+    pub fn word(&self, at: usize, forward: bool) -> Option<usize> {
+        let spot = self.spot(at);
+        let part = self.parts.get(spot.part)?;
+        let text: Vec<char> = part.galley.text().chars().collect();
+        let to = if forward {
+            part.map
+                .to_source(motion::word_end(&text[spot.shown..]) + spot.shown, Side::Before)
+        } else {
+            part.map.to_source(motion::word_start(&text[..spot.shown]), Side::After)
+        };
+        let moved = if forward { to > at } else { to < at };
+        moved.then_some(to)
+    }
+
+    /// The source characters of the word, or the run of signs, that is shown around `at`.
+    pub fn word_around(&self, at: usize) -> Range<usize> {
+        let spot = self.spot(at);
+        let Some(part) = self.parts.get(spot.part) else {
+            return at..at;
+        };
+        let text: Vec<char> = part.galley.text().chars().collect();
+        let word = motion::around(&text, spot.shown);
+        if word.is_empty() {
+            return at..at;
+        }
+        part.map.to_source(word.start, Side::After)..part.map.to_source(word.end, Side::Before)
     }
 
     /// The source position after the last shown character.
@@ -142,10 +219,10 @@ impl Laid {
         self.parts.last().map_or(0, |p| p.map.to_source(p.len, Side::Before))
     }
 
-    /// Where the texts start and end, without the space above and below them.
-    pub fn text_rows(&self) -> std::ops::RangeInclusive<f32> {
-        let tallest = self.parts.iter().map(|p| p.galley.size().y).fold(0.0, f32::max);
-        self.above..=self.above + tallest
+    /// Where the text with the source position `at` starts and ends.
+    pub fn text_rows(&self, at: usize) -> std::ops::RangeInclusive<f32> {
+        let part = self.parts.get(self.spot(at).part);
+        self.above..=self.above + part.map_or(0.0, |p| p.galley.size().y)
     }
 
     /// The rectangles around the source characters `range`, relative to the piece.

@@ -9,7 +9,7 @@ mod paint;
 mod scroll;
 
 use crate::doc::{Change, Document};
-use crate::present::{Look, Presenter, Source};
+use crate::present::{Action, Format, Link, Look, Presenter, Source};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
@@ -93,6 +93,8 @@ pub struct View {
     /// The marks of each layer, the first drawn first.
     marks: [Marks; LAYERS],
     last_input: f64,
+    /// The address of a link that was clicked.
+    asked: Option<String>,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
     laid_out: usize,
@@ -128,6 +130,7 @@ impl View {
             reveal: false,
             marks: Default::default(),
             last_input: 0.0,
+            asked: None,
             laid_now: 0,
             laid_out: 0,
         }
@@ -137,6 +140,30 @@ impl View {
     pub fn present(&mut self, presenter: Box<dyn Presenter>) {
         self.presenter = presenter;
         self.look = None;
+    }
+
+    /// Changes how the selected text looks, where the presenter can.
+    pub fn format(&mut self, doc: &mut Document, format: Format) {
+        self.presenter.format(doc, format);
+        self.reveal = true;
+    }
+
+    /// The link at the caret, or the selected text to make one of.
+    pub fn link(&mut self, doc: &Document) -> Link {
+        self.presenter.link(doc)
+    }
+
+    /// The address of the link at the caret, when that is in view.
+    pub fn address_at_caret(&self, doc: &Document) -> Option<String> {
+        let head = doc.selection().head;
+        let at = self.index.at_char(head);
+        let laid = self.index.piece(at).laid.as_ref()?;
+        laid.address(head.checked_sub(at.start)?).map(str::to_owned)
+    }
+
+    /// The address of the link that was clicked since the last call.
+    pub fn take_asked(&mut self) -> Option<String> {
+        self.asked.take()
     }
 
     /// Scrolls to the caret in the next frame.
@@ -210,7 +237,26 @@ impl View {
         self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
         self.tidy();
         self.describe(ui, doc, &response);
-        response.on_hover_cursor(egui::CursorIcon::Text)
+        self.hover(ui, area, response)
+    }
+
+    /// Shows what a click under the pointer does.
+    fn hover(&self, ui: &Ui, area: Rect, response: Response) -> Response {
+        let action = response.hover_pos().and_then(|pos| self.action_on(area, pos));
+        let is_command = ui.input(|i| i.modifiers.command);
+        match action {
+            Some((_, Action::Check(_))) => response.on_hover_cursor(egui::CursorIcon::PointingHand),
+            Some((_, Action::Open(address))) => {
+                let cursor = if is_command {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::Text
+                };
+                let hint = format!("{address}\nCtrl+click to open");
+                response.on_hover_cursor(cursor).on_hover_text_at_pointer(hint)
+            }
+            None => response.on_hover_cursor(egui::CursorIcon::Text),
+        }
     }
 
     /// The room for the text, beside the line numbers, and how it is to look there.
@@ -233,6 +279,7 @@ impl View {
             } else {
                 f32::INFINITY
             },
+            ctx: ui.ctx().clone(),
         };
         (area, look)
     }

@@ -302,6 +302,8 @@ fn join(last: &mut Step, step: &Step) -> bool {
             old.text.push_str(&new.text);
             old_inverse.range.end = new_inverse.range.end;
         }
+        // A deletion that also writes something, as in formatted text, is a step of its own.
+        Kind::Deleting if !old.text.is_empty() || !new.text.is_empty() => return false,
         Kind::Deleting if new.range.end == old.range.start => {
             old.range.start = new.range.start;
             old_inverse.range = new.range.start..new.range.start;

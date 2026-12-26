@@ -1,0 +1,400 @@
+//! Bold, italic, code, links and the like inside a paragraph, found the way CommonMark does.
+
+use super::blocks::{name_of, trim};
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// A paragraph with more signs than this shows them as they are, so it never takes long.
+const MOST_SIGNS: usize = 4000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Strong,
+    Emphasis,
+    Strike,
+    Code,
+    Link(String),
+    Image(String),
+    /// An address in the text itself, which has no text of its own.
+    Address(String),
+    /// A sign after a backslash, which counts as text.
+    Escaped,
+    /// HTML and footnotes, which show as they are.
+    Quiet,
+}
+
+/// Text between an opening and a closing sign, by the places of its characters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub kind: Kind,
+    pub open: Range<usize>,
+    pub close: Range<usize>,
+}
+
+impl Span {
+    pub fn inside(&self) -> Range<usize> {
+        self.open.end..self.close.start
+    }
+
+    pub fn whole(&self) -> Range<usize> {
+        self.open.start..self.close.end
+    }
+}
+
+/// A run of `*`, `_` or `~` that may open or close a span.
+struct Run {
+    sign: char,
+    /// The signs that are not used yet.
+    range: Range<usize>,
+    len: usize,
+    opens: bool,
+    closes: bool,
+}
+
+struct Bracket {
+    /// Where `[` or `![` is.
+    open: Range<usize>,
+    /// How many runs of signs came before it.
+    runs: usize,
+    active: bool,
+}
+
+struct Finder<'a> {
+    text: &'a [char],
+    addresses: &'a HashMap<String, String>,
+    at: usize,
+    spans: Vec<Span>,
+    runs: Vec<Run>,
+    brackets: Vec<Bracket>,
+}
+
+pub fn is_sign(c: char) -> bool {
+    !c.is_alphanumeric() && !c.is_whitespace()
+}
+
+/// The spans in the text of a paragraph, in the order in which they start. A span that holds
+/// another one comes before it.
+pub fn spans(text: &[char], addresses: &HashMap<String, String>) -> Vec<Span> {
+    let mut finder = Finder {
+        text,
+        addresses,
+        at: 0,
+        spans: Vec::new(),
+        runs: Vec::new(),
+        brackets: Vec::new(),
+    };
+    while finder.at < text.len() {
+        finder.step();
+        if finder.runs.len() + finder.brackets.len() > MOST_SIGNS {
+            return Vec::new();
+        }
+    }
+    finder.pair(0);
+    let mut spans = finder.spans;
+    spans.sort_by_key(|s| (s.open.start, std::cmp::Reverse(s.close.end)));
+    spans
+}
+
+impl Finder<'_> {
+    fn step(&mut self) {
+        let at = self.at;
+        let end = match self.text[at] {
+            '\\' => self.escape(),
+            '`' => self.code(),
+            '<' => self.angle(),
+            sign @ ('*' | '_' | '~') => self.run(sign),
+            '[' => self.open_bracket(at..at + 1),
+            '!' if self.text.get(at + 1) == Some(&'[') => self.open_bracket(at..at + 2),
+            ']' => self.close_bracket(),
+            'h' | 'H' => self.bare_address(),
+            _ => None,
+        };
+        self.at = end.unwrap_or(at + 1);
+    }
+
+    fn add(&mut self, kind: Kind, open: Range<usize>, close: Range<usize>) -> Option<usize> {
+        let end = close.end;
+        self.spans.push(Span { kind, open, close });
+        Some(end)
+    }
+
+    fn escape(&mut self) -> Option<usize> {
+        let at = self.at;
+        let next = *self.text.get(at + 1)?;
+        if next != '\n' && !next.is_ascii_punctuation() {
+            return None;
+        }
+        self.add(Kind::Escaped, at..at + 1, at + 2..at + 2)
+    }
+
+    fn code(&mut self) -> Option<usize> {
+        let len = |at: usize| self.text[at..].iter().take_while(|c| **c == '`').count();
+        let ticks = len(self.at);
+        let start = self.at + ticks;
+        let mut end = start;
+        while end < self.text.len() {
+            match len(end) {
+                0 => end += 1,
+                n if n == ticks => {
+                    // One space beside the signs belongs to them.
+                    let inside = &self.text[start..end];
+                    let padded = inside.len() > 2
+                        && inside[0] == ' '
+                        && inside[inside.len() - 1] == ' '
+                        && inside.iter().any(|c| *c != ' ');
+                    let pad = usize::from(padded);
+                    return self.add(Kind::Code, self.at..start + pad, end - pad..end + ticks);
+                }
+                n => end += n,
+            }
+        }
+        Some(start)
+    }
+
+    /// `<https://…>`, `<name@place>`, or a tag of HTML.
+    fn angle(&mut self) -> Option<usize> {
+        let inside = &self.text[self.at + 1..];
+        let first = *inside.first()?;
+        if inside.starts_with(&['!', '-', '-']) {
+            let len = inside.windows(3).position(|w| w == ['-', '-', '>'])?;
+            let end = self.at + 1 + len + 3;
+            return self.add(Kind::Quiet, self.at..self.at, end..end);
+        }
+        let len = inside
+            .iter()
+            .position(|c| matches!(c, '>' | '<'))
+            .filter(|&n| inside[n] == '>')?;
+        let end = self.at + len + 2;
+        let text: String = inside[..len].iter().collect();
+        let spaced = text.contains(char::is_whitespace);
+        if !spaced && let Some(url) = address(&text) {
+            return self.add(Kind::Address(url), self.at..self.at + 1, end - 1..end);
+        }
+        let is_tag = first.is_ascii_alphabetic() || matches!(first, '/' | '!' | '?');
+        is_tag.then(|| self.add(Kind::Quiet, self.at..self.at, end..end))?
+    }
+
+    fn run(&mut self, sign: char) -> Option<usize> {
+        let at = self.at;
+        let len = self.text[at..].iter().take_while(|c| **c == sign).count();
+        let end = at + len;
+        let before = at.checked_sub(1).map_or(' ', |b| self.text[b]);
+        let after = self.text.get(end).copied().unwrap_or(' ');
+        let left = !after.is_whitespace() && (!is_sign(after) || before.is_whitespace() || is_sign(before));
+        let right = !before.is_whitespace() && (!is_sign(before) || after.is_whitespace() || is_sign(after));
+        let (opens, closes) = match sign {
+            '_' => (left && (!right || is_sign(before)), right && (!left || is_sign(after))),
+            _ => (left, right),
+        };
+        if (opens || closes) && (sign != '~' || len == 2) {
+            self.runs.push(Run {
+                sign,
+                range: at..end,
+                len,
+                opens,
+                closes,
+            });
+        }
+        Some(end)
+    }
+
+    /// Pairs the runs of signs from `first` on, and forgets them.
+    fn pair(&mut self, first: usize) {
+        // Below this index no run opens for a closing run of this sign, length and side.
+        let mut bottoms: HashMap<(char, usize, bool), usize> = HashMap::new();
+        let mut closer = first;
+        while closer < self.runs.len() {
+            let run = &self.runs[closer];
+            if !run.closes || run.range.is_empty() {
+                closer += 1;
+                continue;
+            }
+            let key = (run.sign, run.len % 3, run.opens);
+            let bottom = bottoms.get(&key).copied().unwrap_or(first);
+            let opener = (bottom..closer).rev().find(|&o| fits(&self.runs[o], run));
+            let Some(opener) = opener else {
+                bottoms.insert(key, closer);
+                closer += 1;
+                continue;
+            };
+            self.join(opener, closer);
+            // What is between the two has no partner any more.
+            for run in &mut self.runs[opener + 1..closer] {
+                run.range.end = run.range.start;
+            }
+        }
+        self.runs.truncate(first);
+    }
+
+    fn join(&mut self, opener: usize, closer: usize) {
+        let (open, close) = (self.runs[opener].range.clone(), self.runs[closer].range.clone());
+        let kind = match self.runs[closer].sign {
+            '~' => Kind::Strike,
+            _ if open.len() >= 2 && close.len() >= 2 => Kind::Strong,
+            _ => Kind::Emphasis,
+        };
+        let len = if kind == Kind::Emphasis { 1 } else { 2 };
+        self.runs[opener].range.end -= len;
+        self.runs[closer].range.start += len;
+        self.add(kind, open.end - len..open.end, close.start..close.start + len);
+    }
+
+    fn open_bracket(&mut self, open: Range<usize>) -> Option<usize> {
+        let end = open.end;
+        self.brackets.push(Bracket {
+            open,
+            runs: self.runs.len(),
+            active: true,
+        });
+        Some(end)
+    }
+
+    fn close_bracket(&mut self) -> Option<usize> {
+        let bracket = self.brackets.pop().filter(|b| b.active)?;
+        let text = bracket.open.end..self.at;
+        if self.text.get(text.start) == Some(&'^') && bracket.open.len() == 1 {
+            let end = self.at + 1;
+            return self.add(Kind::Quiet, bracket.open.start..bracket.open.start, end..end);
+        }
+        let (url, end) = self.target().or_else(|| self.named(text))?;
+        self.pair(bracket.runs);
+        let kind = if bracket.open.len() == 2 {
+            Kind::Image(url)
+        } else {
+            // A link holds no other link.
+            for before in self.brackets.iter_mut().filter(|b| b.open.len() == 1) {
+                before.active = false;
+            }
+            Kind::Link(url)
+        };
+        self.add(kind, bracket.open, self.at..end)
+    }
+
+    /// `(address "title")` after the `]` here.
+    fn target(&self) -> Option<(String, usize)> {
+        let text = self.text;
+        let space = |mut at: usize| {
+            while text.get(at).is_some_and(|c| c.is_whitespace()) {
+                at += 1;
+            }
+            at
+        };
+        if text.get(self.at + 1) != Some(&'(') {
+            return None;
+        }
+        let start = space(self.at + 2);
+        let (url, end) = url(text, start)?;
+        let mut at = space(end);
+        if let Some(quote @ ('"' | '\'' | '(')) = text.get(at).filter(|_| at > end) {
+            let last = if *quote == '(' { ')' } else { *quote };
+            let len = text[at + 1..].iter().position(|c| *c == last)?;
+            at = space(at + len + 2);
+        }
+        (text.get(at) == Some(&')')).then_some((url, at + 1))
+    }
+
+    /// `[name]` after the `]` here, or the text itself as the name.
+    fn named(&self, text: Range<usize>) -> Option<(String, usize)> {
+        let after = self.at + 1;
+        let mut name = text;
+        let mut end = after;
+        if self.text.get(after) == Some(&'[') {
+            let len = self.text[after..].iter().position(|c| *c == ']')?;
+            end = after + len + 1;
+            if len > 1 {
+                name = after + 1..after + len;
+            }
+        }
+        let url = self.addresses.get(&name_of(&self.text[name]))?;
+        Some((url.clone(), end))
+    }
+
+    /// `https://…` in the text.
+    fn bare_address(&mut self) -> Option<usize> {
+        let at = self.at;
+        if at > 0 && self.text[at - 1].is_alphanumeric() {
+            return None;
+        }
+        let start: String = self.text[at..].iter().take(8).collect::<String>().to_lowercase();
+        let scheme = ["https://", "http://"].iter().find(|s| start.starts_with(**s))?;
+        let rest = &self.text[at..];
+        let len = rest
+            .iter()
+            .position(|c| c.is_whitespace() || matches!(c, '<' | '`' | '|'));
+        let mut end = len.unwrap_or(rest.len());
+        while let Some(last) = rest[..end].last() {
+            let closes = |open: char, close: char| {
+                let count = |sign: char| rest[..end].iter().filter(|c| **c == sign).count();
+                *last == close && count(close) > count(open)
+            };
+            let extra = ".,;:!?'\"*_~".contains(*last) || closes('(', ')') || closes('[', ']');
+            if !extra {
+                break;
+            }
+            end -= 1;
+        }
+        if end <= scheme.len() {
+            return None;
+        }
+        let url: String = rest[..end].iter().collect();
+        self.add(Kind::Address(url), at..at, at + end..at + end)
+    }
+}
+
+/// The rule of CommonMark for which opening signs a closing run can end.
+fn fits(opener: &Run, closer: &Run) -> bool {
+    let odd = (opener.closes || closer.opens)
+        && (opener.len + closer.len).is_multiple_of(3)
+        && !(opener.len.is_multiple_of(3) && closer.len.is_multiple_of(3));
+    opener.sign == closer.sign && opener.opens && !opener.range.is_empty() && !odd
+}
+
+/// The address at `start` inside the brackets of a link, and where it ends.
+fn url(text: &[char], start: usize) -> Option<(String, usize)> {
+    if text.get(start) == Some(&'<') {
+        let len = text[start..].iter().position(|c| matches!(c, '>' | '\n'))?;
+        let url: String = text[start + 1..start + len].iter().collect();
+        return (text[start + len] == '>').then_some((url, start + len + 1));
+    }
+    let (mut at, mut open) = (start, 0);
+    let mut url = String::new();
+    while let Some(&c) = text.get(at) {
+        match c {
+            '(' => open += 1,
+            ')' if open == 0 => break,
+            ')' => open -= 1,
+            '\\' if text.get(at + 1).is_some_and(char::is_ascii_punctuation) => at += 1,
+            _ if c.is_whitespace() => break,
+            _ => {}
+        }
+        url.push(text[at]);
+        at += 1;
+    }
+    (open == 0).then_some((url, at))
+}
+
+/// The address of text that is one, such as a web page or an e-mail address.
+fn address(text: &str) -> Option<String> {
+    let scheme = text.split(':').next().filter(|s| s.len() < text.len());
+    let is_scheme = |s: &str| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    if scheme.is_some_and(is_scheme) {
+        return Some(text.to_owned());
+    }
+    mail(text)
+}
+
+/// The address of `name@place.net`.
+fn mail(text: &str) -> Option<String> {
+    let (name, place) = text.split_once('@')?;
+    let fits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "+.-_".contains(c));
+    (fits(name) && fits(place)).then(|| format!("mailto:{text}"))
+}
+
+/// The part of the address of a picture that says which one it is.
+pub fn file_name(text: &[char], url: Range<usize>) -> Range<usize> {
+    let url = trim(text, url);
+    let inside = &text[url.clone()];
+    let end = inside.iter().position(|c| c.is_whitespace()).unwrap_or(inside.len());
+    let start = inside[..end].iter().rposition(|c| *c == '/').map_or(0, |at| at + 1);
+    url.start + start..url.start + end
+}

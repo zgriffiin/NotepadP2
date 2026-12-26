@@ -36,3 +36,27 @@ fn pictures() {
     app.command("Move tabs to the top");
     app.picture("top");
 }
+
+#[test]
+#[ignore = "makes pictures to look at"]
+fn markdown() {
+    let mut app = start_with(vec![file("guide.md", include_bytes!("files/guide.md"))]);
+    let press = |app: &mut common::TestApp, times: usize| {
+        for _ in 0..times {
+            app.press(Key::PageDown);
+        }
+    };
+    app.command("Use the light theme");
+    app.picture("markdown-1");
+    press(&mut app, 1);
+    app.picture("markdown-2");
+    press(&mut app, 1);
+    app.picture("markdown-3");
+    app.command("Use the dark theme");
+    app.picture("markdown-3-dark");
+    app.ctrl(Key::Home);
+    app.picture("markdown-1-dark");
+    press(&mut app, 1);
+    app.press_with(egui::Modifiers::SHIFT, Key::PageDown);
+    app.picture("markdown-2-dark");
+}

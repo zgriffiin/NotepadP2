@@ -40,6 +40,9 @@ impl Kind {
 
     /// The presenter for this kind of text.
     pub fn presenter(self) -> Box<dyn Presenter> {
-        Box::new(Plain)
+        match self {
+            Self::Markdown => Box::<super::markdown::Markdown>::default(),
+            _ => Box::new(Plain),
+        }
     }
 }

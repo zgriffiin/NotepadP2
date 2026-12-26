@@ -1,0 +1,304 @@
+//! Deleting text that starts in one block and ends in another. Tables and code keep their
+//! shape unless they are deleted as a whole.
+
+use super::Markdown;
+use super::blocks::{self, Kind};
+use super::edit::{Here, make, prefix_of, smallest};
+use super::para::Para;
+use crate::doc::{self, Document, Edit};
+use std::ops::Range;
+
+/// One end of the deleted range, and the block it is in.
+struct End {
+    here: Here,
+    pos: usize,
+    block: Range<usize>,
+    /// True for a table or for code, of which only a part is deleted.
+    is_part: bool,
+}
+
+impl Markdown {
+    /// True for a line of a block that needs its first and last lines.
+    fn is_solid(&self, line: usize) -> bool {
+        match self.lines.kind(line) {
+            Kind::TableHead | Kind::TableRule | Kind::TableRow => true,
+            Kind::FenceOpen | Kind::FenceClose | Kind::FrontEdge | Kind::Front => true,
+            Kind::Code => self.lines.block(line).len() > 1,
+            _ => false,
+        }
+    }
+
+    /// True for a line that a table or code can do without.
+    fn is_spare(&self, line: usize) -> bool {
+        matches!(self.lines.kind(line), Kind::TableRow | Kind::Code | Kind::Front)
+    }
+
+    /// The positions of a block, from its first to its last character.
+    fn range_of(&self, doc: &Document, block: &Range<usize>) -> Range<usize> {
+        self.here(doc, block.start).start..self.here(doc, block.end - 1).end()
+    }
+
+    fn end_of(&self, doc: &Document, range: &Range<usize>, pos: usize) -> End {
+        let here = self.here_at(doc, pos);
+        let block = self.lines.block(here.line);
+        let whole = self.range_of(doc, &block);
+        let first = self.here(doc, block.start).text_start();
+        let is_whole = range.start <= first && range.end >= whole.end;
+        End {
+            pos,
+            is_part: self.is_solid(here.line) && !is_whole,
+            here,
+            block,
+        }
+    }
+
+    /// True when the range is made of whole lines that can go without harm.
+    fn is_whole_lines(&self, doc: &Document, range: &Range<usize>) -> bool {
+        let text = doc.text();
+        let (first, last) = (text.char_to_line(range.start), text.char_to_line(range.end));
+        let at_start = |pos: usize, line: usize| pos == text.line_to_char(line);
+        if !at_start(range.start, first) || !(at_start(range.end, last) || range.end == doc.len()) {
+            return false;
+        }
+        let gone = first..if at_start(range.end, last) { last } else { last + 1 };
+        let is_fine = |line: usize| {
+            let block = self.lines.block(line);
+            let is_inside = block.start >= gone.start && block.end <= gone.end;
+            is_inside || block.into_iter().filter(|l| gone.contains(l)).all(|l| self.is_spare(l))
+        };
+        // Without the empty line between them, two blocks would become one.
+        let is_text = |line: usize| line < self.lines.len() && !self.is_blank(line);
+        let joins = first > 0
+            && is_text(first - 1)
+            && is_text(gone.end)
+            && gone
+                .clone()
+                .any(|line| self.is_blank(line) && (line == first || line + 1 == gone.end));
+        gone.is_empty() || (!joins && is_fine(gone.start) && is_fine(gone.end - 1))
+    }
+
+    /// Puts `text` in place of a range over several blocks.
+    pub fn put_across(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: doc::Kind) -> bool {
+        if self.is_whole_lines(doc, &range) {
+            let mut edits = vec![Edit::new(range.clone(), "")];
+            edits.extend(self.left_behind(doc, &range, true));
+            if text.is_empty() {
+                make(doc, edits, range.start, kind);
+                return true;
+            }
+            crate::edits::replace(doc, range.clone(), "", kind);
+            self.sync(doc);
+            if !self.insert_text(doc, range.start, text) {
+                crate::edits::replace(doc, range.start..range.start, text, kind);
+            }
+            return true;
+        }
+        let first = self.end_of(doc, &range, range.start);
+        let last = self.end_of(doc, &range, range.end);
+        if first.block == last.block && first.is_part {
+            return self.put_in_solid(doc, first, last, text, kind);
+        }
+        if !first.is_part && !last.is_part {
+            return self.put_between(doc, range, text, kind);
+        }
+        let mut edits = Vec::new();
+        let caret = first.pos;
+        // From the end of the first block, or of what is left of it, to the start of the last.
+        let from = self.range_of(doc, &first.block).end;
+        let to = self.range_of(doc, &last.block).start;
+        let mut keeps_gap = true;
+        if first.is_part {
+            edits.extend(self.cut(doc, &first.block, first.pos..from));
+        } else if let Some(para) = self.para_at(doc, first.pos) {
+            let end = para.text.len();
+            let change = self.compose(doc, (&para, para.index(first.pos)), (&para, end), "", None);
+            edits.extend(change.edit);
+        } else if first.pos < from {
+            edits.push(Edit::new(first.pos..from, ""));
+        }
+        if self.is_blank(first.here.line) {
+            keeps_gap = false;
+        }
+        if from < to && !doc.slice(from..to).trim().is_empty() {
+            edits.push(Edit::new(from..to, if keeps_gap { "\n\n" } else { "\n" }));
+        }
+        if last.is_part {
+            edits.extend(self.cut(doc, &last.block, to..last.pos));
+        } else if let Some(para) = self.para_at(doc, last.pos) {
+            let change = self.compose(doc, (&para, 0), (&para, para.index(last.pos)), "", None);
+            edits.extend(change.edit);
+        }
+        edits.retain(|e| doc.slice(e.range.clone()) != e.text);
+        make(doc, edits, caret, kind);
+        self.sync(doc);
+        if !text.is_empty() && !self.insert_text(doc, caret, text) {
+            crate::edits::replace(doc, caret..caret, text, kind);
+        }
+        true
+    }
+
+    fn insert_text(&mut self, doc: &mut Document, at: usize, text: &str) -> bool {
+        self.put(doc, at..at, text, doc::Kind::Whole)
+    }
+
+    /// Joins the text before the range with the text after it.
+    fn put_between(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: doc::Kind) -> bool {
+        // A table or code at the end of the range goes as a whole.
+        let para = |pos: usize| {
+            self.para_at(doc, pos)
+                .filter(|_| !self.is_solid(doc.text().char_to_line(pos)))
+        };
+        let (left, right) = (para(range.start), para(range.end));
+        if let (Some(left), Some(right)) = (&left, &right) {
+            let (a, b) = (left.index(range.start), right.index(range.end));
+            let change = self.compose(doc, (left, a), (right, b), "", None);
+            let mut more = self.left_behind(doc, &range, false);
+            let here = self.here_at(doc, range.end);
+            let was_heading = matches!(here.read.kind, Kind::Heading(_));
+            let kept = self.here_at(doc, range.start);
+            if was_heading || here.containers() != kept.containers() {
+                let next = self.lines.block(here.line).end;
+                more.splice(0..0, self.gap_before(doc, next, kept.containers().len()));
+            }
+            return self.then_insert(doc, change, more, text, kind);
+        }
+        if let Some(right) = &right
+            && range.end >= right.start()
+        {
+            // The text stays apart from the block above it, or it would become part of a table.
+            let line = doc.text().char_to_line(range.start);
+            let is_apart = line == 0 || self.is_blank(line - 1) || !self.is_blank(line);
+            let mut gap = if is_apart { "" } else { "\n" }.to_owned();
+            let mut start = range.start;
+            let first = self.here(doc, line);
+            let inside = self.here_at(doc, right.start());
+            let mut line_end = format!("\n{}", inside.prefix());
+            if first.is_empty() && first.read.item.is_none() {
+                // It goes on in the item that the empty line is in.
+                let depth = first.containers().len().min(inside.containers().len());
+                start = first.start;
+                let prefix = prefix_of(&inside.containers()[..depth]);
+                gap += &prefix;
+                line_end = format!("\n{prefix}");
+            }
+            let caret = start + gap.chars().count();
+            // Spans that the range cuts in two keep their signs.
+            let rest = gap + &self.rest_of(doc, right, right.index(range.end), &line_end);
+            let mut edits: Vec<Edit> = smallest(doc, start..right.end().max(range.end), &rest)
+                .into_iter()
+                .collect();
+            edits.extend(self.left_behind(doc, &range, false));
+            make(doc, edits, caret, kind);
+        } else {
+            // An empty line goes, but the space between its neighbors stays.
+            let line = doc.text().char_to_line(range.end);
+            let more = self.left_behind(doc, &range, false);
+            let mut range = range;
+            if left.is_some() && self.lines.kind(line) == Kind::Rule {
+                range.end = self.here(doc, line).end();
+            }
+            let is_text = left.is_some() && self.is_blank(line) && line + 1 < self.lines.len();
+            let gap = if is_text && !self.is_blank(line + 1) { "\n" } else { "" };
+            let (mut start, mut from) = (range.start, range.start);
+            let mut edits = Vec::new();
+            if let Some(left) = &left {
+                // The part of the paragraph that stays keeps its signs in pairs.
+                let end = left.text.len();
+                let change = self.compose(doc, (left, left.index(start)), (left, end), "", None);
+                start = change.caret;
+                from = left.end();
+                edits.extend(change.edit);
+            } else if range.end == doc.len() {
+                start = self.start_of(doc, range.start);
+                from = start;
+            }
+            edits.push(Edit::new(from..range.end, gap));
+            edits.extend(more);
+            make(doc, edits, start, kind);
+        }
+        self.sync(doc);
+        let caret = doc.selection().head;
+        if !text.is_empty() && !self.insert_text(doc, caret, text) {
+            crate::edits::replace(doc, caret..caret, text, kind);
+        }
+        true
+    }
+
+    /// The lines after a deleted range that were inside an item which is gone, moved out to
+    /// where the text before the range is.
+    fn left_behind(&self, doc: &Document, range: &Range<usize>, is_lines: bool) -> Vec<Edit> {
+        let text = doc.text();
+        let (first, last) = (text.char_to_line(range.start), text.char_to_line(range.end));
+        if is_lines && text.line_to_char(last) != range.end {
+            return Vec::new();
+        }
+        let before = |line: usize| line.checked_sub(1).map(|l| *self.lines.state(l)).unwrap_or_default();
+        let (kept, inside) = if is_lines {
+            (before(first), before(last))
+        } else {
+            (*self.lines.state(first), *self.lines.state(last))
+        };
+        let depth = kept.containers().len();
+        let gone = inside.containers().get(depth..).unwrap_or_default();
+        if gone.is_empty() || gone.iter().any(|c| c.is_quote()) {
+            return Vec::new();
+        }
+        let by = gone.iter().map(|c| c.indent()).sum();
+        let from = if is_lines { last } else { self.lines.block(last).end };
+        let end = self.items_end(doc, from.saturating_sub(1), depth, 0);
+        self.moved_out(doc, from..end, by)
+    }
+
+    /// The start of the line, when only signs are between it and `pos`.
+    fn start_of(&self, doc: &Document, pos: usize) -> usize {
+        let here = self.here_at(doc, pos);
+        if pos <= here.text_start() { here.start } else { pos }
+    }
+
+    /// Both ends are in one table, or in one piece of code.
+    fn put_in_solid(&mut self, doc: &mut Document, first: End, last: End, text: &str, kind: doc::Kind) -> bool {
+        let edits = self.cut(doc, &first.block, first.pos..last.pos);
+        let caret = first.pos;
+        make(doc, edits, caret, kind);
+        self.sync(doc);
+        if !text.is_empty() && !self.insert_text(doc, caret, text) {
+            crate::edits::replace(doc, caret..caret, text, kind);
+        }
+        true
+    }
+
+    /// Deletes a part of a table or of code, and keeps the signs that hold it together.
+    fn cut(&self, doc: &Document, block: &Range<usize>, range: Range<usize>) -> Vec<Edit> {
+        let is_table = self.lines.kind(block.start) == Kind::TableHead;
+        if !is_table {
+            let first = self.here(doc, block.start);
+            let last = self.here(doc, block.end - 1);
+            // The lines with the fences stay.
+            let from = range.start.max(first.end() + 1);
+            let to = match last.read.kind {
+                Kind::FenceClose | Kind::FrontEdge => range.end.min(last.start.saturating_sub(1)),
+                _ => range.end,
+            };
+            return if from < to {
+                vec![Edit::new(from..to, "")]
+            } else {
+                Vec::new()
+            };
+        }
+        let mut edits = Vec::new();
+        for line in block.clone().filter(|&l| self.lines.kind(l) != Kind::TableRule) {
+            let here = self.here(doc, line);
+            if here.end() <= range.start || here.start >= range.end {
+                continue;
+            }
+            for cell in blocks::cells(&here.chars, here.read.text.clone()) {
+                let para = Para::new(&self.lines, &here.chars, cell, here.start);
+                let (a, b) = (para.index(range.start), para.index(range.end));
+                if a < b && para.start() < range.end && para.end() > range.start {
+                    edits.extend(self.compose(doc, (&para, a), (&para, b), "", None).edit);
+                }
+            }
+        }
+        edits
+    }
+}

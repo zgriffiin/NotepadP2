@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button};
-use crate::{commands, ui_commands, ui_tabs};
+use crate::{commands, ui_commands, ui_link, ui_tabs};
 use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
 
 /// How long a message that is not a problem stays, in seconds.
@@ -44,8 +44,12 @@ impl eframe::App for App {
                 };
                 let tab = self.tab_mut();
                 tab.view.show(ui, &mut tab.doc, options);
+                if let Some(address) = tab.view.take_asked() {
+                    self.later(move |app, _| app.open_link(&address));
+                }
             });
         ui_commands::commands_box(self, &ctx, &p);
+        ui_link::link_box(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());

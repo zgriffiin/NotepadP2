@@ -12,6 +12,7 @@ pub mod store;
 pub mod theme;
 mod ui;
 mod ui_commands;
+mod ui_link;
 mod ui_tabs;
 pub mod view;
 pub mod widgets;

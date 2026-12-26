@@ -1,6 +1,7 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
 use super::{Cx, Mark, Marks, Placed, View};
+use crate::present::Fill;
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -29,6 +30,13 @@ impl View {
             if let Some(backdrop) = &placed.laid.backdrop {
                 let room = Rect::from_min_size(origin, vec2(cx.area.width(), placed.laid.height));
                 backdrop(&text, room);
+            }
+            for Fill { range, color } in &placed.laid.fills {
+                for rect in placed.laid.rects(range) {
+                    // A little wider than the text, and lower than the row.
+                    let rect = rect.expand2(vec2(2.5, -rect.height() * 0.1));
+                    text.rect_filled(rect.translate(origin.to_vec2()), 4.0, *color);
+                }
             }
             for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
                 fill(&text, placed, origin, range, mark_color(p, *mark));

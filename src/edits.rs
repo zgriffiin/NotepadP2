@@ -4,27 +4,24 @@ use crate::doc::{Document, Edit, Kind, Selection};
 use eframe::egui;
 use std::ops::Range;
 
-/// Puts `text` in place of the selection.
-fn insert(doc: &mut Document, text: &str, kind: Kind) {
-    let range = doc.selection().range();
+/// Puts `text` in place of `range`, with the caret after it.
+pub fn replace(doc: &mut Document, range: Range<usize>, text: &str, kind: Kind) {
+    if range.is_empty() && text.is_empty() {
+        return;
+    }
     let caret = Selection::caret(range.start + text.chars().count());
-    let kind = if range.is_empty() { kind } else { Kind::Whole };
     doc.apply(vec![Edit::new(range, text)], caret, kind);
 }
 
-pub fn type_text(doc: &mut Document, text: &str) {
-    let text = normalize(text);
-    if !text.is_empty() {
-        insert(doc, &text, Kind::Typing);
-    }
-}
-
-pub fn paste(doc: &mut Document, text: &str) {
-    insert(doc, &normalize(text), Kind::Whole);
+/// Puts `text` in place of the selection.
+fn insert(doc: &mut Document, text: &str, kind: Kind) {
+    let range = doc.selection().range();
+    let kind = if range.is_empty() { kind } else { Kind::Whole };
+    replace(doc, range, text, kind);
 }
 
 /// Text from outside, with "\n" for every line end.
-fn normalize(text: &str) -> String {
+pub fn normalize(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -41,18 +38,10 @@ pub fn new_line(doc: &mut Document) {
     insert(doc, &format!("\n{indent}"), Kind::Typing);
 }
 
-/// Deletes the selection, or else `beside`.
-pub fn delete(doc: &mut Document, beside: Range<usize>) {
-    let selected = doc.selection().range();
-    let (range, kind) = if selected.is_empty() {
-        (beside, Kind::Deleting)
-    } else {
-        (selected, Kind::Whole)
-    };
-    if !range.is_empty() {
-        let caret = Selection::caret(range.start);
-        doc.apply(vec![Edit::new(range, "")], caret, kind);
-    }
+/// Checks the box whose mark is at `at`, or takes the check away. The caret stays.
+pub fn toggle_check(doc: &mut Document, at: usize) {
+    let mark = if doc.text().get_char(at) == Some(' ') { "x" } else { " " };
+    doc.apply(vec![Edit::new(at..at + 1, mark)], doc.selection(), Kind::Whole);
 }
 
 /// The lines the selection touches. A line whose start only just ends the selection is left out.
@@ -119,7 +108,7 @@ pub fn line_around(doc: &Document, at: usize) -> Selection {
 }
 
 /// The selection, or the whole line when nothing is selected.
-fn selected_or_line(doc: &Document) -> Range<usize> {
+pub fn selected_or_line(doc: &Document) -> Range<usize> {
     let selection = doc.selection();
     if selection.is_empty() {
         line_around(doc, selection.head).range()
@@ -128,15 +117,10 @@ fn selected_or_line(doc: &Document) -> Range<usize> {
     }
 }
 
-pub fn copy(ctx: &egui::Context, doc: &Document) {
-    let text = doc.slice(selected_or_line(doc));
+/// Puts text on the clipboard.
+pub fn copy(ctx: &egui::Context, text: &str) {
     if !text.is_empty() {
         // Windows programs expect "\r\n" at line ends.
-        ctx.copy_text(normalize(&text).replace('\n', "\r\n"));
+        ctx.copy_text(normalize(text).replace('\n', "\r\n"));
     }
-}
-
-pub fn cut(ctx: &egui::Context, doc: &mut Document) {
-    copy(ctx, doc);
-    delete(doc, selected_or_line(doc));
 }
