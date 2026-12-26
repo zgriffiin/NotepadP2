@@ -32,13 +32,7 @@ impl View {
                 let room = Rect::from_min_size(origin, vec2(cx.area.width(), placed.laid.height));
                 backdrop(&text, room);
             }
-            for Fill { range, color } in &placed.laid.fills {
-                for rect in placed.laid.rects(range) {
-                    // A little wider than the text, and lower than the row.
-                    let rect = rect.expand2(vec2(2.5, -rect.height() * 0.1));
-                    text.rect_filled(rect.translate(origin.to_vec2()), 4.0, *color);
-                }
-            }
+            fills(&text, placed, origin);
             for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
                 if *mark == Mark::Problem {
                     underline(&text, placed, origin, range, p.danger);
@@ -179,4 +173,23 @@ fn selection_color(p: &Palette, dark: bool, focused: bool) -> Color32 {
     let strength = if dark { 0.15 } else { 0.2 };
     p.accent
         .gamma_multiply(if focused { strength } else { strength * 0.65 })
+}
+
+fn fills(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2) {
+    for Fill { range, color, is_line } in &placed.laid.fills {
+        for rect in placed.laid.rects(range) {
+            let rect = rect.translate(origin.to_vec2());
+            if *is_line {
+                let y = rect.center().y + rect.height() * 0.33;
+                painter.hline(
+                    rect.x_range(),
+                    painter.round_to_pixel_center(y),
+                    Stroke::new(1.0, *color),
+                );
+            } else {
+                // A little wider than the text, and lower than the row.
+                painter.rect_filled(rect.expand2(vec2(2.5, -rect.height() * 0.1)), 4.0, *color);
+            }
+        }
+    }
 }

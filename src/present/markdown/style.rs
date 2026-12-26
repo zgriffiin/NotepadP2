@@ -111,11 +111,6 @@ impl Base {
             } else {
                 Stroke::NONE
             },
-            underline: if has(LINK) {
-                Stroke::new(1.0, color.gamma_multiply(0.6))
-            } else {
-                Stroke::NONE
-            },
             color,
             ..TextFormat::default()
         }
@@ -280,11 +275,20 @@ fn add_spans(shown: &mut Text, para: &Para, range: &Range<usize>, look: &Look, s
             Kind::Code => shown.fills.push(Fill {
                 range: source,
                 color: code_fill(look),
+                is_line: false,
             }),
-            Kind::Link(url) | Kind::Address(url) | Kind::Image(url) => shown.targets.push(Target {
-                range: source,
-                action: Action::Open(url.clone()),
-            }),
+            Kind::Link(url) | Kind::Address(url) | Kind::Image(url) => {
+                // Color alone would not tell a link from the text around it.
+                shown.fills.push(Fill {
+                    range: source.clone(),
+                    color: link_color(look).gamma_multiply(0.6),
+                    is_line: true,
+                });
+                shown.targets.push(Target {
+                    range: source,
+                    action: Action::Open(url.clone()),
+                });
+            }
             _ => {}
         }
     }

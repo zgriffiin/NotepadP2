@@ -94,6 +94,8 @@ pub struct Shown {
 pub struct Fill {
     pub range: Range<usize>,
     pub color: Color32,
+    /// Only a line under the characters.
+    pub is_line: bool,
 }
 
 /// What a click on the characters `range`, relative to the start of the piece, does.

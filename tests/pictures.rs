@@ -51,6 +51,10 @@ fn markdown() {
         app.ctrl(Key::A);
         app.picture(&format!("markdown-selected-{theme}"));
         app.ctrl(Key::Home);
+        for _ in 0..6 {
+            app.press(Key::ArrowDown);
+        }
+        app.press(Key::End);
         app.ctrl(Key::K);
         app.type_text("Handbook");
         app.press(Key::Tab);
