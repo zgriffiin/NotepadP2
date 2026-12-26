@@ -44,6 +44,8 @@ pub struct Session {
     changed: Option<(Instant, Instant)>,
     /// A text of the session is no longer on disk.
     is_missing: bool,
+    /// The names of what could not be saved before the app closed, to tell at the next start.
+    not_saved: Vec<String>,
     /// The user was told that writing fails.
     told: bool,
 }
@@ -79,7 +81,11 @@ impl App {
 
     fn restore_all(&mut self, found: Found) {
         let Saved {
-            active, tabs, closed, ..
+            active,
+            tabs,
+            closed,
+            not_saved,
+            ..
         } = found.saved;
         let ids = tabs.iter().chain(closed.iter().map(|c| &c.tab)).map(|r| r.id);
         self.next_tab = self.next_tab.max(ids.max().unwrap_or(0));
@@ -110,6 +116,13 @@ impl App {
         } else if found.is_held {
             let text = "Some tabs of another window couldn't be restored yet, because another program is using their \
                         files. Close NotepadP2 and start it again to restore them.";
+            self.tell(text, true);
+        } else if !not_saved.is_empty() {
+            let names = not_saved.join(", ");
+            let text = format!(
+                "Couldn't save {names} before NotepadP2 closed. Your changes are restored here, but they are not in \
+                 the file yet. Save again."
+            );
             self.tell(text, true);
         }
         self.tabs = restored.into_iter().map(|(_, tab)| tab).collect();
@@ -342,6 +355,7 @@ impl App {
             tabs: self.tabs.iter().map(Tab::record).collect(),
             closed: self.closed.iter().map(Closed::saved).collect(),
             gone: Vec::new(),
+            not_saved: std::mem::take(&mut self.session.not_saved),
         };
         slot.save(&self.store, saved);
     }
@@ -352,7 +366,9 @@ impl Drop for App {
     fn drop(&mut self) {
         // After a crash in the middle of a change, what was kept before it is better.
         if !std::thread::panicking() {
-            self.finish_saves();
+            // Windows can end the app while it waits for a save.
+            self.write_session();
+            self.session.not_saved = self.finish_saves();
             self.write_session();
         }
     }

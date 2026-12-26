@@ -8,8 +8,11 @@ use common::{TestApp, file, folder, start_in, start_with};
 use egui::Key;
 use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+use windows_sys::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
 
 /// Holds a file, so no other program can read or replace it.
 fn hold(path: &Path) -> File {
@@ -223,6 +226,103 @@ fn ctrl_w_during_a_save_does_not_touch_the_next_tab() {
     assert_eq!(app.tabs(), ["next.txt"]);
     assert_eq!(std::fs::read_to_string(&next).unwrap(), "old");
     assert!(std::fs::read_to_string(&slow).unwrap().starts_with("!A line"));
+}
+
+/// Asks Windows to tell when another program opens the file, and does not answer. Until this is
+/// dropped, everyone who opens it waits, as for a server that hangs.
+struct Hanging {
+    _file: OwnedHandle,
+    _state: Box<OVERLAPPED>,
+}
+
+impl Hanging {
+    fn new(path: &Path) -> Self {
+        const OVERLAPPED_ACCESS: u32 = 0x4000_0000;
+        const REQUEST_LEVEL_1: u32 = 0x0009_0000;
+        let mut options = std::fs::OpenOptions::new();
+        let file = options.read(true).custom_flags(OVERLAPPED_ACCESS).open(path).unwrap();
+        let handle = OwnedHandle::from(file);
+        let mut state = Box::<OVERLAPPED>::default();
+        let (none, mut length) = (std::ptr::null_mut(), 0);
+        // SAFETY: the state lives as long as the handle, and there are no other buffers.
+        let done = unsafe {
+            let handle = handle.as_raw_handle();
+            DeviceIoControl(handle, REQUEST_LEVEL_1, none, 0, none, 0, &mut length, &mut *state)
+        };
+        let is_waiting = std::io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING as i32);
+        assert!(done == 0 && is_waiting);
+        Self {
+            _file: handle,
+            _state: state,
+        }
+    }
+}
+
+#[test]
+fn closing_right_after_ctrl_s_waits_for_the_save() {
+    let data = folder();
+    let path = file("plan.md", "old");
+    let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+    app.type_text("!");
+    // The file answers after two seconds.
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let slow = path.clone();
+    let answer = std::thread::spawn(move || {
+        let hanging = Hanging::new(&slow);
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        drop(hanging);
+    });
+    is_ready.recv().unwrap();
+    app.ctrl(Key::S);
+    assert!(app.app().is_busy());
+    drop(app);
+    answer.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "!old");
+    let app = start_on(&data);
+    assert!(app.sees("plan.md") && !is_told(&app, "Couldn't save"));
+}
+
+#[test]
+fn a_save_that_hangs_or_fails_while_the_app_closes_is_told_at_the_next_start() {
+    for hangs in [true, false] {
+        let data = folder();
+        let path = file("plan.md", "old");
+        let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+        app.type_text("!");
+        let hanging = hangs.then(|| Hanging::new(&path));
+        let held = (!hangs).then(|| hold(&path));
+        app.harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::S);
+        app.harness.step();
+        let start = Instant::now();
+        drop(app);
+        assert!(start.elapsed() < Duration::from_secs(20), "it closes all the same");
+
+        let mut app = start_on(&data);
+        let told = format!("Couldn't save {} before NotepadP2 closed.", path.display());
+        assert!(is_told(&app, &told), "{:?}", app.labels());
+        assert_eq!(app.shown(), "!old");
+        assert!(app.sees("plan.md (unsaved changes)"));
+        app.press(Key::Escape);
+        drop(app);
+        assert!(!is_told(&start_on(&data), "Couldn't save"), "it is told once");
+        drop((hanging, held));
+    }
+}
+
+#[test]
+fn format_that_ends_after_its_tab_was_closed_changes_no_other_version() {
+    let long = format!("[{}0]", "{\"permit\": 1042, \"issued\": true},".repeat(40_000));
+    let path = file("permits.json", &long);
+    let mut app = start_with(vec![path.clone()]);
+    app.press_with(egui::Modifiers::ALT | egui::Modifiers::SHIFT, Key::F);
+    app.ctrl(Key::W);
+    assert!(!app.app().is_checked(), "Format still runs");
+    std::fs::write(&path, "[\"newer\"]").unwrap();
+    app.ctrl_shift(Key::T);
+    wait(&mut app);
+    app.wait("the end of Format", |app| app.app().is_checked());
+    assert_eq!(app.text(), "[\"newer\"]");
 }
 
 #[test]

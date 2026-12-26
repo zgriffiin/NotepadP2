@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the app waits for a save when it closes.
 const LONGEST_SAVE: Duration = Duration::from_secs(10);
@@ -262,13 +262,30 @@ impl App {
         }
     }
 
-    /// Waits for the saves that still run when the app closes.
-    pub(super) fn finish_saves(&mut self) {
+    /// Waits for the saves that still run when the app closes. Returns the names of what is not
+    /// saved, because the save failed or takes too long.
+    pub(super) fn finish_saves(&mut self) -> Vec<String> {
+        let end = Instant::now() + LONGEST_SAVE;
+        let mut failed = Vec::new();
         while !self.files.saving.is_empty()
-            && let Ok(done) = self.files.results.recv_timeout(LONGEST_SAVE)
+            && let Ok(done) = self
+                .files
+                .results
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
         {
+            if let Done::Saved(saved) = &done {
+                failed.retain(|id| *id != saved.tab);
+                failed.extend(saved.result.is_err().then_some(saved.tab));
+            }
             self.finish(done);
         }
+        let is_lost = |t: &&Tab| failed.contains(&t.id) || self.files.is_saving(t.id);
+        let name = |t: &Tab| {
+            t.path
+                .as_ref()
+                .map_or_else(|| t.title(), |path| path.display().to_string())
+        };
+        self.tabs.iter().filter(is_lost).map(name).collect()
     }
 
     fn finish(&mut self, done: Done) {

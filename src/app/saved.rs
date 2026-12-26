@@ -73,6 +73,8 @@ pub struct Saved {
     pub closed: Vec<ClosedRecord>,
     /// The texts that are deleted after this is written.
     pub gone: Vec<String>,
+    /// The names of what could not be saved to a file before the app closed.
+    pub not_saved: Vec<String>,
 }
 
 /// `Saved` as it is in the file. Each tab is read by itself, so one that is damaged, or that a
@@ -84,6 +86,7 @@ struct Stored {
     tabs: Vec<Value>,
     closed: Vec<Value>,
     gone: Vec<String>,
+    not_saved: Vec<String>,
 }
 
 impl Saved {
@@ -100,6 +103,7 @@ impl Saved {
             tabs: each(stored.tabs),
             closed: each(stored.closed),
             gone: stored.gone,
+            not_saved: stored.not_saved,
         };
         // Any other name could lead to a file that is not a text of the app.
         for record in saved.records() {
@@ -117,6 +121,7 @@ impl Saved {
             tabs: each(&self.tabs),
             closed: each(&self.closed),
             gone: self.gone.clone(),
+            not_saved: self.not_saved.clone(),
         };
         store.save(name, &stored);
     }
@@ -316,6 +321,7 @@ fn adopt(store: &Store, saved: &mut Saved, slot: &str, other: &str) -> bool {
         .filter(|c| !known.contains(&c.tab.id) && is_here(&c.tab));
     saved.closed.extend(closed);
     saved.closed.sort_by_key(|c| c.at);
+    saved.not_saved.extend(found.not_saved);
     held.is_empty()
 }
 

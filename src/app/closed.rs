@@ -50,12 +50,15 @@ impl App {
         let Some(closed) = self.closed.pop() else { return };
         let tab = match closed.what {
             What::Tab(tab) => *tab,
-            What::Record(record) => {
+            What::Record(mut record) => {
                 if let Some(path) = record.path().filter(|_| record.text.is_none())
                     && let Some(id) = self.tab_of(&path)
                 {
                     return self.activate(id);
                 }
+                // What a thread still does for the closed tab does not reach this one.
+                self.next_tab += 1;
+                record.id = self.next_tab;
                 self.reread(record)
             }
         };

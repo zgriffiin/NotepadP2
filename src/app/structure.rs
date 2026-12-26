@@ -348,7 +348,7 @@ impl App {
         let (id, version, text) = (tab.id, tab.doc.version(), tab.doc.text().clone());
         let caret = tab.doc.selection().head;
         self.structure.laying_out = true;
-        self.message = None;
+        self.message.take_if(|m| !m.is_problem);
         self.structure.start(ctx, move || Done::LaidOut {
             tab: id,
             version,
