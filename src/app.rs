@@ -9,9 +9,11 @@ pub mod text;
 use crate::settings::{self, Settings};
 use crate::store::Store;
 use crate::theme;
+use crate::ui_ask::Question;
 use crate::ui_commands::CommandsBox;
 use eframe::egui;
 use files::Files;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 pub use tabs::Tab;
 
@@ -27,6 +29,7 @@ pub struct App {
     pub(crate) store: Store,
     pub(crate) files: Files,
     pub(crate) commands_box: Option<CommandsBox>,
+    pub(crate) questions: VecDeque<Question>,
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
@@ -54,6 +57,7 @@ impl App {
             store,
             files: Files::new(&cc.egui_ctx),
             commands_box: None,
+            questions: VecDeque::new(),
             message: None,
             closed: Vec::new(),
             next_tab: 1,
@@ -102,6 +106,6 @@ impl App {
 
     /// True while something in front of the text has the keyboard.
     pub fn dialog_open(&self) -> bool {
-        self.commands_box.is_some()
+        self.commands_box.is_some() || !self.questions.is_empty()
     }
 }

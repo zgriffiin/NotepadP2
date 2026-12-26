@@ -3,7 +3,7 @@
 
 use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
-use crate::files::{self, Loaded};
+use crate::files::{self, Loaded, Stamp};
 use crate::fsutil::same_path;
 use eframe::egui::{self, Key};
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ enum Done {
         tab: u64,
         state: u64,
         path: PathBuf,
-        result: Result<(), String>,
+        result: Result<Option<Stamp>, String>,
     },
 }
 
@@ -149,11 +149,12 @@ impl App {
                     tab,
                     state,
                     path,
-                    result: Ok(()),
+                    result: Ok(stamp),
                 } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) {
                         tab.doc.mark_saved(state);
                         tab.set_path(path);
+                        tab.disk = stamp;
                     }
                 }
                 Done::Saved {
@@ -167,6 +168,7 @@ impl App {
         let mut tab = self.make_tab(&loaded.text);
         tab.set_path(path);
         tab.format = loaded.format;
+        tab.disk = loaded.stamp;
         // The empty note the app starts with makes room for the first file.
         if self.tabs.len() == 1 && self.tab().is_blank() {
             self.tabs.clear();

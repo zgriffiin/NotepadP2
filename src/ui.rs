@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button};
-use crate::{commands, ui_commands, ui_tabs};
+use crate::{commands, ui_ask, ui_commands, ui_tabs};
 use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
 
 /// How long a message that is not a problem stays, in seconds.
@@ -23,7 +23,10 @@ impl eframe::App for App {
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         self.open(dropped);
         self.finish_file_work();
-        commands::shortcuts(self, ctx);
+        // A question waits for its answer.
+        if self.questions.is_empty() {
+            commands::shortcuts(self, ctx);
+        }
         let zoom = ctx.input(|i| i.zoom_delta());
         if zoom != 1.0 {
             self.zoom_by(zoom);
@@ -46,6 +49,7 @@ impl eframe::App for App {
                 tab.view.show(ui, &mut tab.doc, options);
             });
         ui_commands::commands_box(self, &ctx, &p);
+        ui_ask::question(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());

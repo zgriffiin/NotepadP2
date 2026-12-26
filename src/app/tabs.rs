@@ -3,7 +3,7 @@
 use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
-use crate::files::Format;
+use crate::files::{Format, Stamp};
 use crate::present::Kind;
 use crate::view::View;
 use eframe::egui::Key;
@@ -22,6 +22,8 @@ pub struct Tab {
     /// What kind of text it holds. Change it with `set_kind`.
     pub kind: Kind,
     pub format: Format,
+    /// The version of the file that the text comes from.
+    pub disk: Option<Stamp>,
     pub pinned: bool,
 }
 
@@ -35,6 +37,7 @@ impl Tab {
             path: None,
             kind: Kind::Plain,
             format: Format::default(),
+            disk: None,
             pinned: false,
         }
     }
