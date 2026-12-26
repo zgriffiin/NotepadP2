@@ -86,6 +86,23 @@ fn very_many_matches_do_not_slow_typing_down() {
     assert!(app.text() == element.repeat(40_000));
 }
 
+/// Drawing without a reason costs battery and slows down everything else.
+#[test]
+fn nothing_is_drawn_while_nothing_happens() {
+    let mut app = common::start_with_many_tabs(None);
+    for front in [None, Some(Key::Comma), Some(Key::G), Some(Key::F)] {
+        if let Some(key) = front {
+            app.ctrl(key);
+        }
+        app.harness.run_steps(30);
+        for _ in 0..5 {
+            app.harness.step();
+            let output = &app.harness.output().viewport_output[&egui::ViewportId::ROOT];
+            assert!(!output.repaint_delay.is_zero(), "{front:?}");
+        }
+    }
+}
+
 /// Times the real file work on this PC. Give the release build a file:
 /// `MEASURE=<file> cargo test --release --test speed -- --ignored --nocapture`
 #[test]

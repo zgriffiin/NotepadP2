@@ -5,8 +5,8 @@ mod go;
 mod replace;
 mod status;
 
-use super::App;
-use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
+use super::{App, Front};
+use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::{Made, Selection};
 use crate::search::{self, Found, Hit, Query};
 use crate::view::{Layer, Mark};
@@ -89,16 +89,19 @@ pub struct Find {
     pub with: String,
     /// The find field is to take the keyboard, with its text selected.
     pub focus: bool,
-    /// How many matches in how many tabs to replace, while the user is asked.
-    pub confirm: Option<(usize, usize)>,
+    /// True while the question before a replace in all tabs is open.
+    asking: bool,
+    /// True while something in the panel has the keyboard.
+    pub has_keyboard: bool,
     /// How much of the window the panel takes, from the foot.
     pub height: f32,
     /// How much of that the part above the list needs.
     pub fields_height: f32,
-    /// True while a field has the keyboard and text that was typed since the last replace. Undo
-    /// is then for that field, and not for the document.
-    pub has_undo: bool,
+    /// True when a text was typed in a field since the last replace.
     pub typed: bool,
+    /// True while a field has the keyboard and nothing was typed. Undo is then for the document,
+    /// so it takes back a replace, and not for the field.
+    pub undo_is_for_text: bool,
     /// What was asked for `tab` and is not done yet.
     asks: VecDeque<Ask>,
     tab: u64,
@@ -136,10 +139,14 @@ impl Find {
         }
     }
 
+    /// Another tab is in view, for which nothing was asked. A file that finishes opening says so
+    /// itself, because the keyboard then stays with the field the user may be typing in.
+    pub fn moved_to(&mut self, tab: u64) {
+        self.asks.retain(|ask| matches!(ask, Ask::ReplaceInTabs(..)));
+        self.tab = tab;
+    }
+
     pub fn ask(&mut self, ask: Ask) {
-        if matches!(ask, Ask::Replace | Ask::ReplaceAll) {
-            self.typed = false;
-        }
         self.outcome = None;
         self.asks.push_back(ask);
     }
@@ -181,57 +188,61 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Find",
         keys: &[key(CTRL, Key::F)],
-        when: ALWAYS,
+        words: "search look for",
         run: |app, _| app.open_find(false, false),
+        ..BASE
     },
     Command {
         name: "Replace",
         keys: &[key(CTRL, Key::H)],
-        when: ALWAYS,
+        words: "search change substitute",
         run: |app, _| app.open_find(false, true),
+        ..BASE
     },
     Command {
         name: "Find in all tabs",
         keys: &[key(CTRL_SHIFT, Key::F)],
-        when: ALWAYS,
+        words: "search look for open notes",
         run: |app, _| app.open_find(true, false),
+        ..BASE
     },
     Command {
         name: "Replace in all tabs",
         keys: &[key(CTRL_SHIFT, Key::H)],
-        when: ALWAYS,
+        words: "search change substitute open notes",
         run: |app, _| app.open_find(true, true),
+        ..BASE
     },
     Command {
         name: "Next match",
         keys: &[key(Modifiers::NONE, Key::F3)],
-        when: ALWAYS,
         run: |app, _| app.find_beside(Ask::Next),
+        ..BASE
     },
     Command {
         name: "Previous match",
         keys: &[key(Modifiers::SHIFT, Key::F3)],
-        when: ALWAYS,
         run: |app, _| app.find_beside(Ask::Previous),
+        ..BASE
     },
     Command {
         name: "Close find",
         keys: &[key(Modifiers::NONE, Key::Escape)],
         when: |app| app.find.open && !app.dialog_open(),
         run: |app, ctx| app.close_find(ctx),
+        ..BASE
     },
 ];
 
 impl App {
     fn open_find(&mut self, all: bool, replacing: bool) {
-        self.commands_box = None;
+        self.front = None;
         let selected = self.selected_word();
         self.show_find(all, replacing);
         let find = &mut self.find;
         if let Some(text) = selected {
             find.query.text = if find.query.regex { regex::escape(&text) } else { text };
             find.outcome = None;
-            find.stop_search();
         }
     }
 
@@ -245,6 +256,7 @@ impl App {
         find.focus = true;
         find.typed = false;
         find.asks.clear();
+        find.stop_search();
     }
 
     /// The selected text, when it is within one line and the search did not select it.
@@ -269,7 +281,8 @@ impl App {
     /// Closes the panel. The text has the keyboard again.
     pub fn close_find(&mut self, ctx: &egui::Context) {
         self.find.open = false;
-        self.find.has_undo = false;
+        self.find.undo_is_for_text = false;
+        self.find.has_keyboard = false;
         self.find.stop_search();
         self.find.height = 0.0;
         self.find.asks.clear();
@@ -296,20 +309,29 @@ impl App {
     /// Takes in results, starts the search that is needed, and does what was asked. Called in
     /// every frame.
     pub(crate) fn find_work(&mut self, ctx: &egui::Context) {
+        let asking = matches!(self.front, Some(Front::Replace(..)));
+        if std::mem::replace(&mut self.find.asking, asking) && self.front.is_none() {
+            // The keyboard goes back to where the user was before the question.
+            self.find.focus = true;
+        }
         if self.find.tab != self.tab().id {
             // The user went to another tab, for which nothing was asked, and works there now.
-            if !self.dialog_open() {
+            self.find.focus = false;
+            if self.find.has_keyboard && !self.dialog_open() {
                 drop_focus(ctx);
             }
-            self.find.asks.retain(|ask| matches!(ask, Ask::ReplaceInTabs(..)));
-            self.find.tab = self.tab().id;
+            self.find.moved_to(self.tab().id);
         }
-        if let Some(done) = self.find.busy.as_ref().and_then(|busy| busy.results.try_recv().ok()) {
+        let done = self.find.busy.as_ref().and_then(|busy| {
+            let done = busy.results.try_recv().ok()?;
+            Some((done, goes_on(&busy.stop)))
+        });
+        if let Some((done, still_wanted)) = done {
             self.find.busy = None;
             match done {
                 Some(Done::Here(here)) => self.take_matches(here),
                 Some(Done::List(list)) => self.find.list = list,
-                Some(Done::Replace(ask, edits)) => self.make_edits(ask, edits),
+                Some(Done::Replace(ask, edits)) => self.make_edits(ask, edits, still_wanted),
                 None => {}
             }
         }
@@ -318,9 +340,10 @@ impl App {
             self.find.here = None;
         }
         self.search(ctx);
-        if self.find.confirm.is_some() && self.list_is_fresh() {
+        if matches!(self.front, Some(Front::Replace(..))) && self.list_is_fresh() {
             // A text may change behind the question, as when a file finishes opening.
-            self.find.confirm = Some(self.find.totals());
+            let (matches, tabs) = self.find.totals();
+            self.front = (matches > 0).then_some(Front::Replace(matches, tabs));
         }
         self.mark_current();
     }
@@ -384,7 +407,7 @@ impl App {
             })
             .collect();
         self.find.start(ctx, move |stop| {
-            let tabs = tabs.into_iter().map(|tab| {
+            let tabs = tabs.into_iter().take_while(|_| goes_on(stop)).map(|tab| {
                 tab.unwrap_or_else(|(of, text)| {
                     // A wrong pattern is told by the search in the tab in view.
                     let (total, hits) = search::list(&text, &query, stop).unwrap_or_default();
@@ -398,6 +421,8 @@ impl App {
 
     fn take_matches(&mut self, here: Here) {
         if self.find.open && here.of == self.moment() {
+            // The match may be in another tab than the one before.
+            self.clear_marks();
             let ranges = here.result.iter().flat_map(|found| &found.kept);
             let marks = ranges.map(|r| (r.clone(), Mark::Match)).collect();
             self.tab_mut().view.set_marks(Layer::Find, marks);
@@ -427,9 +452,10 @@ impl App {
             Ask::Replace if self.current().is_some() => self.start_replace(ctx, ask),
             Ask::Replace => self.answer(ctx, Ask::Next),
             Ask::ReplaceAll if self.find.all => {
-                let totals = self.find.totals();
-                if totals.0 > 0 {
-                    self.find.confirm = Some(totals);
+                let (matches, tabs) = self.find.totals();
+                if matches > 0 {
+                    self.front = Some(Front::Replace(matches, tabs));
+                    self.find.asking = true;
                     drop_focus(ctx);
                 }
             }

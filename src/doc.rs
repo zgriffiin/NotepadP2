@@ -270,9 +270,12 @@ impl Document {
 
     fn note(&mut self, changes: Vec<Change>) {
         self.version += changes.len() as u64;
-        let kept = CHANGES_KEPT.max(changes.len());
+        if changes.len() >= CHANGES_KEPT {
+            self.changes = changes.into();
+            return;
+        }
         self.changes.extend(changes);
-        let too_many = self.changes.len().saturating_sub(kept);
+        let too_many = self.changes.len().saturating_sub(CHANGES_KEPT);
         self.changes.drain(..too_many);
     }
 }

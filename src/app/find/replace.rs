@@ -28,15 +28,26 @@ impl App {
         });
     }
 
-    /// Puts the edits of a replace into the tabs, in each as one undo step.
-    pub(super) fn make_edits(&mut self, ask: Ask, edits: Vec<(Moment, Made)>) {
+    /// Puts the edits of a replace into the tabs, in each as one undo step. It is `still_wanted`
+    /// as long as the user did not change what to find.
+    pub(super) fn make_edits(&mut self, ask: Ask, edits: Vec<(Moment, Made)>, still_wanted: bool) {
         let is_now = |of: Moment| self.tabs.iter().any(|t| (t.id, t.doc.version()) == of);
         if !edits.iter().all(|(of, _)| is_now(*of)) {
-            // A text changed in the meantime, so the edits do not fit it.
-            return self.find.asks.push_front(ask);
+            // A text changed or was closed in the meantime, so the edits do not fit it. Before a
+            // replace in all tabs the user is asked again.
+            let again = match ask {
+                Ask::ReplaceInTabs(..) => Some(Ask::ReplaceAll),
+                _ => edits.iter().any(|((id, _), _)| *id == self.tab().id).then_some(ask),
+            };
+            self.find.asks.extend(again.filter(|_| still_wanted));
+            return;
+        }
+        if !edits.is_empty() {
+            self.find.typed = false;
         }
         let (mut matches, tabs) = (0, edits.len());
         let active = self.tab().id;
+        let in_tab = edits.first().map(|((id, _), _)| *id).filter(|_| ask == Ask::ReplaceAll);
         for ((id, _), made) in edits {
             matches += made.edits().len();
             if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
@@ -47,7 +58,7 @@ impl App {
                 tab.doc.put(made, after, Kind::Whole);
                 if ask == Ask::Replace && id == active {
                     tab.view.reveal_caret();
-                    self.find.asks.push_front(Ask::Next);
+                    self.find.asks.extend(self.find.open.then_some(Ask::Next));
                 }
             }
         }
@@ -57,6 +68,9 @@ impl App {
             Ask::ReplaceInTabs(..) => format!("{text} in {}", count(tabs, "tab", "tabs")),
             _ => text,
         };
-        self.find.outcome = Some((self.moment(), text));
+        // It is said at the text that changed, also when the user went to another one since.
+        let changed = self.tabs.iter().find(|t| in_tab.is_some_and(|id| t.id == id));
+        let of = changed.map_or(self.moment(), |t| (t.id, t.doc.version()));
+        self.find.outcome = Some((of, text));
     }
 }

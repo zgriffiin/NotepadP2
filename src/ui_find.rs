@@ -3,15 +3,15 @@
 
 mod list;
 
-use crate::app::App;
 use crate::app::find::{Ask, count, number};
+use crate::app::{App, Front};
 use crate::search::KEPT;
 use crate::theme::{self, Palette, icon};
-use crate::widgets::{Kind, button, icon_button};
+use crate::widgets::{Kind, button, icon_button, in_front, says_itself};
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    self, Align, Align2, Checkbox, Color32, CornerRadius, Event, FontId, Frame, Id, Key, Layout, Margin, Modifiers,
-    Panel, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Checkbox, CornerRadius, Event, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Panel, Rect,
+    Response, RichText, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 
 const ROW: f32 = 34.0;
@@ -75,6 +75,10 @@ pub fn panel(app: &mut App, ui: &mut Ui, p: &Palette) {
     });
     keep_keyboard(ui, shown.response.rect);
     app.find.height = shown.response.rect.height();
+    let focused = ui.memory(|m| m.focused());
+    // `read_response` would take the keyboard from a widget beside which the user clicks.
+    let widget = focused.and_then(|id| ui.ctx().viewport(|v| v.this_pass.widgets.get(id).copied()));
+    app.find.has_keyboard = widget.is_some_and(|w| shown.response.rect.contains(w.rect.center()));
 }
 
 fn wide(app: &mut App, ui: &mut Ui, p: &Palette) {
@@ -181,18 +185,21 @@ fn fields(app: &mut App, ui: &mut Ui, p: &Palette, names: bool) {
     }
     let focused = ui.memory(|m| m.focused());
     let in_field = focused == Some(find_field()) || focused == Some(replace_field());
-    app.find.has_undo = app.find.typed && in_field;
+    app.find.undo_is_for_text = in_field && !app.find.typed;
 }
 
 /// A long file on the clipboard, pasted by mistake, would stop the window for seconds.
 fn refuse_long_paste(app: &mut App, ui: &Ui) {
-    let focused = ui.memory(|m| m.focused());
-    let text = match focused {
-        Some(id) if id == find_field() => &app.find.query.text,
-        Some(id) if id == replace_field() => &app.find.with,
+    let Some(id) = ui.memory(|m| m.focused()) else { return };
+    let text = match id {
+        id if id == find_field() => &app.find.query.text,
+        id if id == replace_field() => &app.find.with,
         _ => return,
     };
-    let room = LONGEST.saturating_sub(text.chars().count());
+    // The paste takes the place of what is selected.
+    let selected = TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+    let selected = selected.map_or(0, |range| range.primary.index.0.abs_diff(range.secondary.index.0));
+    let room = (LONGEST + selected).saturating_sub(text.chars().count());
     let fits = |event: &Event| !matches!(event, Event::Paste(text) if text.chars().count() > room);
     let refused = ui.input_mut(|i| {
         let before = i.events.len();
@@ -327,7 +334,12 @@ fn options(app: &mut App, ui: &mut Ui) {
     let mut clicked = false;
     for (on, name, help) in options {
         let text = RichText::new(name).size(12.5);
-        clicked |= ui.add(Checkbox::new(on, text)).on_hover_text(help).changed();
+        let option = ui.add(Checkbox::new(on, text)).on_hover_text(help);
+        if option.gained_focus() {
+            // In a low window they may be out of view.
+            option.scroll_to_me(None);
+        }
+        clicked |= option.changed();
     }
     if clicked {
         changed(app, ui);
@@ -346,71 +358,60 @@ fn status(app: &App, ui: &mut Ui, p: &Palette) {
     let color = if status.is_problem { p.danger } else { p.text };
     let text = egui::Label::new(RichText::new(&status.text).size(13.0).color(color)).wrap();
     if status.is_problem || !app.some_unmarked() {
-        say(ui, text);
+        says_itself(&ui.add(text));
         return;
     }
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        say(ui, text);
+        says_itself(&ui.add(text));
         let note = format!("Only the {} nearest to the caret are marked", number(KEPT));
         ui.label(RichText::new(note).size(12.0).color(p.text_weak));
     });
 }
 
-/// Shows the text, which screen readers say when it changes.
-fn say(ui: &mut Ui, text: egui::Label) {
-    let id = ui.add(text).id;
-    ui.ctx().accesskit_node_builder(id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
-}
-
 /// Asks before a replace in all tabs, with how many matches it changes.
-pub fn confirm(app: &mut App, ctx: &egui::Context, p: &Palette) {
-    let Some((matches, tabs)) = app.find.confirm else {
+pub fn question(app: &mut App, ctx: &egui::Context, p: &Palette) {
+    let Some(Front::Replace(matches, tabs)) = app.front else {
         return;
     };
+    let ((replace, cancel), close) = in_front(ctx, "replace-in-tabs", 400.0, p, |ui| {
+        ask_first(ui, (matches, tabs), &app.replace_question(), p)
+    });
+    if replace {
+        app.find.ask(Ask::ReplaceInTabs(matches, tabs));
+    }
+    if replace || cancel || close {
+        app.front = None;
+        ctx.request_repaint();
+    }
+}
+
+/// Draws the question. Returns whether "Replace all" and "Cancel" were clicked.
+fn ask_first(ui: &mut Ui, (matches, tabs): (usize, usize), what: &str, p: &Palette) -> (bool, bool) {
     let question = format!(
         "Replace {} in {}?",
         count(matches, "match", "matches"),
         count(tabs, "tab", "tabs")
     );
-    let (mut replace, mut cancel) = (false, false);
-    let modal = egui::Modal::new(Id::unique("replace-in-tabs"))
-        .backdrop_color(Color32::from_black_alpha(40))
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(20)),
-        )
-        .show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(RichText::new(&question).font(theme::bold(16.0)));
-            ui.label(app.replace_question());
-            let after = "Files keep their old text until you save them. In each tab, one Undo takes back all changes.";
-            ui.label(RichText::new(after).color(p.text_weak));
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let agree = button(ui, "Replace all", Kind::Primary);
-                if ui.memory(|m| m.focused().is_none()) {
-                    agree.request_focus();
-                }
-                replace = agree.clicked();
-                cancel = button(ui, "Cancel", Kind::Secondary).clicked();
-            });
-        });
-    ctx.accesskit_node_builder(modal.response.id, |node| {
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
         node.set_role(egui::accesskit::Role::Dialog);
-        node.set_label(question);
+        node.set_label(question.clone());
     });
-    if replace {
-        app.find.ask(Ask::ReplaceInTabs(matches, tabs));
-    }
-    if replace || cancel || modal.should_close() {
-        app.find.confirm = None;
-        ctx.memory_mut(|m| m.request_focus(find_field()));
-        ctx.request_repaint();
-    }
+    let contents = Frame::new().inner_margin(Margin::same(10)).show(ui, |ui| {
+        ui.label(RichText::new(question).font(theme::bold(16.0)));
+        ui.label(what);
+        let after = "Files keep their old text until you save them. In each tab, one Undo takes back all changes.";
+        ui.label(RichText::new(after).color(p.text_weak));
+        ui.add_space(6.0);
+        let buttons = Layout::right_to_left(Align::Center);
+        ui.with_layout(buttons, |ui| {
+            let agree = button(ui, "Replace all", Kind::Primary);
+            if ui.memory(|m| m.focused().is_none()) {
+                agree.request_focus();
+            }
+            (agree.clicked(), button(ui, "Cancel", Kind::Secondary).clicked())
+        })
+        .inner
+    });
+    contents.inner
 }

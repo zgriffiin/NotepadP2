@@ -1,11 +1,14 @@
 //! The window: the bar with the tabs, and the text.
 
 use crate::app::App;
+use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
-use crate::widgets::{Kind, button};
-use crate::{commands, ui_commands, ui_find, ui_tabs};
-use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
+use crate::widgets::{Kind, button, says_itself};
+use crate::{commands, ui_commands, ui_find, ui_go_to_line, ui_menu, ui_settings, ui_tabs};
+use eframe::egui::{
+    self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
+};
 
 /// How long a message that is not a problem stays, in seconds.
 const MESSAGE_TIME: f64 = 5.0;
@@ -23,8 +26,16 @@ impl eframe::App for App {
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         self.open(dropped);
         self.finish_file_work();
+        self.keep_window_place(ctx);
         commands::shortcuts(self, ctx);
         self.find_work(ctx);
+        // Escape dismisses a problem once nothing else is open that it closes.
+        if self.message.as_ref().is_some_and(|m| m.is_problem)
+            && !self.dialog_open()
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.message = None;
+        }
         let zoom = ctx.input(|i| i.zoom_delta());
         if zoom != 1.0 {
             self.zoom_by(zoom);
@@ -39,20 +50,43 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface))
             .show(ui, |ui| {
+                // A click beside an open menu closes it and goes to the text as well.
+                let clicks = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
                 let options = Options {
                     size: self.settings.text_size(),
                     wrap: self.settings.wrap,
-                    blocked: self.dialog_open(),
+                    line_numbers: self.settings.line_numbers,
+                    blocked: self.dialog_open() && !(self.menu.is_some() && clicks),
                 };
                 let tab = self.tab_mut();
-                tab.view.show(ui, &mut tab.doc, options);
+                let text = tab.view.show(ui, &mut tab.doc, options);
+                text_menu(self, ui, &text);
             });
+        ui_menu::menu(self, &ctx, &p);
         ui_commands::commands_box(self, &ctx, &p);
-        ui_find::confirm(self, &ctx, &p);
+        ui_go_to_line::go_to_line(self, &ctx, &p);
+        ui_settings::settings(self, &ctx, &p);
+        ui_find::question(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());
-        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        // Each command to the window asks for another frame, so it is sent only when needed.
+        if self.window_title != title {
+            self.window_title.clone_from(&title);
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
+    }
+}
+
+/// Opens the right-click menu of the text, at the pointer or, from the keyboard, at the caret.
+fn text_menu(app: &mut App, ui: &Ui, text: &Response) {
+    let clicked = text.interact_pointer_pos().filter(|_| text.secondary_clicked());
+    if let Some(at) = clicked {
+        app.later(move |app, ctx| app.open_menu(ctx, Menu::Text, at, false));
+    } else if text.has_focus() && ui_menu::key_pressed(ui) {
+        let caret = ui.output(|o| o.ime.as_ref().map(|ime| ime.cursor_rect.left_bottom()));
+        let at = caret.unwrap_or(text.rect.left_top());
+        app.later(move |app, ctx| app.open_menu(ctx, Menu::Text, at, true));
     }
 }
 
@@ -72,14 +106,22 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
+                    // A long message wraps, and its button stays beside it.
+                    let button_width = if message.is_problem { 100.0 } else { 0.0 };
+                    let widest = (ctx.content_rect().width() - 60.0).min(640.0) - button_width;
+                    let text = egui::WidgetText::from(RichText::new(&message.text).color(p.text));
+                    let text = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), widest, egui::TextStyle::Body);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&message.text).color(p.text));
+                        let label = ui.label(text);
+                        says_itself(&label);
                         close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });
         });
     if close {
         app.message = None;
+        // This frame still shows it.
+        ctx.request_repaint();
     } else if !message.is_problem {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
     }

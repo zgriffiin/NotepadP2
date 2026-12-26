@@ -17,19 +17,27 @@ pub const CODE_BOLD: &str = "code-bold";
 /// Glyphs from Segoe Fluent Icons (Windows 11) or Segoe MDL2 Assets (Windows 10).
 pub mod icon {
     pub const NEW: &str = "\u{E710}";
-    pub const OPEN: &str = "\u{E8E5}";
+    pub const OPEN: &str = "\u{E838}";
     pub const SAVE: &str = "\u{E74E}";
     pub const MORE: &str = "\u{E712}";
     pub const CLOSE: &str = "\u{E711}";
     pub const UP: &str = "\u{E70E}";
     pub const DOWN: &str = "\u{E70D}";
+    pub const PIN: &str = "\u{E718}";
+    pub const CHECK: &str = "\u{E73E}";
+    pub const PLUS: &str = "\u{E710}";
+    pub const MINUS: &str = "\u{E738}";
 }
 
+/// The text colors have a contrast of at least 4.5 to 1 on `bg`, `surface` and `surface_hover`,
+/// and `text` and `text_weak` on `accent_soft` too.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_soft: Color32,
+    /// Text on `accent`.
+    pub on_accent: Color32,
     pub bg: Color32,
     pub surface: Color32,
     pub surface_hover: Color32,
@@ -47,22 +55,24 @@ const LIGHT: Palette = Palette {
     accent: Color32::from_rgb(37, 99, 235),
     accent_hover: Color32::from_rgb(29, 78, 216),
     accent_soft: Color32::from_rgb(228, 236, 253),
+    on_accent: Color32::WHITE,
     bg: Color32::from_rgb(244, 245, 247),
     surface: Color32::WHITE,
     surface_hover: Color32::from_rgb(238, 240, 243),
     border: Color32::from_rgb(222, 225, 230),
     text: Color32::from_rgb(31, 35, 40),
-    text_weak: Color32::from_rgb(100, 107, 121),
-    success: Color32::from_rgb(22, 163, 74),
-    danger: Color32::from_rgb(211, 33, 33),
+    text_weak: Color32::from_rgb(91, 98, 111),
+    success: Color32::from_rgb(21, 128, 61),
+    danger: Color32::from_rgb(200, 30, 30),
     mark: Color32::from_rgb(255, 236, 153),
     mark_current: Color32::from_rgb(255, 196, 77),
 };
 
 const DARK: Palette = Palette {
-    accent: Color32::from_rgb(59, 130, 246),
-    accent_hover: Color32::from_rgb(37, 99, 235),
-    accent_soft: Color32::from_rgb(30, 45, 75),
+    accent: Color32::from_rgb(96, 165, 250),
+    accent_hover: Color32::from_rgb(130, 184, 252),
+    accent_soft: Color32::from_rgb(38, 52, 78),
+    on_accent: Color32::from_rgb(18, 22, 30),
     bg: Color32::from_rgb(24, 26, 30),
     surface: Color32::from_rgb(34, 37, 42),
     surface_hover: Color32::from_rgb(44, 48, 54),
@@ -70,7 +80,7 @@ const DARK: Palette = Palette {
     text: Color32::from_rgb(230, 232, 235),
     text_weak: Color32::from_rgb(154, 161, 171),
     success: Color32::from_rgb(34, 197, 94),
-    danger: Color32::from_rgb(239, 68, 68),
+    danger: Color32::from_rgb(248, 113, 113),
     mark: Color32::from_rgb(92, 78, 22),
     mark_current: Color32::from_rgb(150, 105, 20),
 };
@@ -104,6 +114,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
     v.selection.bg_fill = p.accent.gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, p.text);
     v.hyperlink_color = p.accent;
+    v.weak_text_color = Some(p.text_weak);
 
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.surface;
@@ -152,7 +163,17 @@ pub fn setup(ctx: &egui::Context) {
         style.spacing.interact_size.y = 30.0;
         style.spacing.window_margin = Margin::same(16);
         style.spacing.menu_margin = Margin::same(6);
-        style.spacing.scroll = egui::style::ScrollStyle::thin();
+        style.spacing.scroll = egui::style::ScrollStyle {
+            // A handle without a track, as the text area has.
+            foreground_color: true,
+            dormant_background_opacity: 0.0,
+            active_background_opacity: 0.0,
+            interact_background_opacity: 0.0,
+            dormant_handle_opacity: 0.25,
+            active_handle_opacity: 0.35,
+            interact_handle_opacity: 0.5,
+            ..egui::style::ScrollStyle::thin()
+        };
         style.interaction.selectable_labels = false;
         // The mouse wheel scrolls the tab strip sideways without Shift.
         style.always_scroll_the_only_direction = true;
