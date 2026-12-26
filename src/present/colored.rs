@@ -54,8 +54,8 @@ impl Colored {
         (at - mark.0 <= AT_ONCE).then_some(mark)
     }
 
-    /// Reads on after a change until the states are what they were. Returns where that is, or
-    /// `None` when it is too far.
+    /// Reads on after a change until the states are what they were, and corrects the marks up to
+    /// there. Returns where that is, or `None` when it is too far.
     fn catch_up(&mut self, doc: &Document, change: Change) -> Option<usize> {
         let (start, mut state) = self.mark_before(change.start)?;
         let changed_end = change.start + change.inserted;
@@ -64,7 +64,8 @@ impl Colored {
         let mut next = self
             .marks
             .partition_point(|(mark, _)| *mark < changed_end.max(start + 1));
-        let (mut byte, mut char) = (0, start);
+        let (mut byte, mut char, mut last) = (0, start, 0);
+        let mut marks = Vec::new();
         while byte < text.len() {
             let (_, end, after) = self.language.step(&text, byte, state);
             char += text[byte..end].chars().count();
@@ -73,10 +74,24 @@ impl Colored {
                 next += 1;
             }
             if self.marks.get(next) == Some(&(char, state)) {
+                self.correct(start, next, marks);
                 return Some(char);
             }
+            if is_mark(&text[..byte], last) {
+                marks.push((char, state));
+                last = byte;
+            }
         }
-        whole.then_some(doc.len())
+        whole.then(|| {
+            self.correct(start, self.marks.len(), marks);
+            doc.len()
+        })
+    }
+
+    /// Puts `marks` in place of those after the character `start` and before the mark `next`.
+    fn correct(&mut self, start: usize, next: usize, marks: Marks) {
+        let first = self.marks.partition_point(|(mark, _)| *mark <= start);
+        self.marks.splice(first..next.max(first), marks);
     }
 
     /// Puts new marks in place, and returns the characters that may look different now.
@@ -96,6 +111,12 @@ impl Colored {
     }
 }
 
+/// True when a mark goes at the end of `text`, with the one before it at the byte `last`.
+fn is_mark(text: &str, last: usize) -> bool {
+    let far = text.len() - last;
+    far >= FAR || (far >= NEAR && text.ends_with('\n'))
+}
+
 /// Reads the whole text and makes the marks.
 fn read(language: Language, text: &str) -> Marks {
     let mut marks = Vec::with_capacity(text.len() / NEAR);
@@ -105,8 +126,7 @@ fn read(language: Language, text: &str) -> Marks {
         let (_, end, after) = language.step(text, byte, state);
         char += text[byte..end].chars().count();
         (byte, state) = (end, after);
-        let far = byte - last;
-        if far >= FAR || (far >= NEAR && text[..byte].ends_with('\n')) {
+        if is_mark(&text[..byte], last) {
             marks.push((char, state));
             last = byte;
         }
@@ -198,7 +218,8 @@ impl Presenter for Colored {
 fn color(p: &Palette, token: Token) -> Color32 {
     match token {
         Token::Plain => p.text,
-        Token::Sign | Token::Debug => p.text_weak,
+        Token::Sign => p.code.sign,
+        Token::Debug => p.text_weak,
         Token::Comment | Token::Time => p.code.comment,
         Token::String => p.code.string,
         Token::Value => p.code.value,

@@ -50,11 +50,21 @@ const XML: &[(&str, &str, &str)] = &[
     ("<a>é &\nR&amp;D</a>", "The & on line 1 must be written as &amp;.", "&"),
     (
         "<a>&nbsp;</a>",
-        "XML does not know &nbsp; on line 1. Write the character itself.",
+        "XML does not know &nbsp; on line 1. Write &#160; instead.",
         "&nbsp;",
     ),
+    (
+        "<a>R&amp D</a>",
+        "The &amp on line 1 needs a semicolon after it.",
+        "&amp",
+    ),
+    (
+        "<a>\n< b></a>",
+        "There is a space after the < on line 2. Remove it, or write &lt; if it is not a tag.",
+        "<",
+    ),
     ("<a>1 < 2</a>", "The < on line 1 must be written as &lt;.", "<"),
-    ("<a>\n</</a>", "The tag </ on line 2 has no name.", "</"),
+    ("<a>\n</</a>", "The end tag </ on line 2 has no name.", "</"),
     (
         "<a>\n<!-- b </a>",
         "The comment that starts on line 2 is never closed with -->.",
@@ -107,12 +117,18 @@ const JSON: &[(&str, &str, &str)] = &[
         "There is a comma on line 1 where a colon and a value are missing.",
         ",",
     ),
+    ("[\"a\": 1]", "The colon on line 1 does not belong there.", ":"),
     ("{\"a\":}", "A value is missing on line 1.", "}"),
     ("{a: 1}", "The name a on line 1 needs double quotes around it.", "a"),
     (
         "['a']",
         "The text on line 1 needs double quotes around it, not single ones.",
         "'a'",
+    ),
+    (
+        "[1,\u{a0}2]",
+        "\u{a0}2 on line 1 is not a value. Text needs double quotes around it.",
+        "\u{a0}2",
     ),
     (
         "[True]",
@@ -135,6 +151,11 @@ const JSON: &[(&str, &str, &str)] = &[
         "[1] // one",
         "Line 1 has a comment, which JSON does not allow.",
         "// one",
+    ),
+    (
+        "[1]\n/* one /",
+        "The comment that starts on line 2 is never closed.",
+        "/* one /",
     ),
     ("{}\n{}", "The text on line 2 comes after the end of the data.", "{"),
 ];
@@ -199,4 +220,33 @@ fn good_text_has_no_error_and_an_error_goes_away_when_it_is_corrected() {
     app.click(&app.labels().into_iter().find(|l| l.contains("has no closing")).unwrap());
     app.type_text("|");
     assert_eq!(app.text(), "<a>\n|</a", "a click on the error goes there");
+}
+
+#[test]
+fn the_error_is_reached_where_it_moved_to() {
+    let mut app = open("a.xml", "<a>\n<b>\n</a>");
+    app.ctrl(Key::Home);
+    app.press(Key::End);
+    app.type_text("0123456789");
+    app.press(Key::F8);
+    app.type_text("|");
+    assert_eq!(app.text(), "<a>0123456789\n|<b>\n</a>");
+}
+
+#[test]
+fn a_message_about_a_text_goes_away_with_it() {
+    let says = "Couldn't format this text. The tag <a> on line 1 is never closed.";
+    let mut app = open("bad.xml", "<a>\n");
+    let fail = |app: &mut common::TestApp| {
+        app.press_with(Modifiers::ALT | Modifiers::SHIFT, Key::F);
+        app.checked();
+        assert!(app.sees(says), "{:?}", app.labels());
+    };
+    fail(&mut app);
+    app.ctrl(Key::N);
+    assert!(!app.sees(says), "it is not about the new note");
+    app.click("bad.xml");
+    fail(&mut app);
+    app.type_text(" ");
+    assert!(!app.sees(says), "the text it is about has changed");
 }

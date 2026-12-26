@@ -80,7 +80,11 @@ impl<'a> Reading<'a> {
 
 impl Structure {
     pub fn read(kind: Kind, rope: &Rope) -> Self {
-        let text = rope.to_string();
+        let mut text = rope.to_string();
+        if kind == Kind::Html {
+            // <P> and </p> belong together.
+            text.make_ascii_lowercase();
+        }
         let mut reading = Reading::new(&text, rope);
         match kind {
             Kind::Xml | Kind::Html => {
@@ -149,6 +153,11 @@ pub fn guess(rope: &Rope) -> Option<Kind> {
         '{' | '[' => Some(Kind::Json),
         _ => None,
     }
+}
+
+/// What XML and JSON count as white space. A no-break space, for one, is text.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
 /// Short enough to show in a sentence.

@@ -1,6 +1,6 @@
 //! XML and HTML.
 
-use super::{Raw, State, Step, Token, char_at, run, space, up_to};
+use super::{LONGEST, Raw, State, Step, Token, char_at, run, space, up_to};
 
 pub fn is_name(c: char) -> bool {
     c.is_alphanumeric() || "-_:.".contains(c) || !c.is_ascii()
@@ -116,13 +116,17 @@ fn attribute(text: &str, at: usize, raw: Raw, double: bool) -> Step {
 
 /// A script or a style sheet inside HTML, up to its end tag.
 fn raw(text: &str, at: usize, raw: Raw, close: &str) -> Step {
-    if text[at..].starts_with(close) {
-        return open(text, at);
-    }
-    let (end, closed) = up_to(text, at, close);
-    (
-        Token::Plain,
-        if closed { end - close.len() } else { end },
-        State::Raw(raw),
-    )
+    let window = &text[at..text.floor_char_boundary(at + LONGEST)];
+    let is_close = |at: &usize| {
+        let tag = window.get(*at..*at + close.len());
+        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(close))
+    };
+    let end = match window.match_indices("</").map(|(at, _)| at).find(is_close) {
+        Some(0) => return open(text, at),
+        Some(found) => at + found,
+        None if at + window.len() == text.len() => text.len(),
+        // The start of the end tag may be at the end of the window.
+        None => text.floor_char_boundary(at + window.len() + 1 - close.len()),
+    };
+    (Token::Plain, end, State::Raw(raw))
 }

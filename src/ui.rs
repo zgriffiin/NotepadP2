@@ -9,8 +9,8 @@ use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stro
 
 /// How long a message that is not a problem stays, in seconds.
 const MESSAGE_TIME: f64 = 5.0;
-/// The same for one with a button, which takes longer to decide about.
-const OFFER_TIME: f64 = 15.0;
+/// The same for one about the text in view, which goes away by itself when the text changes.
+const LONG_TIME: f64 = 15.0;
 
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -43,6 +43,11 @@ impl eframe::App for App {
                     size: self.settings.text_size(),
                     wrap: self.settings.wrap,
                     blocked: self.dialog_open(),
+                    foot: if self.problem().is_some() {
+                        ui_problem::ROOM
+                    } else {
+                        0.0
+                    },
                 };
                 let room = ui.available_rect_before_wrap();
                 let tab = self.tab_mut();
@@ -60,17 +65,17 @@ impl eframe::App for App {
 
 /// The message over the foot of the window.
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
-    let active = app.tab().id;
+    let in_view = (app.tab().id, app.tab().doc.version());
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
-    let time = if message.action.is_some() {
-        OFFER_TIME
+    let time = if message.about.is_some() {
+        LONG_TIME
     } else {
         MESSAGE_TIME
     };
     let until = *message.until.get_or_insert(now + time);
-    let elsewhere = message.tab.is_some_and(|tab| tab != active);
-    let mut close = elsewhere || (!message.is_problem && now >= until);
+    let is_over = message.about.is_some_and(|about| about != in_view);
+    let mut close = is_over || (!message.is_problem && now >= until);
     let mut accepted = false;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
@@ -86,7 +91,8 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                         if let Some((label, _)) = &message.action {
                             accepted = button(ui, label, Kind::Secondary).clicked();
                         }
-                        close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
+                        let can_dismiss = message.is_problem || message.about.is_some();
+                        close |= can_dismiss && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });
         });

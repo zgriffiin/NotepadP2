@@ -109,9 +109,8 @@ impl Language {
 
 /// The next characters from `at` that are `good`, up to the longest token.
 fn run(text: &str, at: usize, good: impl Fn(char) -> bool) -> usize {
-    let rest = &text[at..];
-    let end = rest.find(|c| !good(c)).unwrap_or(rest.len());
-    at + rest.floor_char_boundary(end.min(LONGEST))
+    let window = &text[at..text.floor_char_boundary(at + LONGEST)];
+    at + window.find(|c| !good(c)).unwrap_or(window.len())
 }
 
 /// The end of the text up to and with `close`, and whether it is there. When it is not near,
@@ -131,7 +130,7 @@ fn up_to(text: &str, at: usize, close: &str) -> (usize, bool) {
 /// White space up to and with the first line end, so a token ends where each line starts.
 fn space(text: &str, at: usize) -> usize {
     let end = run(text, at, |c| c.is_whitespace() && c != '\n');
-    end + usize::from(end - at < LONGEST && text[end..].starts_with('\n'))
+    end + usize::from(text[end..].starts_with('\n'))
 }
 
 fn char_at(text: &str, at: usize) -> char {

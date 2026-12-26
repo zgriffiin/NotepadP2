@@ -10,6 +10,9 @@ use eframe::egui::{
 /// The most room a line of the text takes.
 const WIDTH: f32 = 520.0;
 
+/// How much of the foot of the text it can cover.
+pub const ROOM: f32 = 64.0;
+
 /// `room` is the text area.
 pub fn problem(app: &mut App, ui: &Ui, room: Rect, p: &Palette) {
     // A message has the foot of the window to itself.

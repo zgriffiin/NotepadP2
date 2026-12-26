@@ -2,12 +2,14 @@
 //! between them. Only white space that means nothing changes. Everything else is copied as it is.
 
 use super::xml_parts as xml;
-use super::{Problem, Reading, Structure, json};
+use super::{Problem, Reading, Structure, is_space, json};
 use crate::present::Kind;
 use ropey::Rope;
 use std::ops::Range;
 
 const INDENT: &str = "  ";
+/// Deeper levels are not indented further, so the text cannot grow without limit.
+const DEEPEST: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -58,7 +60,7 @@ struct Out<'a> {
 
 impl Out<'_> {
     fn copy(&mut self, range: Range<usize>) {
-        if self.new_caret.is_none() && self.caret < range.end {
+        if self.new_caret.is_none() && self.caret <= range.end {
             self.new_caret = Some(self.text.len() + self.caret.saturating_sub(range.start));
         }
         self.text.push_str(&self.source[range]);
@@ -67,7 +69,7 @@ impl Out<'_> {
     fn new_line(&mut self) {
         if self.style == Style::Open && !self.text.is_empty() {
             self.text.push('\n');
-            self.text.push_str(&INDENT.repeat(self.depth));
+            self.text.push_str(&INDENT.repeat(self.depth.min(DEEPEST)));
         }
     }
 }
@@ -153,11 +155,6 @@ fn nodes(text: &str, rope: &Rope) -> Vec<Node> {
         });
     }
     nodes
-}
-
-/// What XML counts as white space. A no-break space, for one, is text.
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
 /// True for a start tag with xml:space="preserve".

@@ -1,7 +1,7 @@
 //! Reads JSON: cuts it into tokens, and says what is wrong with it.
 
 use super::pairs::{Closed, End, Matcher};
-use super::{Reading, shorten};
+use super::{Reading, is_space, shorten};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub struct Part {
 /// The token at or after the byte `at`; between tokens there is only white space.
 pub fn next(text: &str, at: usize) -> Option<Part> {
     let rest = &text[at..];
-    let start = at + rest.find(|c: char| !c.is_whitespace())?;
+    let start = at + rest.find(|c| !is_space(c))?;
     let rest = &text[start..];
     let (kind, len) = match rest.as_bytes()[0] {
         b'{' | b'[' => (Kind::Open, 1),
@@ -34,9 +34,9 @@ pub fn next(text: &str, at: usize) -> Option<Part> {
         b':' => (Kind::Colon, 1),
         b'"' => (Kind::String, string_len(rest)),
         b'/' if rest.starts_with("//") => (Kind::Comment, rest.find('\n').unwrap_or(rest.len())),
-        b'/' if rest.starts_with("/*") => (Kind::Comment, rest.find("*/").map_or(rest.len(), |end| end + 2)),
+        b'/' if rest.starts_with("/*") => (Kind::Comment, rest[2..].find("*/").map_or(rest.len(), |end| end + 4)),
         _ => {
-            let ends = |(at, c): (usize, char)| at > 0 && (c.is_whitespace() || "{}[],:\"/".contains(c));
+            let ends = |(at, c): (usize, char)| at > 0 && (is_space(c) || "{}[],:\"/".contains(c));
             (
                 Kind::Word,
                 rest.char_indices()
@@ -108,7 +108,7 @@ pub fn check(reading: &mut Reading<'_>, relaxed: bool) -> Vec<End> {
     }
     if let Some(open) = matcher.last_open() {
         never_closed(reading, matcher.ends[open].range.clone());
-    } else if !matches!(grammar.expect, Expect::End) && !text.trim().is_empty() {
+    } else if !matches!(grammar.expect, Expect::End) && !text.trim_matches(is_space).is_empty() {
         reading.report(grammar.before.clone(), |line| {
             format!("The text ends after line {line}, where a value is missing.")
         });
@@ -147,7 +147,12 @@ impl Grammar {
     fn check(&mut self, reading: &mut Reading<'_>, part: &Part, inside: Option<&str>) {
         let range = part.range.clone();
         if part.kind == Kind::Comment {
-            if !self.relaxed {
+            let comment = &reading.text[range.clone()];
+            if comment.starts_with("/*") && !(comment.len() >= 4 && comment.ends_with("*/")) {
+                reading.report(range, |line| {
+                    format!("The comment that starts on line {line} is never closed.")
+                });
+            } else if !self.relaxed {
                 reading.report(range, |line| {
                     format!("Line {line} has a comment, which JSON does not allow.")
                 });
@@ -185,6 +190,7 @@ impl Grammar {
         reading.report(part.range.clone(), |line| match (self.expect, sign) {
             (Expect::End, _) => format!("The {sign} on line {line} comes after the end of the data."),
             (Expect::Colon, _) => format!("There is a comma on line {line} where a colon and a value are missing."),
+            (Expect::More, _) => format!("The {sign} on line {line} does not belong there."),
             _ => format!("The {sign} on line {line} has nothing before it."),
         });
     }

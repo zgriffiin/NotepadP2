@@ -32,7 +32,11 @@ impl View {
                 backdrop(&text, room);
             }
             for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
-                fill(&text, placed, origin, range, mark_color(p, *mark));
+                if *mark == Mark::Problem {
+                    underline(&text, placed, origin, range, p.danger);
+                } else {
+                    fill(&text, placed, origin, range, mark_color(p, *mark));
+                }
             }
             fill(&text, placed, origin, &selection.range(), selected);
             self.line_end_selected(&text, placed, origin, &selection.range(), selected);
@@ -129,14 +133,28 @@ fn number_font(size: f32) -> FontId {
 
 /// Fills the part of `range` that `placed` shows.
 fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
-    if range.end <= placed.at.start || range.is_empty() {
-        return;
-    }
-    let start = placed.at.start;
-    let inside = range.start.saturating_sub(start)..range.end - start;
-    for rect in placed.laid.rects(&inside) {
+    for rect in rects(placed, range) {
         painter.rect_filled(rect.translate(origin.to_vec2()), 2.0, color);
     }
+}
+
+/// Underlines the part of `range` that `placed` shows, which leaves its colors readable.
+fn underline(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
+    for rect in rects(placed, range) {
+        // A hidden character has no width of its own.
+        let line = Rect::from_min_size(rect.left_bottom() - vec2(0.0, 2.0), vec2(rect.width().max(6.0), 2.5));
+        painter.rect_filled(line.translate(origin.to_vec2()), 1.0, color);
+    }
+}
+
+fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
+    if range.end <= placed.at.start || range.is_empty() {
+        return Vec::new();
+    }
+    let start = placed.at.start;
+    placed
+        .laid
+        .rects(&(range.start.saturating_sub(start)..range.end - start))
 }
 
 fn mark_color(p: &Palette, mark: Mark) -> Color32 {
@@ -144,6 +162,6 @@ fn mark_color(p: &Palette, mark: Mark) -> Color32 {
         Mark::Match => p.mark,
         Mark::CurrentMatch => p.mark_current,
         Mark::Pair => p.accent.gamma_multiply(0.22),
-        Mark::Problem => p.danger.gamma_multiply(0.25),
+        Mark::Problem => p.danger,
     }
 }

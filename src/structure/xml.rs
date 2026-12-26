@@ -3,7 +3,7 @@
 
 use super::pairs::{Closed, End, Matcher};
 use super::xml_parts::{Kind, Part, Parts};
-use super::{Reading, shorten};
+use super::{Reading, is_space, shorten};
 use crate::syntax::is_name;
 use std::ops::Range;
 
@@ -25,7 +25,7 @@ pub fn check(reading: &mut Reading<'_>, html: bool) -> Vec<End> {
         }
         let name = &text[part.name.clone()];
         match part.kind {
-            Kind::Start if html && NEVER_CLOSED.contains(&name.to_ascii_lowercase().as_str()) => {}
+            Kind::Start if html && NEVER_CLOSED.contains(&name) => {}
             Kind::Start => matcher.open(name, part.range, part.name),
             Kind::Close => {
                 let closed = matcher.close(name, part.range.clone(), part.name);
@@ -88,10 +88,10 @@ impl Outside {
         let text = &reading.text[part.range.clone()];
         match part.kind {
             Kind::Text => {
-                let spaces = text.len() - text.trim_start().len();
+                let spaces = text.len() - text.trim_start_matches(is_space).len();
                 if is_outside && spaces < text.len() {
                     let start = part.range.start + spaces;
-                    reading.report(start..start + text.trim().len(), |line| {
+                    reading.report(start..start + text.trim_matches(is_space).len(), |line| {
                         format!("The text on line {line} is outside the outermost tag.")
                     });
                 }
@@ -150,14 +150,26 @@ impl Outside {
             let rest = &text[at + 1..];
             let name = &rest[..rest.find(|c: char| !(is_name(c) || c == '#')).unwrap_or(rest.len())];
             let start = range.start + at;
-            if name.is_empty() || !rest[name.len()..].starts_with(';') || !is_reference(name) {
+            let closed = rest[name.len()..].starts_with(';');
+            if !closed && ENTITIES.contains(&name) {
+                reading.report(start..start + 1 + name.len(), |line| {
+                    format!("The &{name} on line {line} needs a semicolon after it.")
+                });
+            } else if name.is_empty() || !closed || !is_reference(name) {
                 reading.report(start..start + 1, |line| {
                     format!("The & on line {line} must be written as &amp;.")
                 });
             } else if !name.starts_with('#') && !ENTITIES.contains(&name) && !self.declared {
+                let instead = if name == "nbsp" {
+                    "&#160;"
+                } else {
+                    "the character itself"
+                };
                 reading.report(start..start + name.len() + 2, |line| {
-                    let name = shorten(name);
-                    format!("XML does not know &{name}; on line {line}. Write the character itself.")
+                    format!(
+                        "XML does not know &{}; on line {line}. Write {instead} instead.",
+                        shorten(name)
+                    )
                 });
             }
         }

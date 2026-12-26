@@ -79,7 +79,7 @@ impl View {
     }
 
     /// Makes the anchor the piece at the top of the view, within the ends of the text.
-    pub(super) fn settle(&mut self, cx: Cx<'_>) {
+    pub(super) fn settle(&mut self, cx: Cx<'_>, foot: f32) {
         self.settle_top(cx);
         let height = cx.area.height();
         // Text can scroll up until its end is in the middle of the view.
@@ -94,7 +94,7 @@ impl View {
             self.settle_top(cx);
         }
         // Text that fits does not scroll at all.
-        if self.index.height() <= f64::from(height) {
+        if self.index.height() <= f64::from(height - foot) {
             self.anchor = Anchor::default();
         }
     }

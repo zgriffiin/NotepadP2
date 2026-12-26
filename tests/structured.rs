@@ -87,6 +87,12 @@ const LAYOUTS: &[(&str, &str, &str, Option<&str>)] = &[
     ("one.json", " \"text\" ", "\"text\"", Some("\"text\"")),
     // Comments stay beside the value they were beside.
     (
+        "comment.jsonc",
+        "[/*/ \" */\"a , b\"]",
+        "[ /*/ \" */ \"a , b\"\n]",
+        Some("[/*/ \" */\"a , b\"]"),
+    ),
+    (
         "settings.jsonc",
         "// top\n{\"a\": 1, // one\n/* b */ \"b\": /* two */ 2,\n}",
         "// top\n{\n  \"a\": 1, // one\n  /* b */ \"b\": /* two */ 2,\n}",
@@ -118,6 +124,21 @@ fn format_and_make_compact_change_only_spaces_without_meaning() {
 }
 
 #[test]
+fn a_very_deep_text_does_not_grow_without_limit() {
+    for (name, start, end) in [("deep.json", "[", "]"), ("deep.xml", "<a>", "</a>")] {
+        let mut app = open(name, &[start.repeat(20_000), end.repeat(20_000)].concat());
+        app.press_with(Modifiers::ALT | Modifiers::SHIFT, Key::F);
+        app.checked();
+        let text = app.text();
+        assert!(
+            text.lines().count() > 39_000 && text.len() < 10_000_000,
+            "{name}: {}",
+            text.len()
+        );
+    }
+}
+
+#[test]
 fn format_is_one_undo_step_keeps_the_caret_in_its_word_and_the_line_ends_of_the_file() {
     let path = file("order.xml", "<order>\r\n<id>42</id><status>Issued</status></order>\r\n");
     let mut app = start_with(vec![path.clone()]);
@@ -142,6 +163,25 @@ fn format_is_one_undo_step_keeps_the_caret_in_its_word_and_the_line_ends_of_the_
 }
 
 #[test]
+fn after_format_typing_goes_on_where_it_was() {
+    let cases = [
+        ("a.json", "{\"a\": 1|\n}", "{\n  \"a\": 1|\n}"),
+        ("a.xml", "<a><b>1</b>|\n<c/></a>", "<a>\n  <b>1</b>|\n  <c/>\n</a>"),
+    ];
+    for (name, before, after) in cases {
+        let (start, rest) = before.split_once('|').unwrap();
+        let mut app = open(name, &[start, rest].concat());
+        app.ctrl(Key::Home);
+        for _ in start.chars() {
+            app.press(Key::ArrowRight);
+        }
+        lay_out(&mut app, "Format");
+        app.type_text("|");
+        assert_eq!(app.text(), after);
+    }
+}
+
+#[test]
 fn a_note_with_data_can_be_formatted() {
     for (text, formatted) in [("<a><b/></a>", "<a>\n  <b/>\n</a>"), (" [1,2]", "[\n  1,\n  2\n]")] {
         let mut app = start();
@@ -156,15 +196,17 @@ fn a_note_with_data_can_be_formatted() {
     assert!(!app.sees("Format"), "text without data has nothing to format");
 }
 
+const OFFER: &str = "This file has very long lines. Format indents them; the file changes only when you save.";
+
 #[test]
 fn a_file_with_long_lines_offers_format_and_is_not_changed_without_it() {
     let rows = "<Row><Number>BLD-2026-0042</Number></Row>".repeat(6_000);
     let mut app = open("export.xml", &format!("<Rows>{rows}</Rows>"));
     let before = app.text();
-    assert!(app.sees("This file has very long lines."));
+    assert!(app.sees(OFFER));
     app.click("Format");
     app.wait("the format", |app| app.app().is_checked());
-    assert!(!app.sees("This file has very long lines."));
+    assert!(!app.sees(OFFER));
     assert_eq!(app.text().lines().count(), 18_002);
     assert!(app.shown().contains("\n    <Number>BLD-2026-0042</Number>\n"));
     app.ctrl(Key::Z);
@@ -181,7 +223,7 @@ fn a_file_with_long_lines_offers_format_and_is_not_changed_without_it() {
 
     // The offer is about one file, so it does not stay beside another.
     let mut app = open("export.xml", &before);
-    assert!(app.sees("This file has very long lines."));
+    assert!(app.sees(OFFER));
     app.ctrl(Key::N);
     assert!(!app.sees("Format"));
 
@@ -219,9 +261,9 @@ fn each_kind_of_text_has_its_colors() {
         ),
         (
             "a.html",
-            "<p class=\"wide\">text</p><script>let less = 1 < 2;</script><style>",
+            "<p class=\"wide\">text</p><SCRIPT>let less = 1 < 2;</SCRIPT><style>",
             &[
-                &["script", "style", "p"],
+                &["SCRIPT", "style", "p"],
                 &["class"],
                 &["wide"],
                 &["text", "less", "let"],
@@ -319,6 +361,28 @@ fn colors_follow_what_is_typed_far_above() {
 }
 
 #[test]
+fn colors_follow_a_comment_that_starts_or_ends_above() {
+    // Short enough to be read at once, with several marks in it.
+    let rows: String = (0..200).map(|i| format!("select col{i} from t;\n")).collect();
+    let mut app = open("rows.sql", &rows);
+    let last = |app: &mut TestApp| {
+        app.ctrl(Key::End);
+        color(app, "col199")
+    };
+    let plain = last(&mut app);
+    app.ctrl(Key::Home);
+    app.type_text("/* ");
+    let comment = last(&mut app);
+    assert_ne!(comment, plain);
+    app.ctrl(Key::Home);
+    app.type_text("/**/");
+    assert_eq!(last(&mut app), comment);
+    app.ctrl(Key::Home);
+    app.type_text("/* */ select 1; --");
+    assert_eq!(last(&mut app), plain);
+}
+
+#[test]
 fn the_tag_or_bracket_that_belongs_to_the_one_at_the_caret_is_marked() {
     // The text, with "|" for the caret, and what is marked.
     let cases = [
@@ -326,6 +390,7 @@ fn the_tag_or_bracket_that_belongs_to_the_one_at_the_caret_is_marked() {
         ("a.xml", "<a><b x=\"1\"><b/></b|></a>", vec!["b@4", "b@18"]),
         ("a.xml", "<a>te|xt</a>", vec![]),
         ("a.xml", "<a><b/|></a>", vec![]),
+        ("a.html", "|<P>a</p>", vec!["P@1", "p@6"]),
         ("a.json", "[[1]|, {}]", vec!["[@1", "]@3"]),
         ("a.json", "{\"é}\": |[2]}", vec!["[@7", "]@9"]),
         ("a.sql", "select |(')' + (1))", vec!["(@7", ")@17"]),

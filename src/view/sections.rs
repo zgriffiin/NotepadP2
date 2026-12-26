@@ -28,7 +28,22 @@ pub(super) struct Sections {
     collapsed: Vec<Section>,
 }
 
+/// The most moves of sections in one frame, for changes that are followed one by one.
+const MOVES: usize = 200_000;
+
 impl Sections {
+    /// Moves the sections with several changes, each made to the text after the one before.
+    pub fn follow_all(&mut self, changes: &[Change]) {
+        if changes.len() * (self.all.len() + self.collapsed.len()) <= MOVES {
+            for change in changes {
+                self.follow(*change);
+            }
+        } else if let Some(whole) = changes.iter().copied().reduce(joined) {
+            // The sections between the changes are back after the next check.
+            self.follow(whole);
+        }
+    }
+
     /// Moves the sections with a change of the text. A change inside a collapsed one expands it;
     /// true when that happened.
     pub fn follow(&mut self, change: Change) -> bool {
@@ -40,7 +55,9 @@ impl Sections {
         let taken = |at: usize| change.start < at && at <= end;
         self.all.retain(|s| !(taken(s.hidden.start) || taken(s.hidden.end)));
         for section in self.all.iter_mut().chain(&mut self.collapsed) {
-            section.head = change.moved(section.head);
+            // What is typed right before the head stays before it.
+            let before = change.removed == 0 && change.start == section.head;
+            section.head = change.moved(section.head) + if before { change.inserted } else { 0 };
             section.hidden = change.moved(section.hidden.start)..change.moved(section.hidden.end);
         }
         before != self.collapsed.len()
@@ -91,6 +108,17 @@ impl Sections {
     }
 }
 
+/// One change that spans both, of which `next` came after `first`.
+fn joined(first: Change, next: Change) -> Change {
+    let start = first.start.min(next.start);
+    let between = (first.start + first.inserted).max(next.start + next.removed);
+    Change {
+        start,
+        removed: between - first.inserted + first.removed - start,
+        inserted: between - next.removed + next.inserted - start,
+    }
+}
+
 impl View {
     /// Says where the sections are, in ascending order of their heads. Collapsed ones that are
     /// still there stay collapsed.
@@ -110,6 +138,10 @@ impl View {
         if had_collapsed {
             self.hide();
         }
+    }
+
+    pub fn has_collapsed(&self) -> bool {
+        !self.sections.collapsed.is_empty()
     }
 
     pub fn has_sections(&self) -> bool {
@@ -211,10 +243,11 @@ impl View {
             let end = placed.at.start + self.index.piece(placed.at).chars;
             if let Some(section) = self.sections.hidden_from(end) {
                 let after = placed.laid.caret(placed.laid.end()).translate(origin.to_vec2());
-                let (rect, was_clicked) = hidden_lines(cx, after.right_top(), section, p);
-                signs.push(rect);
-                if was_clicked {
-                    clicked = Some(section.clone());
+                if let Some((rect, was_clicked)) = hidden_lines(cx, after.right_top(), section, p) {
+                    signs.push(rect);
+                    if was_clicked {
+                        clicked = Some(section.clone());
+                    }
                 }
             }
         }
@@ -257,21 +290,23 @@ impl View {
     }
 }
 
-/// How many lines are hidden, right after the text. Returns where, and whether it was clicked.
-fn hidden_lines(cx: Cx<'_>, after: Pos2, section: &Section, p: &Palette) -> (Rect, bool) {
+/// How many lines are hidden, right after the text. Returns where, and whether it was clicked;
+/// `None` when the row has no room for it.
+fn hidden_lines(cx: Cx<'_>, after: Pos2, section: &Section, p: &Palette) -> Option<(Rect, bool)> {
     let text = cx.doc.text();
     let lines = text.char_to_line(section.hidden.end) - text.char_to_line(section.hidden.start);
     let label = if lines == 1 {
-        "1 hidden line".to_owned()
+        "1 line collapsed".to_owned()
     } else {
-        format!("{lines} hidden lines")
+        format!("{lines} lines collapsed")
     };
     let font = FontId::proportional(cx.look.size * 0.85);
-    let galley = cx.ui.painter().layout_no_wrap(label.clone(), font, p.text_weak);
+    let galley = cx.ui.painter().layout_no_wrap(label.clone(), font, p.text);
     let size = vec2(galley.size().x + 12.0, cx.look.row_height() - 2.0);
-    // At the end of a full row, there is only room over the text.
-    let x = (after.x + 8.0).min(cx.area.right() - size.x);
-    let rect = Rect::from_min_size(pos2(x, after.y + 1.0), size);
+    let rect = Rect::from_min_size(after + vec2(8.0, 1.0), size);
+    if rect.right() > cx.area.right() {
+        return None;
+    }
     let response = cx
         .ui
         .interact(rect, cx.ui.make_persistent_id(("hidden", section.head)), Sense::click());
@@ -283,6 +318,6 @@ fn hidden_lines(cx: Cx<'_>, after: Pos2, section: &Section, p: &Palette) -> (Rec
     };
     let painter = cx.ui.painter();
     painter.rect_filled(rect, CornerRadius::same(4), fill);
-    painter.galley(rect.center() - galley.size() / 2.0, galley, p.text_weak);
-    (rect, response.on_hover_cursor(CursorIcon::PointingHand).clicked())
+    painter.galley(rect.center() - galley.size() / 2.0, galley, p.text);
+    Some((rect, response.on_hover_cursor(CursorIcon::PointingHand).clicked()))
 }

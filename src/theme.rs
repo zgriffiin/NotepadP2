@@ -48,6 +48,8 @@ pub struct Palette {
 /// The colors of code, XML, logs and the like. Each has a contrast of at least 4.5 to 1.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Code {
+    /// Brackets and other signs, which stay readable where they are marked.
+    pub sign: Color32,
     pub comment: Color32,
     pub string: Color32,
     /// Numbers, `true` and `null`, and entities.
@@ -75,6 +77,7 @@ const LIGHT: Palette = Palette {
     mark: Color32::from_rgb(255, 236, 153),
     mark_current: Color32::from_rgb(255, 196, 77),
     code: Code {
+        sign: Color32::from_rgb(82, 89, 101),
         comment: Color32::from_rgb(92, 112, 92),
         string: Color32::from_rgb(24, 112, 66),
         value: Color32::from_rgb(152, 78, 6),
@@ -100,6 +103,7 @@ const DARK: Palette = Palette {
     mark: Color32::from_rgb(92, 78, 22),
     mark_current: Color32::from_rgb(150, 105, 20),
     code: Code {
+        sign: Color32::from_rgb(176, 183, 193),
         comment: Color32::from_rgb(142, 160, 142),
         string: Color32::from_rgb(146, 200, 152),
         value: Color32::from_rgb(226, 172, 118),

@@ -143,7 +143,10 @@ fn row(ui: &mut Ui, command: &Command, chosen: bool, p: &Palette) -> egui::Respo
         painter.text(
             pos2(rect.right() - 10.0, rect.center().y),
             Align2::RIGHT_CENTER,
-            ui.ctx().format_shortcut(keys),
+            // "[" and not "OpenBracket".
+            ui.ctx()
+                .format_shortcut(keys)
+                .replace(keys.logical_key.name(), keys.logical_key.symbol_or_name()),
             FontId::proportional(12.0),
             p.text_weak,
         );

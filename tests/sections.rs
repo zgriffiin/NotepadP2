@@ -29,9 +29,9 @@ fn sections_collapse_from_the_line_numbers() {
         app.shown(),
         "<orders>\n  <order>\n  </order>\n  <order>\n    <id>2</id>\n  </order>\n</orders>"
     );
-    assert!(app.sees("5 hidden lines"));
+    assert!(app.sees("5 lines collapsed"));
     assert_eq!(app.text(), XML, "the text itself stays");
-    app.click("5 hidden lines");
+    app.click("5 lines collapsed");
     assert_eq!(app.shown(), XML);
 
     // On a second click, the sign beside the line expands it as well.
@@ -45,12 +45,12 @@ fn commands_collapse_the_innermost_section_around_the_caret_or_all() {
     let mut app = open("orders.xml", XML);
     to_line(&mut app, 5);
     app.command("Collapse section");
-    assert!(app.sees("2 hidden lines"));
+    assert!(app.sees("2 lines collapsed"));
     assert_eq!(line_of(&app), 4, "the caret moves to the line that stays");
     app.command("Collapse section");
-    assert!(app.sees("5 hidden lines"));
+    assert!(app.sees("5 lines collapsed"));
     app.command("Expand section");
-    assert!(app.sees("2 hidden lines"), "the section inside stays collapsed");
+    assert!(app.sees("2 lines collapsed"), "the section inside stays collapsed");
 
     app.command("Collapse all sections");
     assert_eq!(
@@ -77,6 +77,13 @@ fn json_and_html_collapse_too_and_plain_text_does_not() {
 }
 
 #[test]
+fn html_sections_do_not_depend_on_the_case_of_the_tags() {
+    let mut app = open("a.html", "<STYLE>\nx\n</style>\n<DIV>\nhello\n</div>");
+    app.click("Collapse line 4");
+    assert_eq!(app.shown(), "<STYLE>\nx\n</style>\n<DIV>\n</div>");
+}
+
+#[test]
 fn the_caret_passes_over_a_collapsed_section() {
     let none = Modifiers::NONE;
     let ctrl = Modifiers::COMMAND;
@@ -97,7 +104,7 @@ fn the_caret_passes_over_a_collapsed_section() {
         app.press_with(modifiers, key);
         assert_eq!(line_of(&app), 8, "{key:?}");
     }
-    assert!(app.sees("5 hidden lines"), "moving expands nothing");
+    assert!(app.sees("5 lines collapsed"), "moving expands nothing");
 }
 
 #[test]
@@ -109,7 +116,7 @@ fn an_edit_or_undo_inside_a_collapsed_section_expands_it_and_nothing_hidden_is_l
     app.press(Key::Home);
     app.press(Key::Home);
     app.press(Key::Backspace);
-    assert!(!app.sees("5 hidden lines"));
+    assert!(!app.sees("5 lines collapsed"));
     assert_eq!(app.text(), XML.replace("</lines>\n  </order>", "</lines>  </order>"));
     app.ctrl(Key::Z);
     app.checked();
@@ -118,7 +125,7 @@ fn an_edit_or_undo_inside_a_collapsed_section_expands_it_and_nothing_hidden_is_l
     to_line(&mut app, 2);
     app.press(Key::End);
     app.press(Key::Delete);
-    assert!(!app.sees("5 hidden lines"));
+    assert!(!app.sees("5 lines collapsed"));
     assert_eq!(app.text(), XML.replacen("<order>\n", "<order>", 1));
     app.ctrl(Key::Z);
     app.checked();
@@ -129,7 +136,7 @@ fn an_edit_or_undo_inside_a_collapsed_section_expands_it_and_nothing_hidden_is_l
     app.press(Key::End);
     app.type_text("<new/>");
     app.checked();
-    assert!(app.sees("5 hidden lines"));
+    assert!(app.sees("5 lines collapsed"));
     // A new line there is inside the section, so it has to show.
     app.press(Key::Enter);
     app.type_text("<newer/>");
@@ -162,7 +169,7 @@ fn what_selects_hidden_text_expands_it() {
     tab.view.reveal_caret();
     app.settle();
     assert!(app.shown().contains("<line/>"));
-    assert!(app.sees("1 hidden line"), "the other section stays collapsed");
+    assert!(app.sees("1 line collapsed"), "the other section stays collapsed");
     // A selection over a collapsed section takes all of it.
     app.command("Collapse all sections");
     app.ctrl(Key::A);
@@ -243,4 +250,54 @@ fn the_screen_shows_the_document_without_the_hidden_lines() {
         app.harness.step();
     }
     assert_eq!(app.text(), format!("<orders>\n{orders}</orders>"));
+}
+
+#[test]
+fn typing_beside_a_collapsed_section_leaves_it_collapsed() {
+    let mut app = open("orders.xml", XML);
+    app.command("Collapse all sections");
+    let sees = |app: &mut TestApp| {
+        app.checked();
+        app.sees("5 lines collapsed") && app.sees("1 line collapsed")
+    };
+    // Right before the tag that starts it.
+    to_line(&mut app, 2);
+    app.press(Key::Home);
+    app.type_text(" ");
+    assert!(sees(&mut app));
+    // While a comment is typed above, everything after it is a comment for a moment.
+    app.ctrl(Key::Home);
+    app.press(Key::End);
+    app.type_text("<!--");
+    assert!(sees(&mut app));
+    app.type_text(" x -->");
+    assert!(sees(&mut app));
+}
+
+#[test]
+fn an_edit_of_many_lines_keeps_a_collapsed_section_elsewhere() {
+    // So many sections and lines that the sections move in one go.
+    let xml = format!("<a>\n{}</a>", "<b>\n1\n</b>\n".repeat(1_500));
+    let mut app = open("many.xml", &xml);
+    app.ctrl(Key::End);
+    app.press(Key::ArrowUp);
+    app.command("Collapse section");
+    assert!(app.sees("1 line collapsed"));
+    app.ctrl(Key::Home);
+    for _ in 0..240 {
+        app.press_with(Modifiers::SHIFT, Key::ArrowDown);
+    }
+    app.press(Key::Tab);
+    assert_eq!(
+        app.text().matches("\n    <b>").count() + app.text().matches("\n\t<b>").count(),
+        80
+    );
+    app.checked();
+    app.ctrl(Key::End);
+    assert!(app.sees("1 line collapsed"));
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), xml);
+    app.checked();
+    app.ctrl(Key::End);
+    assert!(app.sees("1 line collapsed"));
 }

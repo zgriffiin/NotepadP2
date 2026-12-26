@@ -60,6 +60,8 @@ pub struct Options {
     pub wrap: bool,
     /// True while something else, such as a dialog, has the keyboard.
     pub blocked: bool,
+    /// How much at the foot can be covered, so the last lines scroll out of there.
+    pub foot: f32,
 }
 
 /// The place at the top of the view: a piece, by the position of its first character, and how
@@ -228,7 +230,7 @@ impl View {
         if std::mem::take(&mut self.reveal) {
             self.scroll_to_caret(cx);
         }
-        self.settle(cx);
+        self.settle(cx, options.foot);
         self.place(cx);
         self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
         let clicked = self.section_signs(cx, frame, &p);
@@ -290,10 +292,10 @@ impl View {
                     self.move_marks(*change);
                     self.anchor.start = change.moved(self.anchor.start);
                     self.presenter.changed(doc, *change);
-                    self.sections.follow(*change);
                 }
-                if changes.is_none() {
-                    self.sections.clear();
+                match &changes {
+                    Some(changes) => self.sections.follow_all(changes),
+                    None => self.sections.clear(),
                 }
                 self.index = Index::new(doc.text(), self.index.estimate());
                 self.hide();

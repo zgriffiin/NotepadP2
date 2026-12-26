@@ -1,6 +1,6 @@
 //! Cuts XML and HTML into tags, texts and the rest, and says what is wrong inside each.
 
-use super::{Reading, shorten};
+use super::{Reading, is_space, shorten};
 use crate::syntax::is_name;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -86,11 +86,19 @@ impl<'a> Parts<'a> {
             if is_tag(rest) || rest.starts_with("<!") || rest.starts_with("<?") {
                 return at;
             }
-            let without_name = ["</", "<>"].into_iter().find(|sign| rest.starts_with(sign));
-            let len = without_name.map_or(1, str::len);
-            reading.report(at..at + len, |line| match without_name {
-                Some(sign) => format!("The tag {sign} on line {line} has no name."),
-                None => format!("The < on line {line} must be written as &lt;."),
+            let space = rest[1..].len() - rest[1..].trim_start().len();
+            let len = if rest.starts_with("</") || rest.starts_with("<>") {
+                2
+            } else {
+                1
+            };
+            reading.report(at..at + len, |line| match &rest[..len] {
+                "</" => format!("The end tag </ on line {line} has no name."),
+                "<>" => format!("The tag <> on line {line} has no name."),
+                _ if space > 0 && looks_like_tag(&rest[1 + space..]) => {
+                    format!("There is a space after the < on line {line}. Remove it, or write &lt; if it is not a tag.")
+                }
+                _ => format!("The < on line {line} must be written as &lt;."),
             });
             at += 1;
         }
@@ -115,7 +123,7 @@ impl<'a> Parts<'a> {
             return (Kind::Close, name);
         }
         if self.html && !empty {
-            self.raw = match self.text[name.clone()].to_ascii_lowercase().as_str() {
+            self.raw = match &self.text[name.clone()] {
                 "script" => Some("</script"),
                 "style" => Some("</style"),
                 _ => None,
@@ -123,6 +131,12 @@ impl<'a> Parts<'a> {
         }
         (if empty { Kind::Empty } else { Kind::Start }, name)
     }
+}
+
+/// True for a name that is followed by ">" before any other "<", as in a tag.
+fn looks_like_tag(rest: &str) -> bool {
+    let end = rest.find(['<', '>']);
+    rest.starts_with(char::is_alphabetic) && end.is_some_and(|end| rest[end..].starts_with('>'))
 }
 
 /// True when a tag starts here: "<" or "</" and a name.
@@ -177,7 +191,7 @@ fn declaration_end(rest: &str) -> Option<usize> {
         let here = &rest[at..];
         let first = here.as_bytes()[0];
         at += match first {
-            b'<' if here.starts_with("<!--") => here.find("-->")? + 3,
+            b'<' if here.starts_with("<!--") => here[4..].find("-->")? + 7,
             b'<' if here.starts_with("<?") => here.find("?>")? + 2,
             b'"' | b'\'' => here[1..].find(char::from(first))? + 2,
             _ => 1,
@@ -209,7 +223,7 @@ impl Tag<'_> {
     fn finish(&mut self, reading: &mut Reading<'_>, start: usize) -> bool {
         loop {
             let before = self.at;
-            self.skip(char::is_whitespace);
+            self.skip(is_space);
             let rest = &self.text[self.at..];
             if rest.starts_with("/>") {
                 self.at += 2;
@@ -259,14 +273,14 @@ impl Tag<'_> {
                 format!("The tag <{tag}> on line {line} has the attribute {shown} twice.")
             });
         }
-        self.skip(char::is_whitespace);
+        self.skip(is_space);
         if !self.text[self.at..].starts_with('=') {
             return reading.report(range, |line| {
                 format!("The attribute {shown} in <{tag}> on line {line} has no value.")
             });
         }
         self.at += 1;
-        self.skip(char::is_whitespace);
+        self.skip(is_space);
         self.value(reading, range, &format!("{shown} in <{tag}>"));
     }
 
@@ -284,8 +298,8 @@ impl Tag<'_> {
             self.at += end + 1;
             return;
         }
-        let tag_end = rest[end..].find('>').unwrap_or(rest.len());
-        if let Some(close) = rest[end..].find(quote).filter(|close| *close < tag_end) {
+        let close = rest[end..].find(quote);
+        if let Some(close) = close.filter(|close| !rest[end..end + close].contains('>')) {
             // The quote comes before the next tag ends, so the "<" is part of the value.
             let at = self.at + end;
             self.at = at + close + 1;

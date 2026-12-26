@@ -44,8 +44,8 @@ pub struct Message {
     pub until: Option<f64>,
     /// A button beside the text, and what it does.
     pub action: Option<(&'static str, Later)>,
-    /// The tab it is about, when it means nothing beside another one.
-    pub tab: Option<u64>,
+    /// The tab it is about and the version of its text. The message goes away with either.
+    pub about: Option<(u64, u64)>,
 }
 
 impl App {
@@ -105,7 +105,7 @@ impl App {
             is_problem,
             until: None,
             action: None,
-            tab: None,
+            about: None,
         });
     }
 

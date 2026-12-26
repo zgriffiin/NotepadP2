@@ -192,7 +192,11 @@ impl Tab {
             // Checked again once typing pauses. A text that was never checked does not wait.
             return;
         }
-        self.view.set_sections(std::mem::take(&mut structure.sections));
+        // An error, such as a comment that is being typed, can hide all sections for a moment.
+        // The old ones move with the text, so what is collapsed stays so.
+        if structure.problem.is_none() || !self.view.has_collapsed() {
+            self.view.set_sections(std::mem::take(&mut structure.sections));
+        }
         let problem = structure.problem.iter().map(|p| (p.range.clone(), Mark::Problem));
         self.view.set_marks(Layer::Problems, problem.collect());
         self.checked.structure = structure;
@@ -273,7 +277,8 @@ impl App {
                 result,
             } => {
                 self.structure.laying_out = false;
-                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+                let id = tab;
+                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
                     return;
                 };
                 if tab.doc.version() != version {
@@ -289,7 +294,10 @@ impl App {
                     Err(problem) => {
                         tab.doc.select(Selection::caret(problem.range.start));
                         tab.view.reveal_caret();
-                        self.tell(format!("Couldn't format this text. {}", problem.text), true);
+                        self.tell(format!("Couldn't format this text. {}", problem.text), false);
+                        if let Some(message) = &mut self.message {
+                            message.about = Some((id, version));
+                        }
                     }
                 }
             }
@@ -305,10 +313,10 @@ impl App {
         }
         let id = tab.id;
         self.message = Some(Message {
-            text: "This file has very long lines.".into(),
+            text: "This file has very long lines. Format indents them; the file changes only when you save.".into(),
             is_problem: false,
             until: None,
-            tab: Some(id),
+            about: Some((id, tab.doc.version())),
             action: Some((
                 "Format",
                 Box::new(move |app, ctx| {
@@ -343,8 +351,10 @@ impl App {
     }
 
     pub(crate) fn go_to_problem(&mut self) {
-        if let Some(at) = self.problem().map(|problem| problem.range.start) {
-            let tab = self.tab_mut();
+        let tab = self.tab_mut();
+        // The mark moves with the text, also before the next check.
+        if let Some((range, _)) = tab.view.marks(Layer::Problems).first() {
+            let at = range.start;
             tab.doc.select(Selection::caret(at));
             tab.view.reveal_caret();
         }

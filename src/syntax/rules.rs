@@ -134,11 +134,17 @@ impl Rules {
             Names::Equals => '=',
             Names::None | Names::Quoted => return None,
         };
-        let before = text[..at].trim_end_matches([' ', '\t', '-']);
-        if !(before.is_empty() || before.ends_with('\n')) {
+        let rest = &text[at..text.floor_char_boundary(at + LONGEST_NAME)];
+        // This is asked for every token, so the cheap question comes first.
+        if !rest.contains(sign) && !rest.starts_with('[') {
             return None;
         }
-        let rest = &text[at..text.floor_char_boundary(at + LONGEST_NAME)];
+        // An indentation that is longer than this is no list of names.
+        let near = text.ceil_char_boundary(at.saturating_sub(LONGEST_NAME));
+        let before = text[near..at].trim_end_matches([' ', '\t', '-']);
+        if !(before.ends_with('\n') || (before.is_empty() && near == 0)) {
+            return None;
+        }
         let line = rest.split('\n').next().unwrap_or_default();
         if self.names == Names::Equals && line.starts_with('[') {
             return Some((Token::Word, at + line.trim_end().len(), State::Open));
