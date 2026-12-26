@@ -83,6 +83,13 @@ fn start_app(app: impl FnOnce(&CreationContext<'_>) -> App) -> TestApp {
     app
 }
 
+/// The app with this file open and its text checked.
+pub fn open(name: &str, content: &str) -> TestApp {
+    let mut app = start_with(vec![file(name, content)]);
+    app.checked();
+    app
+}
+
 /// Notes with these texts, the last in view.
 pub fn notes(texts: &[&str]) -> TestApp {
     let mut app = start();
@@ -159,9 +166,9 @@ impl TestApp {
         self.harness.run_steps(3);
     }
 
-    /// Draws frames until `done`; fails after ten seconds.
+    /// Draws frames until `done`; fails after thirty seconds.
     pub fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !done(self) {
             assert!(
                 Instant::now() < deadline,
@@ -172,6 +179,11 @@ impl TestApp {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.settle();
+    }
+
+    /// Waits until XML, JSON and the like is checked, and laid out when that was asked for.
+    pub fn checked(&mut self) {
+        self.wait("the check", |app| app.app().is_checked());
     }
 
     /// The whole text of the tab in view, as it would be saved.

@@ -41,7 +41,7 @@ fn pictures() {
 #[test]
 #[ignore = "makes pictures to look at"]
 fn pictures_of_files() {
-    use common::start_in;
+    use common::{folder, start_in};
     let program = file("setup.exe", [&b"MZ\x90\0\x03"[..], &[0; 400]].concat());
     let gone = file("minutes.txt", "Minutes of the council meeting\r\n");
     let export = file("export.txt", b"Caf\xE9 permits\r\n");
@@ -77,6 +77,62 @@ fn pictures_of_files() {
     app.press(Key::F1);
     app.type_text("open");
     app.picture("files-recent");
+}
+
+#[test]
+#[ignore = "makes pictures to look at"]
+fn structured_text() {
+    let permit = "<Permit id=\"42\" type='building'><Number>BLD-2026-0042</Number><!-- as issued --><Status>Issued</Status><Fees><Fee code=\"PLAN\">125.00</Fee><Fee code=\"INSP\">80.00</Fee></Fees><Note>New deck &amp; stairs</Note></Permit>";
+    let xml = format!("<?xml version=\"1.0\"?><Permits>{}</Permits>", permit.repeat(40));
+    let json = "{\"permit\": \"BLD-2026-0042\", \"issued\": true, \"fees\": [{\"code\": \"PLAN\", \"amount\": 125.00}, {\"code\": \"INSP\", \"amount\": 80.00}], \"closed\": null}";
+    let sql = "-- Open permits by type\nSELECT p.PermitType, COUNT(*) AS Total\nFROM dbo.Permit p\n  LEFT JOIN dbo.Fee f ON f.PermitId = p.Id\nWHERE p.Status IN ('Issued', 'On hold')\n  AND p.IssuedOn >= '2026-01-01' /* this year */\nGROUP BY p.PermitType\nHAVING COUNT(*) > 10;\n";
+    let log = "2026-12-26 07:15:02,120 [12] INFO  Scheduler - Started 14 jobs\n2026-12-26 07:15:03,007 [12] DEBUG Scheduler - Next run in 60 s\n2026-12-26 07:15:09,411 [15] WARN  Billing - Rate table is a year old\n2026-12-26 07:15:10,002 [15] ERROR Billing - No meter for account 1042\n";
+    let yaml = "# Local settings\nserver:\n  port: 8080\n  name: \"Test\"\n  secure: true\n";
+    let files = [
+        ("permits.xml", xml.as_str()),
+        ("permit.json", json),
+        ("permits.sql", sql),
+        ("server.log", log),
+        ("settings.yaml", yaml),
+    ];
+    let files = files.iter().map(|(name, content)| file(name, content)).collect();
+    let mut app = start_with(files);
+    for theme in ["light", "dark"] {
+        app.command(&format!("Use the {theme} theme"));
+        for name in ["permits.sql", "server.log", "settings.yaml"] {
+            app.click(name);
+            app.picture(&format!("{name}-{theme}"));
+        }
+        app.click("permits.xml");
+        app.wait("the check", |app| app.app().is_checked());
+        app.picture(&format!("permits-one-line-{theme}"));
+        for name in ["permits.xml", "permit.json"] {
+            app.click(name);
+            app.wait("the check", |app| app.app().is_checked());
+            app.press_with(Modifiers::ALT | Modifiers::SHIFT, Key::F);
+            app.wait("the format", |app| app.app().is_checked());
+            app.ctrl(Key::Home);
+            for _ in 0..5 {
+                app.press(Key::ArrowDown);
+            }
+            if name == "permits.xml" {
+                app.click("Collapse line 13");
+            }
+            app.picture(&format!("{name}-{theme}"));
+        }
+        app.click("permits.xml (unsaved changes)");
+        app.press(Key::End);
+        app.press_with(Modifiers::COMMAND, Key::Backspace);
+        app.press_with(Modifiers::COMMAND, Key::Backspace);
+        app.wait("the check", |app| app.app().is_checked());
+        app.picture(&format!("permits-error-{theme}"));
+        for name in ["permits.xml", "permit.json"] {
+            app.click(&format!("{name} (unsaved changes)"));
+            while app.app().tab().doc.can_undo() {
+                app.ctrl(Key::Z);
+            }
+        }
+    }
 }
 
 #[test]

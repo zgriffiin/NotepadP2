@@ -74,6 +74,14 @@ impl App {
 }
 
 impl Closed {
+    /// The tab itself, when it was closed since the app started and is no file.
+    pub(super) fn tab_mut(&mut self) -> Option<&mut Tab> {
+        match &mut self.what {
+            What::Tab(tab) => Some(tab),
+            What::Record(_) => None,
+        }
+    }
+
     pub(super) fn record(&self) -> Record {
         match &self.what {
             What::Tab(tab) => tab.record(),

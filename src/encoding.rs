@@ -136,7 +136,7 @@ impl Count {
     /// True when more than one byte in twenty is a control character that text does not use.
     /// A few, as in some logs, do no harm: they are kept like any other character.
     fn holds_no_text(&self, text: &str) -> bool {
-        self.strange * 20 > text.len()
+        self.strange > 4 && self.strange * 20 > text.len()
     }
 }
 

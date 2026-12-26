@@ -4,6 +4,7 @@ use super::App;
 use super::outside::Outside;
 use super::saved::Origin;
 use super::session::{Kept, Loading};
+use super::structure::Checked;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
 use crate::files::Stamp;
@@ -40,6 +41,8 @@ pub struct Tab {
     pub(crate) loading: Option<Loading>,
     /// Close it when the save that runs succeeds.
     pub(crate) close_when_saved: bool,
+    /// What is known about the structure of the text.
+    pub(super) checked: Checked,
 }
 
 impl Tab {
@@ -59,6 +62,7 @@ impl Tab {
             kept: None,
             loading: None,
             close_when_saved: false,
+            checked: Checked::default(),
         }
     }
 
@@ -74,6 +78,7 @@ impl Tab {
     pub fn set_kind(&mut self, kind: Kind) {
         self.kind = kind;
         self.view.present(kind.presenter());
+        self.forget_structure();
     }
 
     /// The file name, or the name or the first line with text of a note.

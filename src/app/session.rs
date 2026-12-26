@@ -305,7 +305,7 @@ impl App {
             let (selection, top) = (tab.doc.selection(), tab.view.anchor());
             (tab.id, tab.doc.version(), tab.doc.state(), tab.doc.is_modified()).hash(&mut hash);
             (selection.anchor, selection.head, top.start, top.below.to_bits()).hash(&mut hash);
-            (tab.pinned, tab.kind as u8, tab.loading.is_some(), &tab.path).hash(&mut hash);
+            (tab.pinned, tab.kind, tab.loading.is_some(), &tab.path).hash(&mut hash);
             tab.origin.hash(&mut hash);
         }
         hash.finish()
@@ -317,10 +317,7 @@ impl App {
         let Some(slot) = &mut self.session.slot else { return };
         let now = now();
         self.closed.retain(|c| c.at + CLOSED_KEPT > now);
-        let closed = self.closed.iter_mut().filter_map(|c| match &mut c.what {
-            What::Tab(tab) => Some(&mut **tab),
-            What::Record(_) => None,
-        });
+        let closed = self.closed.iter_mut().filter_map(Closed::tab_mut);
         for tab in self.tabs.iter_mut().chain(closed) {
             if !tab.has_own_text() {
                 tab.kept = None;

@@ -161,7 +161,8 @@ fn a_file_that_is_not_text_is_shown_but_never_changed() {
     .concat();
     let not_text = "is a binary file, so it is read-only in NotepadP2.";
     let damaged = "can't be read as text. It is read-only, because saving would lose those parts.";
-    let cases: [(&str, Vec<u8>, &str); 4] = [
+    let cases: [(&str, Vec<u8>, &str); 5] = [
+        ("export.xml", b"\xFF\xFE<\0a\0>\0\x3D\xD8<\0/\0a\0>\0".to_vec(), damaged),
         ("picture.png", compressed, not_text),
         ("program.exe", program, not_text),
         ("half-a-surrogate.txt", b"\xFF\xFEa\0\x3D\xD8b\0".to_vec(), damaged),
@@ -177,6 +178,9 @@ fn a_file_that_is_not_text_is_shown_but_never_changed() {
         app.type_text("x");
         app.paste("y");
         app.press(Key::Delete);
+        app.press(Key::F1);
+        assert!(!app.sees("Format"), "{name} cannot be laid out");
+        app.press(Key::Escape);
         assert_eq!(app.text(), shown, "{name}");
         save(&mut app);
         assert!(app.sees(&format!("{name} is read-only, so there is nothing to save.")));
@@ -233,6 +237,12 @@ fn files_sent_by_another_start_open_here_until_the_window_closes() {
     assert!(postbox.post(vec![file("late.txt", "late")]));
     ask_to_close(&mut app);
     app.wait("the file", |app| app.tabs() == ["sent.txt", "late.txt"]);
+    // So does one that shows, but only just.
+    ask_to_close(&mut app);
+    app.settle();
+    assert!(postbox.post(vec![file("later.txt", "later")]), "the window stays");
+    app.wait("the file", |app| app.tabs() == ["sent.txt", "late.txt", "later.txt"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     ask_to_close(&mut app);
     assert!(
         !postbox.post(vec![file("too-late.txt", "")]),

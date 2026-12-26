@@ -50,7 +50,8 @@ impl App {
             ),
             is_problem: false,
             until: None,
-            action: Some(("Import tabs", App::import)),
+            action: Some(("Import tabs", Box::new(|app, _| app.import()))),
+            about: None,
         });
     }
 

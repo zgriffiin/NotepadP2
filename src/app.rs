@@ -10,6 +10,7 @@ pub mod outside;
 pub mod recent;
 mod saved;
 pub mod session;
+pub mod structure;
 pub mod tabs;
 pub mod text;
 
@@ -52,6 +53,7 @@ pub struct App {
     /// Files that another NotepadP2 sent to this window.
     inbox: Option<Inbox>,
     pub(crate) questions: VecDeque<Question>,
+    pub(crate) structure: structure::Work,
     pub(crate) front: Option<Front>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) window: WindowPlace,
@@ -67,11 +69,8 @@ pub struct App {
     is_first_start: bool,
     /// Where Notepad++ keeps its tabs.
     notepad: Option<PathBuf>,
-    later: Vec<Later>,
+    pub(crate) later: Vec<Later>,
 }
-
-/// The label of a button and what it does.
-pub type Action = (&'static str, fn(&mut App));
 
 /// What is open in front of the text. There is one at a time.
 pub(crate) enum Front {
@@ -81,14 +80,28 @@ pub(crate) enum Front {
     Settings(bool),
 }
 
+impl Message {
+    /// True for one that stays long enough to be in the way.
+    pub(crate) fn can_dismiss(&self) -> bool {
+        self.is_problem || self.about.is_some() || self.is_offer()
+    }
+
+    /// True for one that offers something at any time. It stays until the user answers.
+    pub(crate) fn is_offer(&self) -> bool {
+        self.action.is_some() && self.about.is_none()
+    }
+}
+
 /// A line of text over the foot of the window.
 pub struct Message {
     pub text: String,
     pub is_problem: bool,
     /// When it goes away, in the time of the UI. A problem stays until it is dismissed.
     pub until: Option<f64>,
-    /// A button for what the message offers. It then stays until the user answers.
-    pub action: Option<Action>,
+    /// A button beside the text, and what it does.
+    pub action: Option<(&'static str, Later)>,
+    /// The tab it is about and the version of its text. The message goes away with either.
+    pub about: Option<(u64, u64)>,
 }
 
 impl App {
@@ -108,6 +121,7 @@ impl App {
             files: files_work,
             inbox: None,
             questions: VecDeque::new(),
+            structure: structure::Work::default(),
             front: None,
             menu: None,
             window: WindowPlace::default(),
@@ -180,6 +194,7 @@ impl App {
             is_problem,
             until: None,
             action: None,
+            about: None,
         });
     }
 
