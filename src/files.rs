@@ -1,10 +1,10 @@
 //! Reading and writing the user's text files, and telling whether another program changed them.
 //! Everything here waits for the disk, so it runs on threads.
 
+use crate::diff;
 use crate::doc::Edit;
 use crate::encoding::{self, Decoded, Encoding, Format, LineEnds, Problem};
 use crate::fsutil::write_atomically;
-use crate::diff;
 use crate::view::Prepared;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,7 @@ impl Base {
 }
 
 /// A file as it is on disk.
+#[derive(Clone)]
 pub struct Loaded {
     pub stamp: Stamp,
     pub base: Base,

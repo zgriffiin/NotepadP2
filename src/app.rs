@@ -3,20 +3,26 @@
 
 pub mod files;
 pub mod look;
+pub mod outside;
+pub mod recent;
 pub mod tabs;
 pub mod text;
 
+use crate::instance::Inbox;
 use crate::settings::{self, Settings};
 use crate::store::Store;
 use crate::theme;
+use crate::ui_ask::Question;
 use crate::ui_commands::CommandsBox;
 use eframe::egui;
 use files::Files;
+use outside::Watcher;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 pub use tabs::Tab;
 
 /// Something the UI asks for, done after the frame is drawn.
-type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
+pub type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
 
 pub struct App {
     /// Never empty.
@@ -26,7 +32,13 @@ pub struct App {
     pub settings: Settings,
     pub(crate) store: Store,
     pub(crate) files: Files,
+    watcher: Watcher,
+    /// The files that were open lately, the latest first.
+    recent: Vec<PathBuf>,
+    /// Files that another NotepadP2 sent to this window.
+    inbox: Option<Inbox>,
     pub(crate) commands_box: Option<CommandsBox>,
+    pub(crate) questions: VecDeque<Question>,
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
@@ -47,13 +59,18 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>, folder: Option<PathBuf>) -> Self {
         theme::setup(&cc.egui_ctx);
         let store = Store::new(folder);
+        let files_work = Files::new(&cc.egui_ctx);
         let mut app = Self {
             tabs: Vec::new(),
             active: 0,
             settings: store.load(settings::FILE).unwrap_or_default(),
+            recent: store.load(recent::FILE).unwrap_or_default(),
             store,
-            files: Files::new(&cc.egui_ctx),
+            watcher: Watcher::new(files_work.reply.clone()),
+            files: files_work,
+            inbox: None,
             commands_box: None,
+            questions: VecDeque::new(),
             message: None,
             closed: Vec::new(),
             next_tab: 1,
@@ -63,6 +80,26 @@ impl App {
         app.apply_theme(&cc.egui_ctx);
         app.open(files);
         app
+    }
+
+    /// Opens, from now on, the files that arrive in `inbox`.
+    pub fn receive_files(&mut self, inbox: Inbox, ctx: &egui::Context) {
+        inbox.wake_with(ctx);
+        self.inbox = Some(inbox);
+    }
+
+    /// Opens the files that arrived since the last frame. A window that is closing takes no
+    /// more, but it stays when some arrived just before.
+    pub(crate) fn open_received(&mut self, ctx: &egui::Context) {
+        let Some(inbox) = &self.inbox else { return };
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if inbox.close() {
+                return;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        let paths = inbox.take();
+        self.open(paths);
     }
 
     pub fn tab(&self) -> &Tab {
@@ -102,6 +139,6 @@ impl App {
 
     /// True while something in front of the text has the keyboard.
     pub fn dialog_open(&self) -> bool {
-        self.commands_box.is_some()
+        self.commands_box.is_some() || !self.questions.is_empty()
     }
 }

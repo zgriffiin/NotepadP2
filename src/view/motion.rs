@@ -76,7 +76,10 @@ pub fn prev_word(doc: &Document, from: usize) -> usize {
 pub fn word_around(doc: &Document, at: usize) -> std::ops::Range<usize> {
     let text = doc.text();
     let after = text.get_char(at).filter(|&c| !ends_line(c));
-    let before = at.checked_sub(1).and_then(|b| text.get_char(b)).filter(|&c| !ends_line(c));
+    let before = at
+        .checked_sub(1)
+        .and_then(|b| text.get_char(b))
+        .filter(|&c| !ends_line(c));
     // At the end of a word, the word counts and not what follows it.
     let ends_word = before.map(class) == Some(Class::Word);
     let beside = if ends_word { before } else { after.or(before) };

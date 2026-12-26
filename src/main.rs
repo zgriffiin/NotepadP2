@@ -2,11 +2,26 @@
 
 use eframe::egui;
 use notepadp2::app::App;
+use notepadp2::instance::{self, Launch};
 use notepadp2::store::Store;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let data = Store::default_folder();
+    // `_lock` makes this the only window for this data folder until everything is written.
+    let (inbox, _lock) = match instance::start(&files, data.as_deref()) {
+        Launch::HandedOver => return Ok(()),
+        Launch::Open(inbox, lock) => (inbox, lock),
+        Launch::Blocked => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title("NotepadP2")
+                .set_description("NotepadP2 is open already, but its window doesn't answer. Close that window, or end NotepadP2 in Task Manager, and try again.")
+                .show();
+            return Ok(());
+        }
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("NotepadP2")
         .with_inner_size([1100.0, 720.0])
@@ -23,6 +38,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "NotepadP2",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc, files, Store::default_folder())))),
+        Box::new(move |cc| {
+            let mut app = App::new(cc, files, data);
+            app.receive_files(inbox, &cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
     )
 }

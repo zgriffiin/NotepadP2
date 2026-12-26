@@ -40,7 +40,12 @@ fn hunks(a: &[&str], b: &[&str]) -> Vec<Hunk> {
         let (old, new) = (&a[from_a..at_a], &b[from_b..at_b]);
         let same_start = old.iter().zip(new).take_while(|(x, y)| x == y).count();
         let (old, new) = (&old[same_start..], &new[same_start..]);
-        let same_end = old.iter().rev().zip(new.iter().rev()).take_while(|(x, y)| x == y).count();
+        let same_end = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
         let hunk = (
             from_a + same_start..at_a - same_end,
             from_b + same_start..at_b - same_end,

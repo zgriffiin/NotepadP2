@@ -22,6 +22,10 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - **Every feature is a command** (`src/commands.rs`): a name, its shortcuts, when it can be used, and what it runs. A feature module in `src/app/` has its own `COMMANDS` list, which `commands::all` joins. Do not add buttons to the bar.
 - **Every change of text goes through `Document::apply`** (`src/doc.rs`), so undo, the view and "unsaved changes" agree. Positions are characters, not bytes. Lines end with "\n".
 - **How text looks is a `Presenter`** (`src/present/`): it turns one piece of text (a line, or a part of a very long line) into styled text, and may leave characters out through a `SourceMap`. `Kind::presenter` chooses it. The view (`src/view/`) does scrolling, the caret, selection and marks for all of them.
+- **A file is kept byte for byte.** `src/encoding.rs` turns bytes into text and back. In a file with several kinds of line ends the text keeps its "\r" characters, and the view leaves them out. What cannot be written back as it was opens with `doc.read_only`, and then `Document::apply` does nothing.
+- **A save never replaces a version it has not seen.** `Tab::disk` and `Tab::outside.base` are what the file held last (`src/app/outside.rs`); `files::save` compares them with the disk first. Send every save through `App::save_tab`.
+- There is one window for each data folder (`src/instance`), held by a named mutex, so a run with its own `APPDATA` is separate from the user's window.
+- Something to do whose name is only known at run time, such as a recent file, is an `Entry` (`commands::entries`).
 - UI code asks for changes with `app.later(...)`, which runs after the frame is drawn.
 - The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `fsutil::write_atomically`, so a failed save never damages them.
 - Text on screen follows the `ui-ux` skill. Icons come from the Windows icon font.

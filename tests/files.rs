@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{TestApp, file, folder, start, start_with};
+use common::{TestApp, file, folder, start, start_in, start_with};
 use egui::Key;
 use notepadp2::app::files::Dialogs;
 use std::path::PathBuf;
@@ -13,23 +13,234 @@ fn save(app: &mut TestApp) {
     app.wait("the save", |app| !app.app().is_busy());
 }
 
+/// Every byte that a text in Windows-1252 can have.
+fn windows_1252() -> Vec<u8> {
+    let used = (0x20..=0xFF).filter(|b| *b != 0x7F);
+    b"\xE9t\xE9\r\n".iter().copied().chain(used).collect()
+}
+
+fn utf16(text: &str, bytes: fn(u16) -> [u8; 2]) -> Vec<u8> {
+    text.encode_utf16().flat_map(bytes).collect()
+}
+
+/// A file: its name, its byte order mark, the bytes after it, and what "!" is in it.
+type Case = (&'static str, &'static [u8], Vec<u8>, &'static [u8]);
+
 #[test]
-fn a_save_keeps_the_line_ends_and_the_byte_order_mark() {
-    let cases: [(&str, &[u8], &[u8]); 4] = [
-        ("windows.txt", b"one\r\ntwo\r\n", b"!one\r\ntwo\r\n"),
-        ("unix.txt", b"one\ntwo\n", b"!one\ntwo\n"),
-        ("mixed.txt", b"one\r\ntwo\nthree", b"!one\r\ntwo\nthree"),
-        ("marked.txt", b"\xEF\xBB\xBFone\r\n", b"\xEF\xBB\xBF!one\r\n"),
+fn a_save_changes_only_what_was_edited_in_every_encoding() {
+    let text = "Größe 中文 👷\r\nzwei\r\n";
+    let cases: Vec<Case> = vec![
+        ("windows.txt", b"", b"one\r\ntwo\r\n".to_vec(), b"!"),
+        ("unix.txt", b"", b"one\ntwo\n".to_vec(), b"!"),
+        ("old-mac.txt", b"", b"one\rtwo\r".to_vec(), b"!"),
+        ("mixed.txt", b"", b"one\r\ntwo\nthree\rfour\r\r\n\r\n".to_vec(), b"!"),
+        ("empty.txt", b"", Vec::new(), b"!"),
+        ("utf8.txt", b"", text.into(), b"!"),
+        ("marked.txt", b"\xEF\xBB\xBF", text.into(), b"!"),
+        ("only-mark.txt", b"\xEF\xBB\xBF", Vec::new(), b"!"),
+        ("utf16le.txt", b"\xFF\xFE", utf16(text, u16::to_le_bytes), b"!\0"),
+        ("utf16be.txt", b"\xFE\xFF", utf16(text, u16::to_be_bytes), b"\0!"),
+        ("utf16le-no-mark.txt", b"", utf16("one\ntwo", u16::to_le_bytes), b"!\0"),
+        ("utf16be-no-mark.txt", b"", utf16("one\ntwo", u16::to_be_bytes), b"\0!"),
+        ("windows-1252.txt", b"", windows_1252(), b"!"),
+        ("last-byte.txt", b"", b"caf\xE9".to_vec(), b"!"),
+        (
+            "some-zeros.log",
+            b"",
+            [b"07:12 INFO started\r\n".repeat(20), vec![0; 9]].concat(),
+            b"!",
+        ),
     ];
-    for (name, content, expected) in cases {
-        let path = file(name, content);
+    for (name, mark, body, bang) in cases {
+        let content = [mark, &body].concat();
+        let path = file(name, &content);
         let mut app = start_with(vec![path.clone()]);
+        save(&mut app);
+        assert_eq!(std::fs::read(&path).unwrap(), content, "{name}, saved without a change");
         app.type_text("!");
         assert!(app.sees(&format!("{name} (unsaved changes)")));
+        app.ctrl(Key::End);
+        app.type_text("!");
         save(&mut app);
         assert!(app.sees(name), "{name} has no unsaved changes after the save");
-        assert_eq!(std::fs::read(&path).unwrap(), expected, "{name}");
+        let expected = [mark, bang, &body, bang].concat();
+        assert_eq!(std::fs::read(&path).unwrap(), expected, "{name}, edited");
     }
+}
+
+#[test]
+fn edits_in_a_file_with_mixed_line_ends_keep_the_other_line_ends() {
+    use egui::Modifiers;
+    const CTRL: Modifiers = Modifiers::COMMAND;
+    const NONE: Modifiers = Modifiers::NONE;
+    // Keys, what is typed after them, and what the file holds then.
+    type Edit = (&'static [(Modifiers, Key)], &'static str, &'static [u8]);
+    let cases: [Edit; 8] = [
+        (&[(NONE, Key::End)], "!", b"one!\r\ntwo\nthree\r\n"),
+        (
+            &[(NONE, Key::End), (NONE, Key::Enter)],
+            "x",
+            b"one\r\nx\r\ntwo\nthree\r\n",
+        ),
+        (
+            &[(NONE, Key::ArrowDown), (NONE, Key::End), (NONE, Key::Enter)],
+            "x",
+            b"one\r\ntwo\nx\nthree\r\n",
+        ),
+        (&[(NONE, Key::End), (NONE, Key::Delete)], "-", b"one-two\nthree\r\n"),
+        (&[(NONE, Key::End), (CTRL, Key::Delete)], "-", b"one-two\nthree\r\n"),
+        (
+            &[(NONE, Key::ArrowDown), (NONE, Key::Backspace)],
+            "-",
+            b"one-two\nthree\r\n",
+        ),
+        (
+            &[(NONE, Key::ArrowDown), (CTRL, Key::Backspace)],
+            "-",
+            b"one-two\nthree\r\n",
+        ),
+        (
+            &[(CTRL, Key::ArrowRight), (NONE, Key::ArrowRight)],
+            "!",
+            b"one\r\n!two\nthree\r\n",
+        ),
+    ];
+    for (keys, typed, expected) in cases {
+        let path = file("mixed.txt", b"one\r\ntwo\nthree\r\n");
+        let mut app = start_with(vec![path.clone()]);
+        assert_eq!(app.shown(), "one\ntwo\nthree\n");
+        for (modifiers, key) in keys {
+            app.press_with(*modifiers, *key);
+        }
+        app.type_text(typed);
+        save(&mut app);
+        let saved = std::fs::read(&path).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&saved),
+            String::from_utf8_lossy(expected),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn a_character_that_does_not_fit_the_encoding_is_reported_before_the_save() {
+    let content = b"Caf\xE9 Z\xFCrich\r\n";
+    let path = file("export.txt", content);
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("中");
+    save(&mut app);
+    assert!(app.sees("Save export.txt as UTF-8?"));
+    assert_eq!(std::fs::read(&path).unwrap(), content, "nothing is written yet");
+    app.click("Cancel");
+    assert!(app.sees("export.txt (unsaved changes)"));
+    save(&mut app);
+    app.click("Save as UTF-8");
+    app.wait("the save", |app| !app.app().is_busy());
+    assert!(app.sees("export.txt"));
+    assert_eq!(std::fs::read(&path).unwrap(), "中Café Zürich\r\n".as_bytes());
+}
+
+#[test]
+fn a_file_that_is_not_text_is_shown_but_never_changed() {
+    let mut number = 1_u32;
+    let compressed: Vec<u8> = std::iter::repeat_with(|| {
+        number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        number.to_be_bytes()[0]
+    })
+    .take(20_000)
+    .collect();
+    let program = [
+        &b"MZ\x90\0\x03\0\0\0"[..],
+        &[0; 300],
+        b"This program cannot be run in DOS mode",
+    ]
+    .concat();
+    let not_text = "This file isn't text, so it is read-only here.";
+    let damaged =
+        "Parts of this file can't be read as text. It is read-only here, because saving would lose those parts.";
+    let cases: [(&str, Vec<u8>, &str); 4] = [
+        ("picture.png", compressed, not_text),
+        ("program.exe", program, not_text),
+        ("half-a-surrogate.txt", b"\xFF\xFEa\0\x3D\xD8b\0".to_vec(), damaged),
+        ("cut-off.log", "Zürich 中".as_bytes()[..9].to_vec(), damaged),
+    ];
+    for (name, content, notice) in cases {
+        let path = file(name, &content);
+        let mut app = start_with(vec![path.clone()]);
+        assert!(app.sees(notice), "{name}: {:?}", app.labels());
+        let shown = app.text();
+        app.type_text("x");
+        app.paste("y");
+        app.press(Key::Delete);
+        assert_eq!(app.text(), shown, "{name}");
+        save(&mut app);
+        assert!(app.sees(&format!("{name} is read-only here, so there is nothing to save.")));
+        assert_eq!(std::fs::read(&path).unwrap(), content, "{name}");
+    }
+}
+
+#[test]
+fn recent_files_are_in_the_commands_box_also_after_a_restart() {
+    let data = folder();
+    let (a, b) = (file("budget.sql", "select 1"), file("minutes.txt", "Minutes"));
+    let mut app = start_in(Some(data.clone()), vec![a.clone(), b.clone()]);
+    let entry = |path: &PathBuf| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        format!("Open recent: {name} ({})", path.parent().unwrap().display())
+    };
+    app.press(Key::F1);
+    app.type_text("recent");
+    assert!(!app.sees(&entry(&a)), "it is open already");
+    drop(app);
+
+    std::fs::remove_file(&b).unwrap();
+    let mut app = start_in(Some(data), Vec::new());
+    app.press(Key::F1);
+    app.type_text("recent budget");
+    assert!(!app.sees(&entry(&b)));
+    app.press(Key::Enter);
+    app.wait("the file", |app| !app.app().is_busy());
+    assert_eq!(app.shown(), "select 1");
+    app.press(Key::F1);
+    app.type_text("minutes");
+    app.click(&entry(&b));
+    app.wait("the file", |app| !app.app().is_busy());
+    assert!(app.labels().iter().any(|l| l.starts_with("Couldn't open")));
+    app.press(Key::F1);
+    app.type_text("minutes");
+    assert!(!app.sees(&entry(&b)), "a file that is gone leaves the list");
+}
+
+#[test]
+fn files_sent_by_another_start_open_here_until_the_window_closes() {
+    let mut app = start();
+    let (postbox, inbox) = notepadp2::instance::inbox();
+    let ctx = app.harness.ctx.clone();
+    app.app_mut().receive_files(inbox, &ctx);
+    assert!(postbox.post(vec![file("sent.txt", "sent")]));
+    app.wait("the file", |app| app.tabs() == ["sent.txt"]);
+    // A file that arrives just before the window closes keeps the window open.
+    assert!(postbox.post(vec![file("late.txt", "late")]));
+    ask_to_close(&mut app);
+    app.wait("the file", |app| app.tabs() == ["sent.txt", "late.txt"]);
+    ask_to_close(&mut app);
+    assert!(
+        !postbox.post(vec![file("too-late.txt", "")]),
+        "a closing window declines"
+    );
+}
+
+/// Closes the window as its close button does.
+fn ask_to_close(app: &mut TestApp) {
+    let viewport = app
+        .harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default();
+    viewport.events.push(egui::ViewportEvent::Close);
+    app.harness.step();
 }
 
 #[test]
@@ -53,7 +264,7 @@ fn a_note_is_saved_where_the_user_chooses() {
 fn a_file_opens_once_and_a_missing_file_is_reported() {
     let (a, b) = (file("a.txt", "a"), file("b.txt", "b"));
     let mut app = start_with(vec![a.clone()]);
-    app.app_mut().open(vec![b, a, folder().join("gone.txt")]);
+    app.app_mut().open(vec![b.clone(), b, a, folder().join("gone.txt")]);
     app.wait("the files", |app| !app.app().is_busy());
     assert_eq!(app.tabs(), ["a.txt", "b.txt"]);
     assert!(
@@ -63,4 +274,7 @@ fn a_file_opens_once_and_a_missing_file_is_reported() {
     );
     app.click("Dismiss");
     assert!(!app.sees("Dismiss"));
+    app.app_mut().open(vec![folder()]);
+    app.wait("the folder", |app| !app.app().is_busy());
+    assert!(app.labels().iter().any(|l| l.ends_with("It is a folder.")));
 }

@@ -15,7 +15,10 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 /// target with it. Returns the size and time of what was written.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<Metadata> {
     let (temp, mut file) = create_temp(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| file.metadata());
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| file.metadata());
     drop(file);
     let written = match written {
         Ok(written) => written,

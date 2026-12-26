@@ -116,7 +116,9 @@ pub fn strictly(bytes: &[u8], encoding: Encoding) -> Option<String> {
         Encoding::Windows1252 => Some(from_windows_1252(bytes)),
         Encoding::Utf16Le | Encoding::Utf16Be => {
             let whole = bytes.len().is_multiple_of(2);
-            whole.then(|| String::from_utf16(&units(bytes, encoding)).ok()).flatten()
+            whole
+                .then(|| String::from_utf16(&units(bytes, encoding)).ok())
+                .flatten()
         }
     }
 }
@@ -174,7 +176,10 @@ fn utf16_without_mark(bytes: &[u8]) -> Option<Encoding> {
 /// A few, as in some logs, do no harm: they are kept like any other character.
 fn holds_no_text(text: &str) -> bool {
     let used = ['\t', '\n', '\r', '\u{8}', '\u{C}', '\u{1B}'];
-    let strange = text.chars().filter(|c| c.is_ascii_control() && !used.contains(c)).count();
+    let strange = text
+        .chars()
+        .filter(|c| c.is_ascii_control() && !used.contains(c))
+        .count();
     strange * 20 > text.chars().count()
 }
 
