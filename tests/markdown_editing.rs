@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::{TestApp, file, start_with};
+use common::TestApp;
+use common::marks::{marked, open};
 use egui::{Key, Modifiers};
-use notepadp2::doc::Selection;
 
 #[derive(Debug, Clone, Copy)]
 enum Do {
@@ -24,35 +24,6 @@ const TAB: Do = Press(Key::Tab);
 const SHIFT_TAB: Do = With(Modifiers::SHIFT, Key::Tab);
 const BOLD: Do = With(Modifiers::COMMAND, Key::B);
 const ITALIC: Do = With(Modifiers::COMMAND, Key::I);
-
-/// The app with this Markdown open, and the caret or the selection where the signs are.
-fn open(marked: &str) -> TestApp {
-    let source: String = marked.chars().filter(|c| !"‸«»".contains(*c)).collect();
-    let mut app = start_with(vec![file("text.md", &source)]);
-    let place = |sign: char| marked.chars().position(|c| c == sign);
-    let selection = match (place('‸'), place('«'), place('»')) {
-        (Some(at), _, _) => Selection::caret(at),
-        (_, Some(from), Some(to)) => Selection::new(from, to - 1),
-        _ => Selection::default(),
-    };
-    app.app_mut().tab_mut().doc.select(selection);
-    app.settle();
-    app
-}
-
-/// The source with the caret or the selection in it.
-fn marked(app: &TestApp) -> String {
-    let doc = &app.app().tab().doc;
-    let range = doc.selection().range();
-    let mut chars: Vec<char> = app.text().chars().collect();
-    if range.is_empty() {
-        chars.insert(range.start, '‸');
-    } else {
-        chars.insert(range.end, '»');
-        chars.insert(range.start, '«');
-    }
-    chars.into_iter().collect()
-}
 
 fn act(app: &mut TestApp, step: Do) {
     match step {
@@ -481,81 +452,4 @@ fn a_link_is_made_changed_and_removed_in_its_box() {
     app.command("Insert link");
     app.click("Remove link");
     assert_eq!(app.text(), "See the site now");
-}
-
-/// Random edits all over a varied document: what shows never has a sign of bold or a link in
-/// it, and undo takes everything back. `SEED=<number>` tries other edits.
-#[test]
-fn no_sign_shows_after_any_edit() {
-    let source = "# Head **line**\n\nSome **bold** and *slanted* text, `code` and [a link](https://a.org).\n\n\
-        - one **two** three\n- *four* five\n  - six [seven](b.md)\n\n> quote **with** *more*\n> and ~~less~~\n\n\
-        | a **b** | c |\n|---|---|\n| *d* e | `f` g |\n\nLast ***words*** here\n";
-    let mut app = open(source);
-    let mut seed = std::env::var("SEED").map_or(7_u64, |s| s.parse().unwrap());
-    let mut random = move |below: u64| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        usize::try_from((seed >> 33) % below).unwrap()
-    };
-    let moves = [
-        Key::ArrowUp,
-        Key::ArrowDown,
-        Key::ArrowLeft,
-        Key::ArrowRight,
-        Key::Home,
-        Key::End,
-    ];
-    for step in 0..400 {
-        for _ in 0..random(12) {
-            let shift = if random(2) == 0 {
-                Modifiers::SHIFT
-            } else {
-                Modifiers::NONE
-            };
-            app.harness.key_press_modifiers(shift, moves[random(6)]);
-            app.harness.step();
-        }
-        let before = marked(&app);
-        let what = random(14);
-        match what {
-            0 | 1 => app.press(Key::Backspace),
-            2 => app.press(Key::Delete),
-            3 | 4 => app.type_text(["x", " ", "word"][random(3)]),
-            5 => app.ctrl(Key::B),
-            6 => app.ctrl(Key::I),
-            7 => app.press(Key::Enter),
-            8 => app.press(Key::Tab),
-            9 => app.press_with(Modifiers::SHIFT, [Key::Tab, Key::Enter][random(2)]),
-            10 => app.ctrl([Key::Num1, Key::Num2][random(2)]),
-            11 => app.ctrl_shift([Key::L, Key::N][random(2)]),
-            12 => app.paste(["two\nlines", "- an\n- item", "one"][random(3)]),
-            _ => app.type_text("y"),
-        }
-        let shown = app.shown();
-        let text = app.text();
-        let rows = text.split("\n|---|---|\n").nth(1).unwrap_or("").lines();
-        let mut rows = rows.take_while(|l| !l.trim().is_empty() && !l.starts_with(['#', '-', '>']));
-        assert!(
-            rows.all(|l| l.contains('|')),
-            "step {step}, {what}: {before:?}\n{text:?}"
-        );
-        assert!(
-            !shown.contains(['*', '~', '`', '[', ']', '#']) && !shown.contains("|"),
-            "step {step}, {what}:\nbefore {before:?}\nafter  {:?}\n{shown}",
-            marked(&app)
-        );
-        if app.text().len() < 150 {
-            while app.app().tab().doc.can_undo() {
-                app.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-                app.harness.step();
-            }
-            assert_eq!(app.text(), source);
-        }
-    }
-    while app.app().tab().doc.can_undo() {
-        app.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-        app.harness.step();
-    }
-    assert_eq!(app.text(), source);
 }

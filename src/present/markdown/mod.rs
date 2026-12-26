@@ -4,20 +4,26 @@
 mod across;
 mod blocks;
 mod cells;
+mod code;
+mod compose;
 mod edit;
 mod format;
 mod inline;
+mod items;
 mod keys;
 mod lines;
 mod para;
+mod restyle;
 mod rich;
 mod show;
+mod signs;
 mod style;
 mod table;
+mod typing;
 
 use super::{Format, Link, Look, Presenter, Shown, Source};
 use crate::doc::{Change, Document, Kind};
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Context, Key, Modifiers};
 use lines::Lines;
 use std::ops::Range;
 
@@ -29,6 +35,7 @@ pub struct Markdown {
     lines: Lines,
     tables: table::Tables,
     last: Option<(usize, para::Para)>,
+    last_code: Option<code::Last>,
     pending: Option<edit::Pending>,
 }
 
@@ -43,11 +50,14 @@ impl Markdown {
 
 impl Presenter for Markdown {
     fn show(&mut self, source: &Source<'_>, look: &Look) -> Shown {
-        self.sync(source.doc);
+        if self.lines.start(source.doc) {
+            self.last = None;
+        }
         show::Shower {
             lines: &self.lines,
             tables: &mut self.tables,
             last: &mut self.last,
+            last_code: &mut self.last_code,
             source,
             look,
         }
@@ -56,6 +66,14 @@ impl Presenter for Markdown {
 
     fn changed(&mut self, doc: &Document, _change: Change) -> Option<Range<usize>> {
         self.sync(doc);
+        self.lines.take_dirty(doc)
+    }
+
+    fn poll(&mut self, doc: &Document, ctx: &Context) -> Option<Range<usize>> {
+        if self.lines.poll(doc, ctx) {
+            self.last = None;
+        }
+        // An edit may have needed the rest at once.
         self.lines.take_dirty(doc)
     }
 
@@ -69,6 +87,9 @@ impl Presenter for Markdown {
     }
 
     fn key(&mut self, doc: &mut Document, key: Key, modifiers: Modifiers) -> bool {
+        if !matches!(key, Key::Enter | Key::Backspace | Key::Delete | Key::Tab) {
+            return false;
+        }
         self.sync(doc);
         self.press(doc, key, modifiers)
     }

@@ -97,7 +97,11 @@ impl View {
     pub(super) fn beside(&mut self, cx: Cx<'_>, at: At, down: bool) -> Option<At> {
         let mut at = at;
         loop {
-            at = if down { self.index.next(at) } else { self.index.prev(at) }?;
+            at = if down {
+                self.index.next_shown(at)
+            } else {
+                self.index.prev_shown(at)
+            }?;
             if !self.laid(cx, at).skip {
                 return Some(at);
             }
@@ -147,11 +151,12 @@ impl View {
                 }
             });
         }
-        if forward {
+        let to = if forward {
             next_word(cx.doc, from)
         } else {
             prev_word(cx.doc, from)
-        }
+        };
+        self.out_of_hidden(to, forward)
     }
 
     /// The word around `from`.
@@ -159,6 +164,19 @@ impl View {
         let at = self.index.at_char(from);
         let word = self.laid(cx, at).word_around(from - at.start);
         at.start + word.start..at.start + word.end
+    }
+
+    /// The position `to`, or the nearest one in view on the way there when it is hidden.
+    pub(super) fn out_of_hidden(&self, to: usize, forward: bool) -> usize {
+        let at = self.index.at_char(to);
+        if !self.index.is_hidden(at) {
+            return to;
+        }
+        if forward && let Some(next) = self.index.next_shown(at) {
+            return next.start;
+        }
+        let before = self.index.shown_from(at);
+        before.start + self.index.piece(before).chars - 1
     }
 
     /// The position one row up or down, in the column the caret started from.
@@ -189,7 +207,7 @@ impl View {
         let x = *self.goal_x.get_or_insert(caret.left());
         let y = self.y_of(cx, at).unwrap_or(0.0) + caret.center().y;
         self.anchor.below += page;
-        self.settle(cx);
+        self.settle(cx, 0.0);
         // At the end of the text the view moves less than a page, and the caret goes further.
         let moved = self.y_of(cx, at).map_or(page, |new| y - caret.center().y - new);
         let y = y + page - moved;

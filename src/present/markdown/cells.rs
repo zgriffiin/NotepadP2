@@ -1,14 +1,15 @@
 //! Moving between the cells of a table, and adding rows.
 
 use super::Markdown;
-use super::blocks::{self, Kind};
+use super::blocks::Kind;
 use super::edit::{Here, make};
+use super::signs;
 use crate::doc::{self, Document, Edit, Selection};
 
 impl Here {
     /// The start and the end of the text of each cell, in the document.
     fn cells(&self) -> Vec<std::ops::Range<usize>> {
-        let cells = blocks::cells(&self.chars, self.read.text.clone());
+        let cells = signs::cells(&self.chars, self.read.text.clone());
         let place = |c: std::ops::Range<usize>| self.start + c.start..self.start + c.end;
         cells.into_iter().map(place).collect()
     }

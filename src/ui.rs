@@ -1,17 +1,19 @@
 //! The window: the bar with the tabs, and the text.
 
-use crate::app::App;
+use crate::app::{App, Message};
 use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
-use crate::{commands, ui_commands, ui_go_to_line, ui_link, ui_menu, ui_settings, ui_tabs};
+use crate::{commands, ui_commands, ui_go_to_line, ui_link, ui_menu, ui_problem, ui_settings, ui_tabs};
 use eframe::egui::{
     self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
 };
 
 /// How long a message that is not a problem stays, in seconds.
 const MESSAGE_TIME: f64 = 5.0;
+/// The same for one about the text in view, which goes away by itself when the text changes.
+const LONG_TIME: f64 = 15.0;
 
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -28,8 +30,8 @@ impl eframe::App for App {
         self.finish_file_work();
         self.keep_window_place(ctx);
         commands::shortcuts(self, ctx);
-        // Escape dismisses a problem once nothing else is open that it closes.
-        if self.message.as_ref().is_some_and(|m| m.is_problem)
+        // Escape dismisses a message once nothing else is open that it closes.
+        if self.message.as_ref().is_some_and(Message::can_dismiss)
             && !self.dialog_open()
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
@@ -55,13 +57,21 @@ impl eframe::App for App {
                     wrap: self.settings.wrap,
                     line_numbers: self.settings.line_numbers,
                     blocked: self.dialog_open() && !(self.menu.is_some() && clicks),
+                    foot: if self.problem().is_some() {
+                        ui_problem::ROOM
+                    } else {
+                        0.0
+                    },
                 };
+                let room = ui.available_rect_before_wrap();
                 let tab = self.tab_mut();
                 let text = tab.view.show(ui, &mut tab.doc, options);
                 if let Some(address) = tab.view.take_asked() {
                     self.later(move |app, _| app.open_link(&address));
                 }
                 text_menu(self, ui, &text);
+                self.follow_structure(&ctx);
+                ui_problem::problem(self, ui, room, &p);
             });
         ui_menu::menu(self, &ctx, &p);
         ui_commands::commands_box(self, &ctx, &p);
@@ -93,10 +103,18 @@ fn text_menu(app: &mut App, ui: &Ui, text: &Response) {
 
 /// The message over the foot of the window.
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
+    let in_view = (app.tab().id, app.tab().doc.version());
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
-    let until = *message.until.get_or_insert(now + MESSAGE_TIME);
-    let mut close = !message.is_problem && now >= until;
+    let time = if message.about.is_some() {
+        LONG_TIME
+    } else {
+        MESSAGE_TIME
+    };
+    let until = *message.until.get_or_insert(now + time);
+    let is_over = message.about.is_some_and(|about| about != in_view);
+    let mut close = is_over || (!message.is_problem && now >= until);
+    let mut accepted = false;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
         .show(ctx, |ui| {
@@ -106,19 +124,27 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
-                    // A long message wraps, and its button stays beside it.
-                    let button_width = if message.is_problem { 100.0 } else { 0.0 };
+                    // A long message wraps, and its buttons stay beside it.
+                    let can_dismiss = message.can_dismiss();
+                    let buttons = u8::from(can_dismiss) + u8::from(message.action.is_some());
+                    let button_width = f32::from(buttons) * 100.0;
                     let widest = (ctx.content_rect().width() - 60.0).min(640.0) - button_width;
                     let text = egui::WidgetText::from(RichText::new(&message.text).color(p.text));
                     let text = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), widest, egui::TextStyle::Body);
                     ui.horizontal(|ui| {
                         let label = ui.label(text);
                         says_itself(&label);
-                        close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
+                        if let Some((label, _)) = &message.action {
+                            accepted = button(ui, label, Kind::Secondary).clicked();
+                        }
+                        close |= can_dismiss && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });
         });
-    if close {
+    if accepted {
+        let action = app.message.take().and_then(|message| message.action);
+        app.later.extend(action.map(|(_, action)| action));
+    } else if close {
         app.message = None;
         // This frame still shows it.
         ctx.request_repaint();

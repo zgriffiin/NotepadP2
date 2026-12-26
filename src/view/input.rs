@@ -19,6 +19,10 @@ impl View {
         let Some(pos) = response.interact_pointer_pos().or(response.hover_pos()) else {
             return;
         };
+        // While the mouse drags a selection, it can pass over the signs.
+        if self.on_sign(pos) && !response.dragged() {
+            return;
+        }
         let (pressed, shift) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift));
         let pressed = pressed && response.contains_pointer();
         if response.secondary_clicked() {
@@ -268,13 +272,18 @@ impl View {
     fn delete_key(&mut self, ui: &Ui, doc: &mut Document, look: &Look, area: Rect, key: Key, word: bool) -> bool {
         let selection = doc.selection();
         let head = selection.head;
+        // The character beside the caret may be the last or the first of a collapsed section.
+        match key {
+            Key::Backspace => self.show_position(head.saturating_sub(1)),
+            Key::Delete => self.show_position(head + 1),
+            _ => return false,
+        }
         let cx = Cx { ui, doc, look, area };
         let to = match key {
             Key::Backspace if word => self.word_beside(cx, head, false),
             Key::Backspace => self.char_before(cx, head),
             Key::Delete if word => self.word_beside(cx, head, true),
-            Key::Delete => self.char_after(cx, head),
-            _ => return false,
+            _ => self.char_after(cx, head),
         };
         if selection.is_empty() {
             self.put(doc, head.min(to)..head.max(to), "", Kind::Deleting);

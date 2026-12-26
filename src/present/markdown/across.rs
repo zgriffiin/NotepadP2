@@ -2,9 +2,10 @@
 //! shape unless they are deleted as a whole.
 
 use super::Markdown;
-use super::blocks::{self, Kind};
+use super::blocks::Kind;
 use super::edit::{Here, make, prefix_of, smallest};
 use super::para::Para;
+use super::signs;
 use crate::doc::{self, Document, Edit};
 use std::ops::Range;
 
@@ -81,17 +82,11 @@ impl Markdown {
     pub fn put_across(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: doc::Kind) -> bool {
         if self.is_whole_lines(doc, &range) {
             let mut edits = vec![Edit::new(range.clone(), "")];
-            edits.extend(self.left_behind(doc, &range, true));
             if text.is_empty() {
-                make(doc, edits, range.start, kind);
-                return true;
+                edits.extend(self.left_behind(doc, &range, true));
             }
-            crate::edits::replace(doc, range.clone(), "", kind);
-            self.sync(doc);
-            if !self.insert_text(doc, range.start, text) {
-                crate::edits::replace(doc, range.start..range.start, text, kind);
-            }
-            return true;
+            make(doc, edits, range.start, kind);
+            return self.insert_after(doc, range.start, text, kind);
         }
         let first = self.end_of(doc, &range, range.start);
         let last = self.end_of(doc, &range, range.end);
@@ -101,12 +96,18 @@ impl Markdown {
         if !first.is_part && !last.is_part {
             return self.put_between(doc, range, text, kind);
         }
-        let mut edits = Vec::new();
         let caret = first.pos;
+        let edits = self.cut_ends(doc, &first, &last);
+        make(doc, edits, caret, kind);
+        self.insert_after(doc, caret, text, kind)
+    }
+
+    /// Deletes between two blocks, of which one is a table or code that keeps its shape.
+    fn cut_ends(&self, doc: &Document, first: &End, last: &End) -> Vec<Edit> {
+        let mut edits = Vec::new();
         // From the end of the first block, or of what is left of it, to the start of the last.
         let from = self.range_of(doc, &first.block).end;
         let to = self.range_of(doc, &last.block).start;
-        let mut keeps_gap = true;
         if first.is_part {
             edits.extend(self.cut(doc, &first.block, first.pos..from));
         } else if let Some(para) = self.para_at(doc, first.pos) {
@@ -116,9 +117,7 @@ impl Markdown {
         } else if first.pos < from {
             edits.push(Edit::new(first.pos..from, ""));
         }
-        if self.is_blank(first.here.line) {
-            keeps_gap = false;
-        }
+        let keeps_gap = !self.is_blank(first.here.line);
         if from < to && !doc.slice(from..to).trim().is_empty() {
             edits.push(Edit::new(from..to, if keeps_gap { "\n\n" } else { "\n" }));
         }
@@ -129,16 +128,16 @@ impl Markdown {
             edits.extend(change.edit);
         }
         edits.retain(|e| doc.slice(e.range.clone()) != e.text);
-        make(doc, edits, caret, kind);
-        self.sync(doc);
-        if !text.is_empty() && !self.insert_text(doc, caret, text) {
-            crate::edits::replace(doc, caret..caret, text, kind);
-        }
-        true
+        edits
     }
 
-    fn insert_text(&mut self, doc: &mut Document, at: usize, text: &str) -> bool {
-        self.put(doc, at..at, text, doc::Kind::Whole)
+    /// Puts text where other text was deleted.
+    fn insert_after(&mut self, doc: &mut Document, at: usize, text: &str, kind: doc::Kind) -> bool {
+        self.sync(doc);
+        if !text.is_empty() && !self.put(doc, at..at, text, doc::Kind::Whole) {
+            crate::edits::replace(doc, at..at, text, kind);
+        }
+        true
     }
 
     /// Joins the text before the range with the text after it.
@@ -149,79 +148,86 @@ impl Markdown {
                 .filter(|_| !self.is_solid(doc.text().char_to_line(pos)))
         };
         let (left, right) = (para(range.start), para(range.end));
-        if let (Some(left), Some(right)) = (&left, &right) {
-            let (a, b) = (left.index(range.start), right.index(range.end));
-            let change = self.compose(doc, (left, a), (right, b), "", None);
-            let mut more = self.left_behind(doc, &range, false);
-            let here = self.here_at(doc, range.end);
-            let was_heading = matches!(here.read.kind, Kind::Heading(_));
-            let kept = self.here_at(doc, range.start);
-            if was_heading || here.containers() != kept.containers() {
-                let next = self.lines.block(here.line).end;
-                more.splice(0..0, self.gap_before(doc, next, kept.containers().len()));
-            }
-            return self.then_insert(doc, change, more, text, kind);
+        match (&left, &right) {
+            (Some(left), Some(right)) => return self.join(doc, &range, left, right, text, kind),
+            (None, Some(right)) if range.end >= right.start() => self.delete_from_gap(doc, &range, right, kind),
+            _ => self.delete_to_gap(doc, range, left.as_ref(), kind),
         }
-        if let Some(right) = &right
-            && range.end >= right.start()
-        {
-            // The text stays apart from the block above it, or it would become part of a table.
-            let line = doc.text().char_to_line(range.start);
-            let is_apart = line == 0 || self.is_blank(line - 1) || !self.is_blank(line);
-            let mut gap = if is_apart { "" } else { "\n" }.to_owned();
-            let mut start = range.start;
-            let first = self.here(doc, line);
-            let inside = self.here_at(doc, right.start());
-            let mut line_end = format!("\n{}", inside.prefix());
-            if first.is_empty() && first.read.item.is_none() {
-                // It goes on in the item that the empty line is in.
-                let depth = first.containers().len().min(inside.containers().len());
-                start = first.start;
-                let prefix = prefix_of(&inside.containers()[..depth]);
-                gap += &prefix;
-                line_end = format!("\n{prefix}");
-            }
-            let caret = start + gap.chars().count();
-            // Spans that the range cuts in two keep their signs.
-            let rest = gap + &self.rest_of(doc, right, right.index(range.end), &line_end);
-            let mut edits: Vec<Edit> = smallest(doc, start..right.end().max(range.end), &rest)
-                .into_iter()
-                .collect();
-            edits.extend(self.left_behind(doc, &range, false));
-            make(doc, edits, caret, kind);
-        } else {
-            // An empty line goes, but the space between its neighbors stays.
-            let line = doc.text().char_to_line(range.end);
-            let more = self.left_behind(doc, &range, false);
-            let mut range = range;
-            if left.is_some() && self.lines.kind(line) == Kind::Rule {
-                range.end = self.here(doc, line).end();
-            }
-            let is_text = left.is_some() && self.is_blank(line) && line + 1 < self.lines.len();
-            let gap = if is_text && !self.is_blank(line + 1) { "\n" } else { "" };
-            let (mut start, mut from) = (range.start, range.start);
-            let mut edits = Vec::new();
-            if let Some(left) = &left {
-                // The part of the paragraph that stays keeps its signs in pairs.
-                let end = left.text.len();
-                let change = self.compose(doc, (left, left.index(start)), (left, end), "", None);
-                start = change.caret;
-                from = left.end();
-                edits.extend(change.edit);
-            } else if range.end == doc.len() {
-                start = self.start_of(doc, range.start);
-                from = start;
-            }
-            edits.push(Edit::new(from..range.end, gap));
-            edits.extend(more);
-            make(doc, edits, start, kind);
+        self.insert_after(doc, doc.selection().head, text, kind)
+    }
+
+    /// Puts the rest of one paragraph after the start of another.
+    fn join(
+        &mut self,
+        doc: &mut Document,
+        range: &Range<usize>,
+        left: &Para,
+        right: &Para,
+        text: &str,
+        kind: doc::Kind,
+    ) -> bool {
+        let (a, b) = (left.index(range.start), right.index(range.end));
+        let change = self.compose(doc, (left, a), (right, b), "", None);
+        let mut more = self.left_behind(doc, range, false);
+        let (here, kept) = (self.here_at(doc, range.end), self.here_at(doc, range.start));
+        let was_heading = matches!(here.read.kind, Kind::Heading(_));
+        if was_heading || here.containers() != kept.containers() {
+            let next = self.lines.block(here.line).end;
+            more.splice(0..0, self.gap_before(doc, next, kept.containers().len()));
         }
-        self.sync(doc);
-        let caret = doc.selection().head;
-        if !text.is_empty() && !self.insert_text(doc, caret, text) {
-            crate::edits::replace(doc, caret..caret, text, kind);
+        self.then_insert(doc, change, more, text, kind)
+    }
+
+    /// Deletes from an empty line into a paragraph.
+    fn delete_from_gap(&self, doc: &mut Document, range: &Range<usize>, right: &Para, kind: doc::Kind) {
+        // The text stays apart from the block above it, or it would become part of a table.
+        let line = doc.text().char_to_line(range.start);
+        let is_apart = line == 0 || self.is_blank(line - 1) || !self.is_blank(line);
+        let mut gap = if is_apart { "" } else { "\n" }.to_owned();
+        let mut start = range.start;
+        let (first, inside) = (self.here(doc, line), self.here_at(doc, right.start()));
+        let mut prefix = inside.prefix();
+        if first.is_empty() && first.read.item.is_none() {
+            // It goes on in the item that the empty line is in.
+            let depth = first.containers().len().min(inside.containers().len());
+            prefix = prefix_of(&inside.containers()[..depth]);
+            start = first.start;
+            gap += &prefix;
         }
-        true
+        let caret = start + gap.chars().count();
+        // Spans that the range cuts in two keep their signs.
+        let rest = gap + &self.rest_of(doc, right, right.index(range.end), &format!("\n{prefix}"));
+        let edit = smallest(doc, start..right.end().max(range.end), &rest);
+        let more = self.left_behind(doc, range, false);
+        make(doc, edit.into_iter().chain(more).collect(), caret, kind);
+    }
+
+    /// Deletes up to a line without text. An empty line goes, but the space between its
+    /// neighbors stays.
+    fn delete_to_gap(&self, doc: &mut Document, mut range: Range<usize>, left: Option<&Para>, kind: doc::Kind) {
+        let line = doc.text().char_to_line(range.end);
+        let more = self.left_behind(doc, &range, false);
+        if left.is_some() && self.lines.kind(line) == Kind::Rule {
+            range.end = self.here(doc, line).end();
+        }
+        let is_text = left.is_some() && self.is_blank(line) && line + 1 < self.lines.len();
+        let gap = if is_text && !self.is_blank(line + 1) { "\n" } else { "" };
+        let (mut start, mut from) = (range.start, range.start);
+        let mut edits = Vec::new();
+        if let Some(left) = left {
+            // The part of the paragraph that stays keeps its signs in pairs.
+            let end = left.text.len();
+            let change = self.compose(doc, (left, left.index(start)), (left, end), "", None);
+            start = change.caret;
+            from = left.end();
+            edits.extend(change.edit);
+        } else if range.end == doc.len() {
+            start = self.start_of(doc, range.start);
+            from = start;
+        }
+        edits.push(Edit::new(from..range.end, gap));
+        edits.extend(more);
+        make(doc, edits, start, kind);
     }
 
     /// The lines after a deleted range that were inside an item which is gone, moved out to
@@ -260,11 +266,7 @@ impl Markdown {
         let edits = self.cut(doc, &first.block, first.pos..last.pos);
         let caret = first.pos;
         make(doc, edits, caret, kind);
-        self.sync(doc);
-        if !text.is_empty() && !self.insert_text(doc, caret, text) {
-            crate::edits::replace(doc, caret..caret, text, kind);
-        }
-        true
+        self.insert_after(doc, caret, text, kind)
     }
 
     /// Deletes a part of a table or of code, and keeps the signs that hold it together.
@@ -291,7 +293,7 @@ impl Markdown {
             if here.end() <= range.start || here.start >= range.end {
                 continue;
             }
-            for cell in blocks::cells(&here.chars, here.read.text.clone()) {
+            for cell in signs::cells(&here.chars, here.read.text.clone()) {
                 let para = Para::new(&self.lines, &here.chars, cell, here.start);
                 let (a, b) = (para.index(range.start), para.index(range.end));
                 if a < b && para.start() < range.end && para.end() > range.start {

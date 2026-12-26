@@ -1,17 +1,15 @@
 //! How each line of a formatted document looks.
 
-use super::blocks::{self, Kind, Line};
+use super::blocks::{Kind, Line};
+use super::code;
 use super::lines::{LONGEST, Lines, text_of};
 use super::para::Para;
-use super::style::{self, Base, Text, body, code_fill};
+use super::signs;
+use super::style::{self, Base, Text, body};
 use super::table::Tables;
 use crate::present::{Action, Look, Part, Run, Shown, Source, SourceMap, Target};
-use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align2, CornerRadius, FontId, Painter, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use std::ops::Range;
-
-/// The space beside code in its box.
-const CODE_PAD: f32 = 14.0;
 
 type Paint = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
 
@@ -20,12 +18,13 @@ pub struct Shower<'a> {
     pub tables: &'a mut Tables,
     /// The paragraph shown last, by its first line, as the next line is often part of it too.
     pub last: &'a mut Option<(usize, Para)>,
+    pub last_code: &'a mut Option<code::Last>,
     pub source: &'a Source<'a>,
     pub look: &'a Look,
 }
 
 /// A map for a piece that shows nothing, with the caret at `at`.
-fn nothing(at: usize) -> SourceMap {
+pub fn nothing(at: usize) -> SourceMap {
     SourceMap::new(vec![Run {
         shown: 0,
         source: at,
@@ -34,7 +33,7 @@ fn nothing(at: usize) -> SourceMap {
 }
 
 /// Characters that show as they are, from `at` on.
-fn as_is(at: usize, len: usize) -> SourceMap {
+pub fn as_is(at: usize, len: usize) -> SourceMap {
     SourceMap::new(vec![Run {
         shown: 0,
         source: at,
@@ -47,6 +46,9 @@ impl Shower<'_> {
         let source = self.source;
         let line = self.lines.line(source.doc.text(), source.line);
         let left = self.left(&line);
+        if !self.lines.is_read(source.line) {
+            return self.quiet(&line, left);
+        }
         let mut shown = match line.kind {
             Kind::Blank => self.blank(&line, left),
             Kind::Paragraph => self.paragraph(&line, left),
@@ -68,7 +70,7 @@ impl Shower<'_> {
         shown
     }
 
-    fn body(&self) -> f32 {
+    pub fn body(&self) -> f32 {
         body(self.look.size)
     }
 
@@ -87,7 +89,7 @@ impl Shower<'_> {
     }
 
     /// The part of the text of the line that this piece shows, relative to the piece.
-    fn text_here(&self, line: &Line) -> Range<usize> {
+    pub fn text_here(&self, line: &Line) -> Range<usize> {
         let len = self.source.text.chars().count();
         if !self.source.starts_line {
             return 0..len;
@@ -267,93 +269,6 @@ impl Shower<'_> {
         }
     }
 
-    /// A line of a box with code, or one of its ends.
-    fn code(&self, line: &Line, left: f32) -> Shown {
-        let at = self.source.line;
-        let is_edge = matches!(line.kind, Kind::FenceOpen | Kind::FenceClose | Kind::FrontEdge);
-        let boxed = |line: usize| {
-            matches!(
-                self.lines.kind(line),
-                Kind::FenceOpen | Kind::FenceClose | Kind::FrontEdge | Kind::Code | Kind::Front
-            )
-        };
-        let ends = matches!(line.kind, Kind::FenceClose) || (line.kind == Kind::FrontEdge && at > 0);
-        let starts = line.kind == Kind::FenceOpen || (line.kind == Kind::FrontEdge && at == 0);
-        let first = starts || at == 0 || (!is_edge && !boxed(at - 1));
-        let last = ends || (!is_edge && !boxed(at + 1));
-        let pad = (self.body() * 0.6).round();
-        let mut shown = if is_edge {
-            self.code_edge(line, left, starts)
-        } else {
-            let here = self.text_here(line);
-            let text: String = self.source.text.chars().skip(here.start).take(here.len()).collect();
-            let mut base = Base::code(self.look);
-            if line.kind == Kind::Front {
-                base = base.weak(self.look);
-            }
-            let mut job: LayoutJob = base.plain(self.look, &text);
-            job.wrap.max_width = self.look.width - left - 2.0 * CODE_PAD;
-            Shown {
-                parts: vec![Part {
-                    job,
-                    map: as_is(here.start, here.len()),
-                    left: left + CODE_PAD,
-                }],
-                above: if first { pad } else { 0.0 },
-                below: if last { pad } else { 0.0 },
-                ..Shown::default()
-            }
-        };
-        let color = code_fill(self.look);
-        shown.backdrop = Some(Box::new(move |painter, rect| {
-            let round = |on: bool| if on { 8 } else { 0 };
-            let corners = CornerRadius {
-                nw: round(first),
-                ne: round(first),
-                sw: round(last),
-                se: round(last),
-            };
-            // The lines overlap a little, so no seam shows between them.
-            let mut rect = rect.with_min_x(rect.left() + left);
-            rect.max.y += if last { 0.0 } else { 0.5 };
-            painter.rect_filled(rect, corners, color);
-        }));
-        shown
-    }
-
-    /// The end of a box with code. The first line shows the language, when it has one.
-    fn code_edge(&self, line: &Line, left: f32, starts: bool) -> Shown {
-        let pad = (self.body() * 0.6).round();
-        let mut base = Base::code(self.look).weak(self.look);
-        base.size *= 0.86;
-        let (text, at) = (&line.text, self.source.line);
-        if line.kind == Kind::FenceOpen && !text.is_empty() {
-            let info: String = self.source.text.chars().skip(text.start).take(text.len()).collect();
-            return Shown {
-                parts: vec![Part {
-                    job: base.plain(self.look, &info),
-                    map: as_is(text.start, text.len()),
-                    left: left + CODE_PAD,
-                }],
-                above: (pad * 0.6).round(),
-                ..Shown::default()
-            };
-        }
-        // Below the last block of the text, the caret can stand to go on after it.
-        let is_end = !starts && at + 1 == self.lines.len();
-        base.row = pad;
-        base.size = pad * 0.7;
-        Shown {
-            parts: vec![Part {
-                job: base.empty(),
-                map: nothing(self.source.text.chars().count()),
-                left: left + CODE_PAD,
-            }],
-            skip: !is_end,
-            ..Shown::default()
-        }
-    }
-
     fn row(&mut self, line: &Line, left: f32) -> Shown {
         let source = self.source;
         let width = self.look.width - left;
@@ -370,7 +285,7 @@ impl Shower<'_> {
             below: (self.body() * 0.35).round(),
             ..Shown::default()
         };
-        let cells = blocks::cells(&chars, line.text.clone());
+        let cells = signs::cells(&chars, line.text.clone());
         for (cell, column) in cells.into_iter().zip(&table.columns) {
             let para = Para::new(self.lines, &chars, cell, source.start);
             let mut text = style::text(&para, 0..para.text.len(), base, self.look, column.width, source.start);

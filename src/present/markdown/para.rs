@@ -1,9 +1,10 @@
 //! The text of a paragraph, a heading or a table cell, with the spans in it. A paragraph can
 //! take several lines; the signs of quotes and lists before each of them are left out.
 
-use super::blocks::{self, Kind};
+use super::blocks::Kind;
 use super::inline::{self, Span};
 use super::lines::{LONGEST, Lines, text_of};
+use super::signs;
 use crate::doc::Document;
 use std::ops::Range;
 
@@ -73,7 +74,7 @@ impl Para {
             }
             Kind::TableHead | Kind::TableRow => {
                 let chars = text_of(text, line);
-                let cells = blocks::cells(&chars, lines.line(text, line).text);
+                let cells = signs::cells(&chars, lines.line(text, line).text);
                 let cell = cells.iter().find(|c| start + c.end >= pos).or(cells.last())?;
                 Some(Self::new(lines, &chars, cell.clone(), start))
             }

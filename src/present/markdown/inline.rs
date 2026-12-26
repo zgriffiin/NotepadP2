@@ -1,6 +1,6 @@
 //! Bold, italic, code, links and the like inside a paragraph, found the way CommonMark does.
 
-use super::blocks::{name_of, trim};
+use super::signs::{name_of, trim};
 use std::collections::HashMap;
 use std::ops::Range;
 

@@ -1,6 +1,7 @@
 //! Tabs: each holds a note or a file.
 
 use super::App;
+use super::structure::Checked;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
 use crate::files::Format;
@@ -25,6 +26,8 @@ pub struct Tab {
     pub shows_source: bool,
     pub format: Format,
     pub pinned: bool,
+    /// What is known about the structure of the text.
+    pub(super) checked: Checked,
 }
 
 impl Tab {
@@ -39,6 +42,7 @@ impl Tab {
             shows_source: false,
             format: Format::default(),
             pinned: false,
+            checked: Checked::default(),
         }
     }
 
@@ -55,6 +59,7 @@ impl Tab {
         self.kind = kind;
         self.shows_source = false;
         self.view.present(kind.presenter());
+        self.forget_structure();
     }
 
     /// The file name, or the first line with text of a note.

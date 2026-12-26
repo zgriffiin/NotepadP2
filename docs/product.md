@@ -50,7 +50,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 ### XML, JSON and other structured text
 
 - Colors for XML and HTML, JSON, SQL, YAML, settings files, logs (levels and times) and program code, in both themes. Colors never delay typing or scrolling.
-- "Format" lays out XML or JSON with indentation, as one undo step; "Make compact" does the reverse. Formatting never changes what the data means: text with spaces in it, CDATA, comments and declarations stay as they are.
+- "Format" lays out XML or JSON with indentation, as one undo step; "Make compact" does the reverse. Formatting never changes what the data means: text with spaces in it, CDATA, comments and declarations stay as they are. HTML is not laid out, because spaces between its tags show on the page.
 - When XML or JSON has an error, the app marks the place and says in plain words what is wrong and on which line. A command goes there.
 - Sections (XML elements, JSON objects and lists) collapse and expand, from the line numbers and with commands.
 - The matching start or end tag, or bracket, is marked at the caret.
@@ -60,6 +60,8 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - A Markdown file opens formatted: headings, bold and italic, lists, check boxes, quotes, code, links, tables and rules look as in a finished document, in a comfortable reading column. The Markdown signs are hidden.
 - It is edited in that view as in a word processor: typing, Enter in a list, Ctrl+B and Ctrl+I, headings and lists by command, a click on a check box. What the user did not touch stays in the file exactly as it was.
 - "Show Markdown source" shows the text with its signs, for that tab, until it is closed.
+- Enter starts a new paragraph and Shift+Enter a new line in it. Each line of the source stays a line, so a paragraph that was written over several lines is not joined.
+- A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written.
 - Notes are plain text. "Show as Markdown" formats a note, and that is remembered for the note.
 
 ### Look

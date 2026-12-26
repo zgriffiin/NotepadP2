@@ -29,8 +29,8 @@ impl View {
         self.left = (self.left + by).clamp(0.0, most);
     }
 
-    /// Brings the caret into view.
-    pub(super) fn scroll_to_caret(&mut self, cx: Cx<'_>) {
+    /// Brings the caret into view, above the part at the foot that can be covered.
+    pub(super) fn scroll_to_caret(&mut self, cx: Cx<'_>, foot: f32) {
         let head = cx.doc.selection().head;
         let at = self.index.at_char(head);
         let caret = self.laid(cx, at).caret(head - at.start);
@@ -39,7 +39,10 @@ impl View {
         let spare = caret.height().min(height / 4.0);
         match self.y_of(cx, at) {
             Some(y) => {
-                let (top, bottom) = (y + caret.top() - spare, y + caret.bottom() + spare);
+                let (top, bottom) = (
+                    y + caret.top() - spare,
+                    y + caret.bottom() + spare.max(foot.min(height / 4.0)),
+                );
                 if top < 0.0 {
                     self.anchor.below += top;
                 } else if bottom > height {
@@ -69,17 +72,17 @@ impl View {
         let mut y = -self.anchor.below;
         while at.start < target.start {
             y += self.laid(cx, at).height;
-            at = self.index.next(at).filter(|_| y <= limit)?;
+            at = self.index.next_shown(at).filter(|_| y <= limit)?;
         }
         while at.start > target.start {
-            at = self.index.prev(at).filter(|_| y >= -limit)?;
+            at = self.index.prev_shown(at).filter(|_| y >= -limit)?;
             y -= self.laid(cx, at).height;
         }
         Some(y)
     }
 
     /// Makes the anchor the piece at the top of the view, within the ends of the text.
-    pub(super) fn settle(&mut self, cx: Cx<'_>) {
+    pub(super) fn settle(&mut self, cx: Cx<'_>, foot: f32) {
         self.settle_top(cx);
         let height = cx.area.height();
         // Text can scroll up until its end is in the middle of the view.
@@ -87,14 +90,14 @@ impl View {
         let mut next = Some(self.index.at_char(self.anchor.start));
         while let Some(at) = next.filter(|_| left < height / 2.0) {
             left += self.laid(cx, at).height;
-            next = self.index.next(at);
+            next = self.index.next_shown(at);
         }
         if left < height / 2.0 {
             self.anchor.below -= height / 2.0 - left;
             self.settle_top(cx);
         }
         // Text that fits does not scroll at all.
-        if self.index.height() <= f64::from(height) {
+        if self.index.height() <= f64::from(height - foot) {
             self.anchor = Anchor::default();
         }
     }
@@ -103,7 +106,7 @@ impl View {
         let mut at = self.index.at_char(self.anchor.start);
         let mut below = self.anchor.below;
         while below < 0.0 {
-            let Some(before) = self.index.prev(at) else {
+            let Some(before) = self.index.prev_shown(at) else {
                 below = 0.0;
                 break;
             };
@@ -112,7 +115,7 @@ impl View {
         }
         loop {
             let height = self.laid(cx, at).height;
-            match self.index.next(at) {
+            match self.index.next_shown(at) {
                 Some(next) if below >= height => {
                     below -= height;
                     at = next;

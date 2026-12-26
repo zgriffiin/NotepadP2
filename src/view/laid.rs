@@ -1,6 +1,6 @@
 //! One piece of text, laid out: where its characters are on screen.
 
-use super::motion;
+use super::{motion, rows};
 use crate::present::{Action, Backdrop, Fill, Look, Presenter, Side, Source, SourceMap, Target};
 use eframe::egui::text::{CCursor, CharIndex};
 use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
@@ -41,12 +41,13 @@ struct Spot {
 impl Laid {
     pub fn new(ui: &Ui, presenter: &mut dyn Presenter, source: &Source<'_>, look: &Look) -> Self {
         let shown = presenter.show(source, look);
+        let breaks = if shown.parts.len() == 1 { &shown.breaks[..] } else { &[] };
         let parts: Vec<LaidPart> = shown
             .parts
             .into_iter()
             .map(|part| LaidPart {
                 len: part.job.text.chars().count(),
-                galley: ui.painter().layout_job(part.job),
+                galley: rows::lay_out(ui, part.job, breaks),
                 map: part.map,
                 left: part.left,
             })

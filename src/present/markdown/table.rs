@@ -1,8 +1,9 @@
 //! The widths of the columns of a table, which all its rows share.
 
-use super::blocks::{self, Kind};
+use super::blocks::Kind;
 use super::lines::{Lines, text_of};
 use super::para::Para;
+use super::signs;
 use super::style::{self, Base};
 use crate::doc::Document;
 use crate::present::Look;
@@ -62,13 +63,13 @@ impl Tables {
 fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &Look, room: f32) -> Table {
     let text = doc.text();
     let rule = text_of(text, block.start + 1);
-    let aligns = blocks::alignments(&rule, lines.line(text, block.start + 1).text).unwrap_or_default();
+    let aligns = signs::alignments(&rule, lines.line(text, block.start + 1).text).unwrap_or_default();
     let mut widths = vec![0.0_f32; aligns.len()];
     for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
         let mut base = Base::text(look);
         base.bold = lines.kind(line) == Kind::TableHead;
         let chars = text_of(text, line);
-        let cells = blocks::cells(&chars, lines.line(text, line).text);
+        let cells = signs::cells(&chars, lines.line(text, line).text);
         for (cell, width) in cells.into_iter().zip(&mut widths) {
             let para = Para::new(lines, &chars, cell, 0);
             let shown = style::text(&para, 0..para.text.len(), base, look, f32::INFINITY, 0);

@@ -2,15 +2,23 @@
 //! from there to where nothing is different any more.
 
 use super::blocks::{self, Ahead, Kind, Leaf, Line, State};
+use super::signs;
 use crate::doc::{Change, Document};
+use eframe::egui::Context;
 use ropey::Rope;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::mpsc::{Receiver, channel};
 
 /// The part of a very long line that is looked at.
 pub const LONGEST: usize = 20_000;
 /// How far to look for the end of front matter or of a comment.
 const SOON: usize = 200;
+
+/// A text with more characters is read on a thread when it opens, and until then only so many
+/// lines of it.
+const LARGE: usize = 200_000;
+const FIRST: usize = 1_000;
 
 /// What is remembered of a line. The rest is read again when it is needed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,6 +37,10 @@ pub struct Lines {
     addresses: HashMap<String, String>,
     /// The lines that look different since `take_dirty`.
     dirty: Option<Range<usize>>,
+    /// True while only the first lines of a large text are read.
+    is_start: bool,
+    /// The lines that a thread is reading, with the version of the text they are for.
+    coming: Option<Receiver<(u64, Self)>>,
 }
 
 /// The text of a line, without its line end.
@@ -67,7 +79,7 @@ impl Ahead for After<'_> {
                 return false;
             }
             let rest: Vec<char> = chars.collect();
-            blocks::fence(&rest).is_some_and(|(s, l, alone)| s == sign && alone && l >= len)
+            signs::fence(&rest).is_some_and(|(s, l, alone)| s == sign && alone && l >= len)
         })
     }
 
@@ -86,21 +98,78 @@ fn starts_front_matter(text: &Rope) -> bool {
 }
 
 impl Lines {
+    /// Reads the lines, or, of a large text, the first ones, when none are read yet. Returns
+    /// true when it did.
+    pub fn start(&mut self, doc: &Document) -> bool {
+        if self.is_start && self.version == Some(doc.version()) {
+            return false;
+        }
+        if self.version.is_some() || doc.len() <= LARGE {
+            let was_behind = self.sync(doc);
+            self.dirty = None;
+            return was_behind;
+        }
+        let text = doc.text();
+        self.known = vec![Known::default(); text.len_lines()];
+        self.known.truncate(FIRST);
+        self.read(text, 0, FIRST);
+        self.known.resize(text.len_lines(), Known::default());
+        self.version = Some(doc.version());
+        self.is_start = true;
+        true
+    }
+
+    /// Reads the rest of a large text on a thread. Returns true when it has come.
+    pub fn poll(&mut self, doc: &Document, ctx: &Context) -> bool {
+        if !self.is_start {
+            return false;
+        }
+        if let Some(coming) = &self.coming {
+            let Ok((version, lines)) = coming.try_recv() else {
+                return false;
+            };
+            self.coming = None;
+            if version == doc.version() {
+                *self = lines;
+                return true;
+            }
+        }
+        let (done, coming) = channel();
+        self.coming = Some(coming);
+        let (text, version, ctx) = (doc.text().clone(), doc.version(), ctx.clone());
+        std::thread::spawn(move || {
+            let mut lines = Self::default();
+            lines.read_all(&text);
+            lines.version = Some(version);
+            let _ = done.send((version, lines));
+            ctx.request_repaint();
+        });
+        false
+    }
+
+    fn read_all(&mut self, text: &Rope) {
+        self.known = vec![Known::default(); text.len_lines()];
+        self.read(text, 0, text.len_lines());
+        self.find_addresses(text);
+        self.dirty = Some(0..self.known.len());
+        self.is_start = false;
+        self.coming = None;
+    }
+
     /// Brings this up to date with the text. Returns true when it was not.
     pub fn sync(&mut self, doc: &Document) -> bool {
-        if self.version == Some(doc.version()) {
+        if self.version == Some(doc.version()) && !self.is_start {
             return false;
         }
         let missed = self.version.and_then(|version| doc.changes_since(version));
         let missed: Vec<Change> = missed.map(|c| c.copied().collect()).unwrap_or_default();
         self.version = Some(doc.version());
-        if let [change] = missed[..] {
+        if let [change] = missed[..]
+            && !self.is_start
+        {
             self.follow(doc.text(), change);
         } else {
-            self.known = vec![Known::default(); doc.text().len_lines()];
-            self.read(doc.text(), 0, doc.text().len_lines());
-            self.find_addresses(doc.text());
-            self.dirty = Some(0..self.known.len());
+            self.read_all(doc.text());
         }
         true
     }
@@ -213,7 +282,7 @@ impl Lines {
             .filter_map(|(line, _)| {
                 let chars = text_of(text, line);
                 let start = chars.iter().position(|c| *c == '[')?;
-                blocks::definition(&chars[start..])
+                signs::definition(&chars[start..])
             })
             .collect();
     }
@@ -236,6 +305,11 @@ impl Lines {
 
     pub fn state(&self, line: usize) -> &State {
         &self.known[line].after
+    }
+
+    /// False for a line of a large text that was only just opened.
+    pub fn is_read(&self, line: usize) -> bool {
+        !self.is_start || line + 1 < FIRST
     }
 
     /// Everything about a line.

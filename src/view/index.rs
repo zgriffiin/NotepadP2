@@ -8,6 +8,7 @@
 use super::laid::Laid;
 use crate::doc::Change;
 use ropey::{Rope, RopeSlice};
+use std::ops::Range;
 use std::sync::Arc;
 
 /// A line longer than this is cut into pieces, at a good place soon after it.
@@ -21,7 +22,10 @@ pub struct Piece {
     pub chars: usize,
     /// True when the piece ends with a line end.
     pub ends_line: bool,
+    /// Zero while the piece is hidden.
     pub height: f32,
+    /// True inside a section that is collapsed.
+    hidden: bool,
     /// The piece as last shown.
     pub laid: Option<Arc<Laid>>,
 }
@@ -32,6 +36,8 @@ struct Chunk {
     chars: usize,
     lines: usize,
     height: f64,
+    /// True when none of the pieces is in view, so they can be passed at once.
+    hidden: bool,
 }
 
 impl Chunk {
@@ -40,6 +46,7 @@ impl Chunk {
             chars: pieces.iter().map(|p| p.chars).sum(),
             lines: pieces.iter().filter(|p| p.ends_line).count(),
             height: pieces.iter().map(|p| f64::from(p.height)).sum(),
+            hidden: pieces.iter().all(|p| p.hidden),
             pieces,
         }
     }
@@ -90,7 +97,11 @@ impl Index {
         for chunk in &mut self.chunks {
             for piece in &mut chunk.pieces {
                 piece.laid = None;
-                piece.height = estimate.height(piece.chars);
+                piece.height = if piece.hidden {
+                    0.0
+                } else {
+                    estimate.height(piece.chars)
+                };
             }
             chunk.height = chunk.pieces.iter().map(|p| f64::from(p.height)).sum();
         }
@@ -112,10 +123,78 @@ impl Index {
         &self.chunks[at.chunk].pieces[at.piece]
     }
 
+    pub fn is_hidden(&self, at: At) -> bool {
+        self.piece(at).hidden
+    }
+
+    /// Hides the pieces that start in these ranges, and no others. The ranges are in ascending
+    /// order and hold whole lines.
+    pub fn hide(&mut self, ranges: &[Range<usize>]) {
+        let mut ranges = ranges.iter().peekable();
+        let (mut start, estimate) = (0, self.estimate);
+        for chunk in &mut self.chunks {
+            for piece in &mut chunk.pieces {
+                while ranges.next_if(|range| range.end <= start).is_some() {}
+                let hidden = ranges.peek().is_some_and(|range| range.contains(&start));
+                if piece.hidden != hidden {
+                    piece.hidden = hidden;
+                    piece.laid = None;
+                    piece.height = if hidden { 0.0 } else { estimate.height(piece.chars) };
+                }
+                start += piece.chars;
+            }
+            chunk.height = chunk.pieces.iter().map(|p| f64::from(p.height)).sum();
+            chunk.hidden = chunk.pieces.iter().all(|p| p.hidden);
+        }
+    }
+
+    /// The piece at `at`, or the nearest one before it that is not hidden.
+    pub fn shown_from(&self, at: At) -> At {
+        if self.is_hidden(at) {
+            self.prev_shown(at).unwrap_or(at)
+        } else {
+            at
+        }
+    }
+
+    /// The next piece that is not hidden.
+    pub fn next_shown(&self, at: At) -> Option<At> {
+        let mut next = self.next(at)?;
+        while self.is_hidden(next) {
+            let chunk = &self.chunks[next.chunk];
+            if chunk.hidden && next.piece == 0 {
+                next.piece = chunk.pieces.len() - 1;
+                next.start += chunk.chars - chunk.pieces[next.piece].chars;
+                next.line += chunk.lines - usize::from(chunk.pieces[next.piece].ends_line);
+            }
+            next = self.next(next)?;
+        }
+        Some(next)
+    }
+
+    /// The piece before this one that is not hidden.
+    pub fn prev_shown(&self, at: At) -> Option<At> {
+        let mut before = self.prev(at)?;
+        while self.is_hidden(before) {
+            let chunk = &self.chunks[before.chunk];
+            let last = chunk.pieces.len() - 1;
+            if chunk.hidden && before.piece == last {
+                before.start -= chunk.chars - chunk.pieces[last].chars;
+                before.line -= chunk.lines - usize::from(chunk.pieces[last].ends_line);
+                before.piece = 0;
+            }
+            before = self.prev(before)?;
+        }
+        Some(before)
+    }
+
     /// Keeps how the piece looks, and its true height.
     pub fn set_laid(&mut self, at: At, laid: Arc<Laid>) {
         let chunk = &mut self.chunks[at.chunk];
         let piece = &mut chunk.pieces[at.piece];
+        if piece.hidden {
+            return;
+        }
         chunk.height += f64::from(laid.height) - f64::from(piece.height);
         piece.height = laid.height;
         piece.laid = Some(laid);
@@ -317,6 +396,7 @@ fn cut(text: RopeSlice<'_>, at_end: bool, estimate: Estimate) -> Vec<Piece> {
         chars,
         ends_line,
         height: estimate.height(chars),
+        hidden: false,
         laid: None,
     };
     let mut chars = 0;
