@@ -70,7 +70,8 @@ fn found(app: &App, typed: &str) -> Vec<Found> {
         );
     }
     found.extend(commands::extras(app).into_iter().filter_map(|extra| {
-        let rank = rank(&typed, &extra.name, &extra.detail.to_lowercase())?;
+        // Each folder of a path is a word.
+        let rank = rank(&typed, &extra.name, &extra.detail.to_lowercase().replace('\\', " "))?;
         Some((rank, recent.len(), Found::Extra(extra)))
     }));
     // The sort keeps the order of what is equal.
@@ -120,7 +121,7 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
     let mut all = found(app, &state.typed);
     if all.is_empty() {
         ui.add_space(6.0);
-        ui.label(RichText::new("No command or tab has those words. Try others.").color(p.text_weak));
+        ui.label(RichText::new("No command, tab or recent file has those words. Try others.").color(p.text_weak));
         return None;
     }
     let last = all.len() - 1;

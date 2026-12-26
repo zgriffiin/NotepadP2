@@ -33,8 +33,11 @@ impl Choice {
 }
 
 impl App {
-    /// Asks a question, after those that are open already.
+    /// Asks a question, after those that are open already. What else is in front of the text
+    /// closes, because only one of them can have the keyboard.
     pub fn ask(&mut self, question: Question) {
+        self.front = None;
+        self.menu = None;
         self.questions.push_back(question);
     }
 }
