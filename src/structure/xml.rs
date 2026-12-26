@@ -90,6 +90,9 @@ impl Outside {
             Kind::Text => {
                 let spaces = text.len() - text.trim_start_matches(is_space).len();
                 if is_outside && spaces < text.len() {
+                    if text.trim().is_empty() {
+                        reading.check_no_break(part.range.clone());
+                    }
                     let start = part.range.start + spaces;
                     reading.report(start..start + text.trim_matches(is_space).len(), |line| {
                         format!("The text on line {line} is outside the outermost tag.")

@@ -111,6 +111,7 @@ impl<'a> Parts<'a> {
         let name_start = start + 1 + usize::from(closes);
         let rest = &self.text[name_start..];
         let name = name_start..name_start + rest.find(|c| !is_name(c)).unwrap_or(rest.len());
+        reading.check_no_break(name.clone());
         let mut tag = Tag {
             text: self.text,
             at: name.end,
@@ -261,6 +262,7 @@ impl Tag<'_> {
                 format!("The {sign} in the tag <{tag}> on line {line} does not belong there.")
             });
         }
+        reading.check_no_break(range.clone());
         let name = &self.text[range.clone()];
         let shown = shorten(name);
         if no_space {

@@ -192,11 +192,7 @@ impl Tab {
             // Checked again once typing pauses. A text that was never checked does not wait.
             return;
         }
-        // An error, such as a comment that is being typed, can hide all sections for a moment.
-        // The old ones move with the text, so what is collapsed stays so.
-        if structure.problem.is_none() || !self.view.has_collapsed() {
-            self.view.set_sections(std::mem::take(&mut structure.sections));
-        }
+        self.view.set_sections(std::mem::take(&mut structure.sections));
         let problem = structure.problem.iter().map(|p| (p.range.clone(), Mark::Problem));
         self.view.set_marks(Layer::Problems, problem.collect());
         self.checked.structure = structure;

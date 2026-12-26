@@ -29,7 +29,7 @@ fn a_large_file_costs_only_what_is_on_screen() {
         ("many-lines.xml", many_rows),
         ("one-line.json", one_list),
         ("many-lines.sql", statements),
-        ("one-value.xml", format!("<a>{}</a>", "aGVsbG8".repeat(260_000))),
+        ("one-word.sql", "aGVsbG8".repeat(260_000)),
         ("dashes.yaml", "-".repeat(1_800_000)),
     ];
     for (name, content) in files {

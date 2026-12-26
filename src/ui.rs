@@ -63,6 +63,9 @@ impl eframe::App for App {
     }
 }
 
+/// The room for the buttons beside a message, and for the space around it.
+const BESIDE: f32 = 260.0;
+
 /// The message over the foot of the window.
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let in_view = (app.tab().id, app.tab().doc.version());
@@ -87,7 +90,12 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&message.text).color(p.text));
+                        // The buttons keep their room beside the text.
+                        let width = (ctx.content_rect().width() - BESIDE).max(120.0);
+                        ui.scope(|ui| {
+                            ui.set_max_width(width);
+                            ui.add(egui::Label::new(RichText::new(&message.text).color(p.text)).wrap());
+                        });
                         if let Some((label, _)) = &message.action {
                             accepted = button(ui, label, Kind::Secondary).clicked();
                         }

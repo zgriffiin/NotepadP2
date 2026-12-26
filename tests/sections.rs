@@ -254,24 +254,42 @@ fn the_screen_shows_the_document_without_the_hidden_lines() {
 
 #[test]
 fn typing_beside_a_collapsed_section_leaves_it_collapsed() {
-    let mut app = open("orders.xml", XML);
-    app.command("Collapse all sections");
-    let sees = |app: &mut TestApp| {
-        app.checked();
-        app.sees("5 lines collapsed") && app.sees("1 line collapsed")
-    };
-    // Right before the tag that starts it.
-    to_line(&mut app, 2);
-    app.press(Key::Home);
-    app.type_text(" ");
-    assert!(sees(&mut app));
-    // While a comment is typed above, everything after it is a comment for a moment.
-    app.ctrl(Key::Home);
-    app.press(Key::End);
-    app.type_text("<!--");
-    assert!(sees(&mut app));
-    app.type_text(" x -->");
-    assert!(sees(&mut app));
+    for name in ["orders.xml", "orders.html"] {
+        let mut app = open(name, XML);
+        app.command("Collapse all sections");
+        let sees = |app: &mut TestApp| {
+            app.checked();
+            app.sees("5 lines collapsed") && app.sees("1 line collapsed")
+        };
+        // Right before the tag that starts it.
+        to_line(&mut app, 2);
+        app.press(Key::Home);
+        app.type_text(" ");
+        assert!(sees(&mut app), "{name}");
+        // While a comment is typed above, everything after it is a comment for a moment.
+        app.ctrl(Key::Home);
+        app.press(Key::End);
+        app.type_text("<!--");
+        assert!(sees(&mut app), "{name}");
+        app.type_text(" x -->");
+        assert!(sees(&mut app), "{name}");
+        app.command("Expand all sections");
+        assert!(app.shown().contains("<id>2</id>"), "{name}");
+    }
+}
+
+#[test]
+fn an_error_takes_no_sections_away() {
+    let mut app = open("orders.xml", &XML.replace("<id>2</id>", "<oops"));
+    app.click("Collapse line 2");
+    app.ctrl(Key::End);
+    app.type_text("\n<new>\n1\n</new>");
+    app.checked();
+    assert!(
+        app.sees("5 lines collapsed") && app.sees("Collapse line 13"),
+        "{:?}",
+        app.labels()
+    );
 }
 
 #[test]

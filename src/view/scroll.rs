@@ -29,8 +29,8 @@ impl View {
         self.left = (self.left + by).clamp(0.0, most);
     }
 
-    /// Brings the caret into view.
-    pub(super) fn scroll_to_caret(&mut self, cx: Cx<'_>) {
+    /// Brings the caret into view, above the part at the foot that can be covered.
+    pub(super) fn scroll_to_caret(&mut self, cx: Cx<'_>, foot: f32) {
         let head = cx.doc.selection().head;
         let at = self.index.at_char(head);
         let caret = self.laid(cx, at).caret(head - at.start);
@@ -39,7 +39,10 @@ impl View {
         let spare = caret.height().min(height / 4.0);
         match self.y_of(cx, at) {
             Some(y) => {
-                let (top, bottom) = (y + caret.top() - spare, y + caret.bottom() + spare);
+                let (top, bottom) = (
+                    y + caret.top() - spare,
+                    y + caret.bottom() + spare.max(foot.min(height / 4.0)),
+                );
                 if top < 0.0 {
                     self.anchor.below += top;
                 } else if bottom > height {

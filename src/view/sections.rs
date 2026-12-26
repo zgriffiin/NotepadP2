@@ -6,6 +6,7 @@ use super::{Cx, View};
 use crate::doc::{Change, Document, Selection};
 use crate::theme::{Palette, icon, icons};
 use eframe::egui::{Align2, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, WidgetInfo, pos2, vec2};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// The width of the signs beside the line numbers.
@@ -34,32 +35,38 @@ const MOVES: usize = 200_000;
 impl Sections {
     /// Moves the sections with several changes, each made to the text after the one before.
     pub fn follow_all(&mut self, changes: &[Change]) {
-        if changes.len() * (self.all.len() + self.collapsed.len()) <= MOVES {
-            for change in changes {
-                self.follow(*change);
+        let Some(whole) = changes.iter().copied().reduce(joined) else {
+            return;
+        };
+        let steps = |sections: &[Section]| {
+            if changes.len() * sections.len() <= MOVES {
+                changes.to_vec()
+            } else {
+                vec![whole]
             }
-        } else if let Some(whole) = changes.iter().copied().reduce(joined) {
-            // The sections between the changes are back after the next check.
-            self.follow(whole);
+        };
+        // The sections between the changes are back after the next check.
+        for change in steps(&self.all) {
+            move_all(&mut self.all, change);
+        }
+        for change in steps(&self.collapsed) {
+            self.move_collapsed(change);
         }
     }
 
     /// Moves the sections with a change of the text. A change inside a collapsed one expands it;
     /// true when that happened.
     pub fn follow(&mut self, change: Change) -> bool {
+        move_all(&mut self.all, change);
+        self.move_collapsed(change)
+    }
+
+    fn move_collapsed(&mut self, change: Change) -> bool {
         let end = change.start + change.removed;
         let before = self.collapsed.len();
         let changes = |hidden: &Range<usize>| change.start < hidden.end && end >= hidden.start;
         self.collapsed.retain(|section| !changes(&section.hidden));
-        // Without the line end before or in the last hidden line, it no longer hides whole lines.
-        let taken = |at: usize| change.start < at && at <= end;
-        self.all.retain(|s| !(taken(s.hidden.start) || taken(s.hidden.end)));
-        for section in self.all.iter_mut().chain(&mut self.collapsed) {
-            // What is typed right before the head stays before it.
-            let before = change.removed == 0 && change.start == section.head;
-            section.head = change.moved(section.head) + if before { change.inserted } else { 0 };
-            section.hidden = change.moved(section.hidden.start)..change.moved(section.hidden.end);
-        }
+        move_all(&mut self.collapsed, change);
         before != self.collapsed.len()
     }
 
@@ -108,6 +115,20 @@ impl Sections {
     }
 }
 
+/// Moves sections with a change of the text.
+fn move_all(sections: &mut Vec<Section>, change: Change) {
+    // Without the line end before or in the last hidden line, a section no longer hides whole lines.
+    let end = change.start + change.removed;
+    let taken = |at: usize| change.start < at && at <= end;
+    sections.retain(|s| !(taken(s.hidden.start) || taken(s.hidden.end)));
+    for section in sections {
+        // What is typed right before the head stays before it.
+        let before = change.removed == 0 && change.start == section.head;
+        section.head = change.moved(section.head) + if before { change.inserted } else { 0 };
+        section.hidden = change.moved(section.hidden.start)..change.moved(section.hidden.end);
+    }
+}
+
 /// One change that spans both, of which `next` came after `first`.
 fn joined(first: Change, next: Change) -> Change {
     let start = first.start.min(next.start);
@@ -120,28 +141,19 @@ fn joined(first: Change, next: Change) -> Change {
 }
 
 impl View {
-    /// Says where the sections are, in ascending order of their heads. Collapsed ones that are
-    /// still there stay collapsed.
-    pub fn set_sections(&mut self, sections: Vec<Section>) {
-        let old = std::mem::take(&mut self.sections.collapsed);
-        let had_collapsed = !old.is_empty();
-        let mut old = old.into_iter().map(|section| section.head).peekable();
-        self.sections.collapsed = sections
-            .iter()
-            .filter(|section| {
-                while old.next_if(|head| *head < section.head).is_some() {}
-                old.next_if_eq(&section.head).is_some()
-            })
-            .cloned()
-            .collect();
-        self.sections.all = sections;
-        if had_collapsed {
-            self.hide();
+    /// Says where the sections are, in ascending order of their heads. What is collapsed stays
+    /// so, also when it is not among them: while a comment is typed, everything after it is no
+    /// section for a moment.
+    pub fn set_sections(&mut self, mut sections: Vec<Section>) {
+        let collapsed = &self.sections.collapsed;
+        if !collapsed.is_empty() {
+            // Two that start on the same line hide lines from the same place.
+            let starts: HashSet<usize> = collapsed.iter().map(|section| section.hidden.start).collect();
+            sections.retain(|section| !starts.contains(&section.hidden.start));
+            sections.extend_from_slice(collapsed);
+            sections.sort_by_key(|section| section.head);
         }
-    }
-
-    pub fn has_collapsed(&self) -> bool {
-        !self.sections.collapsed.is_empty()
+        self.sections.all = sections;
     }
 
     pub fn has_sections(&self) -> bool {

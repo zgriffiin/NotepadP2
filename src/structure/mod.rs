@@ -62,6 +62,17 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// Reports a no-break space, which is no space here and which nobody can see. Text that was
+    /// copied from a web page or a document often has them.
+    fn check_no_break(&mut self, range: Range<usize>) {
+        if let Some(at) = self.text[range.clone()].find('\u{a0}') {
+            let start = range.start + at;
+            self.report(start..start + '\u{a0}'.len_utf8(), |line| {
+                format!("Line {line} has a no-break space. Replace it with an ordinary space.")
+            });
+        }
+    }
+
     fn finish(self, ends: Vec<End>, sections: bool) -> Structure {
         let mut structure = Structure {
             ends,

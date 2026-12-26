@@ -210,6 +210,9 @@ impl Grammar {
 
     fn check_value(&self, reading: &mut Reading<'_>, part: &Part) {
         let range = part.range.clone();
+        if part.kind == Kind::Word {
+            reading.check_no_break(range.clone());
+        }
         match self.expect {
             Expect::More => {
                 return reading.report(self.before.clone(), |line| {

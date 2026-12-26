@@ -4,6 +4,7 @@ mod common;
 
 use common::open;
 use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
 use notepadp2::view::Layer;
 
 /// XML with an error: the text, what the app says, and what it marks.
@@ -12,6 +13,16 @@ const XML: &[(&str, &str, &str)] = &[
         "<a>\n<Status>\n</a>",
         "The tag <Status> on line 2 is never closed.",
         "<Status",
+    ),
+    (
+        "<a\u{a0}b=\"1\"/>",
+        "Line 1 has a no-break space. Replace it with an ordinary space.",
+        "\u{a0}",
+    ),
+    (
+        "<a/>\n\u{a0}",
+        "Line 2 has a no-break space. Replace it with an ordinary space.",
+        "\u{a0}",
     ),
     ("<a>\n<b></b>", "The tag <a> on line 1 is never closed.", "<a"),
     (
@@ -127,8 +138,8 @@ const JSON: &[(&str, &str, &str)] = &[
     ),
     (
         "[1,\u{a0}2]",
-        "\u{a0}2 on line 1 is not a value. Text needs double quotes around it.",
-        "\u{a0}2",
+        "Line 1 has a no-break space. Replace it with an ordinary space.",
+        "\u{a0}",
     ),
     (
         "[True]",
@@ -231,6 +242,29 @@ fn the_error_is_reached_where_it_moved_to() {
     app.press(Key::F8);
     app.type_text("|");
     assert_eq!(app.text(), "<a>0123456789\n|<b>\n</a>");
+}
+
+#[test]
+fn what_the_app_says_leaves_the_text_and_its_buttons_in_view() {
+    // The error is on the last line in view, where the note about it is.
+    let mut app = open(
+        "low.xml",
+        &format!("<a>\n{}<b x=1/>\n{}</a>", "<c/>\n".repeat(34), "<c/>\n".repeat(50)),
+    );
+    app.press(Key::F8);
+    let shown = app.shown();
+    let below = shown.split("<b x=1/>").nth(1).expect("the error is in view");
+    assert!(below.lines().count() > 3, "{shown}");
+
+    let rows = "<Row><Number>BLD-2026-0042</Number></Row>".repeat(100);
+    let mut app = open("export.xml", &format!("<Rows>{rows}</Rows>"));
+    let window = egui::vec2(480.0, 500.0);
+    app.harness.set_size(window);
+    app.settle();
+    for button in ["Format", "Dismiss"] {
+        let rect = app.harness.get_by_label(button).rect();
+        assert!(rect.left() > 0.0 && rect.right() < window.x, "{button}: {rect}");
+    }
 }
 
 #[test]

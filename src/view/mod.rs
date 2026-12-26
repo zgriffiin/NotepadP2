@@ -228,7 +228,7 @@ impl View {
         self.wheel(cx, &response);
         self.scroll_bar(cx, bar, &p);
         if std::mem::take(&mut self.reveal) {
-            self.scroll_to_caret(cx);
+            self.scroll_to_caret(cx, options.foot);
         }
         self.settle(cx, options.foot);
         self.place(cx);
