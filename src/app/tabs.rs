@@ -2,6 +2,7 @@
 
 use super::App;
 use super::outside::Outside;
+use super::structure::Checked;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
 use crate::files::Stamp;
@@ -26,6 +27,8 @@ pub struct Tab {
     pub disk: Option<Stamp>,
     pub outside: Outside,
     pub pinned: bool,
+    /// What is known about the structure of the text.
+    pub(super) checked: Checked,
 }
 
 impl Tab {
@@ -40,6 +43,7 @@ impl Tab {
             disk: None,
             outside: Outside::default(),
             pinned: false,
+            checked: Checked::default(),
         }
     }
 
@@ -55,6 +59,7 @@ impl Tab {
     pub fn set_kind(&mut self, kind: Kind) {
         self.kind = kind;
         self.view.present(kind.presenter());
+        self.forget_structure();
     }
 
     /// The file name, or the first line with text of a note.

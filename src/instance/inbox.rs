@@ -7,6 +7,11 @@
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+/// A window that got something this shortly before it was closed stays open: the user closed it
+/// before the file showed.
+const JUST_NOW: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Shared {
@@ -17,6 +22,8 @@ struct Shared {
 #[derive(Default)]
 struct Waiting {
     paths: Vec<PathBuf>,
+    /// When the last start of NotepadP2 was taken, with files or without.
+    arrived: Option<Instant>,
     closed: bool,
 }
 
@@ -47,6 +54,7 @@ impl Postbox {
             return false;
         }
         waiting.paths.extend(paths);
+        waiting.arrived = Some(Instant::now());
         drop(waiting);
         // Before the window exists there is nothing to wake; its first frame takes the paths.
         if let Some(ctx) = self.0.wake.get() {
@@ -70,11 +78,12 @@ impl Inbox {
         std::mem::take(&mut waiting.paths)
     }
 
-    /// Takes no more files, because the window closes. False when files wait to be opened; the
-    /// window then has to stay.
+    /// Takes no more files, because the window closes. False when files wait to be opened, or
+    /// something arrived just now; the window then has to stay.
     pub fn close(&self) -> bool {
         let mut waiting = self.0.waiting();
-        waiting.closed = waiting.paths.is_empty();
+        let just_now = waiting.arrived.is_some_and(|at| at.elapsed() < JUST_NOW);
+        waiting.closed = waiting.paths.is_empty() && !just_now;
         waiting.closed
     }
 }

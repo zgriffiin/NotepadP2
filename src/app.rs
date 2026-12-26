@@ -6,6 +6,7 @@ pub mod files;
 pub mod look;
 pub mod outside;
 pub mod recent;
+pub mod structure;
 pub mod tabs;
 pub mod text;
 
@@ -44,6 +45,7 @@ pub struct App {
     /// Files that another NotepadP2 sent to this window.
     inbox: Option<Inbox>,
     pub(crate) questions: VecDeque<Question>,
+    pub(crate) structure: structure::Work,
     pub(crate) front: Option<Front>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) window: WindowPlace,
@@ -55,7 +57,7 @@ pub struct App {
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
     next_tab: u64,
-    later: Vec<Later>,
+    pub(crate) later: Vec<Later>,
 }
 
 /// What is open in front of the text. There is one at a time.
@@ -66,12 +68,23 @@ pub(crate) enum Front {
     Settings(bool),
 }
 
+impl Message {
+    /// True for one that stays long enough to be in the way.
+    pub(crate) fn can_dismiss(&self) -> bool {
+        self.is_problem || self.about.is_some()
+    }
+}
+
 /// A line of text over the foot of the window.
 pub struct Message {
     pub text: String,
     pub is_problem: bool,
     /// When it goes away, in the time of the UI. A problem stays until it is dismissed.
     pub until: Option<f64>,
+    /// A button beside the text, and what it does.
+    pub action: Option<(&'static str, Later)>,
+    /// The tab it is about and the version of its text. The message goes away with either.
+    pub about: Option<(u64, u64)>,
 }
 
 impl App {
@@ -90,6 +103,7 @@ impl App {
             files: files_work,
             inbox: None,
             questions: VecDeque::new(),
+            structure: structure::Work::default(),
             front: None,
             menu: None,
             window: WindowPlace::default(),
@@ -159,6 +173,8 @@ impl App {
             text: text.into(),
             is_problem,
             until: None,
+            action: None,
+            about: None,
         });
     }
 

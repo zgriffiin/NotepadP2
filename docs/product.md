@@ -50,7 +50,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 ### XML, JSON and other structured text
 
 - Colors for XML and HTML, JSON, SQL, YAML, settings files, logs (levels and times) and program code, in both themes. Colors never delay typing or scrolling.
-- "Format" lays out XML or JSON with indentation, as one undo step; "Make compact" does the reverse. Formatting never changes what the data means: text with spaces in it, CDATA, comments and declarations stay as they are.
+- "Format" lays out XML or JSON with indentation, as one undo step; "Make compact" does the reverse. Formatting never changes what the data means: text with spaces in it, CDATA, comments and declarations stay as they are. HTML is not laid out, because spaces between its tags show on the page.
 - When XML or JSON has an error, the app marks the place and says in plain words what is wrong and on which line. A command goes there.
 - Sections (XML elements, JSON objects and lists) collapse and expand, from the line numbers and with commands.
 - The matching start or end tag, or bracket, is marked at the caret.
