@@ -179,15 +179,11 @@ impl App {
     pub(super) fn replace_version(&mut self, id: u64, state: u64, loaded: Loaded, edits: Vec<Edit>) {
         // After typing in the meantime the edits do not fit, and the question is still there.
         let tab = self.tabs.iter_mut().find(|t| t.id == id && t.doc.state() == state);
-        let Some(tab) = tab else { return };
-        let Some(Differs::Changed(new)) = &tab.outside.news else {
-            return;
-        };
-        if new.stamp == loaded.stamp {
-            return tab.follow(edits, loaded);
+        if let Some(tab) = tab.filter(|t| matches!(t.outside.news, Some(Differs::Changed(_)))) {
+            // When an even newer version came meanwhile, the next look brings the tab from this
+            // one to that.
+            tab.follow(edits, loaded);
         }
-        // An even newer version came since the user chose to load it.
-        self.load_new_version(id);
     }
 
     fn keep_my_version(&mut self) {
