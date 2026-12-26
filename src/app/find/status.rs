@@ -98,7 +98,14 @@ impl App {
         } else {
             format!("becomes “{}”", short(with))
         };
-        format!("Every match of “{}”{any_case} {becomes}.", short(&query.text))
+        let left = match self.replaceable().2 {
+            0 => String::new(),
+            left => format!(
+                " Matches in {} are not replaced.",
+                count(left, "read-only tab", "read-only tabs")
+            ),
+        };
+        format!("Every match of “{}”{any_case} {becomes}.{left}", short(&query.text))
     }
 }
 

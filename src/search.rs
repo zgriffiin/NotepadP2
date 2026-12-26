@@ -130,12 +130,14 @@ pub fn find(text: &Rope, query: &Query, centre: usize, stop: &AtomicBool) -> Res
     let matcher = query.matcher()?;
     let text = text.to_string();
     let mut chars = Chars::new(&text);
-    let mut matches = matcher.find_iter(&text).take_while(|_| goes_on(stop));
+    let mut last = 0;
+    let matches = matcher.find_iter(&text).take_while(|_| goes_on(stop));
+    let mut matches = matches.filter_map(|found| whole(&text, found.range(), &mut last));
     let mut before = VecDeque::new();
     let mut after = Vec::new();
     let mut first = 0;
     for found in matches.by_ref() {
-        let range = chars.range(&found.range());
+        let range = chars.range(&found);
         if range.start >= centre {
             after.push(range);
             if after.len() >= KEPT / 2 {
@@ -153,6 +155,24 @@ pub fn find(text: &Rope, query: &Query, centre: usize, stop: &AtomicBool) -> Res
     kept.append(&mut after);
     let total = first + kept.len() + matches.count();
     Ok(Found { total, first, kept })
+}
+
+/// The range of a match with whole line ends. One of two characters, "\r\n", which a text with
+/// several kinds of line ends has, counts as one, as it does for the caret. `None` for a match
+/// that is in the same line end as the one before, which ended at `last`.
+fn whole(text: &str, found: Range<usize>, last: &mut usize) -> Option<Range<usize>> {
+    let bytes = text.as_bytes();
+    let inside = |at: usize| at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n');
+    if found.is_empty() && inside(found.start) {
+        return None;
+    }
+    let start = found.start - usize::from(inside(found.start));
+    let end = found.end + usize::from(inside(found.end));
+    if start < *last {
+        return None;
+    }
+    *last = end;
+    Some(start..end)
 }
 
 fn goes_on(stop: &AtomicBool) -> bool {
@@ -174,13 +194,15 @@ pub fn list(text: &Rope, query: &Query, stop: &AtomicBool) -> Result<(usize, Vec
     let matcher = query.matcher()?;
     let string = text.to_string();
     let mut chars = Chars::new(&string);
-    let mut matches = matcher.find_iter(&string).take_while(|_| goes_on(stop));
+    let mut last = 0;
+    let matches = matcher.find_iter(&string).take_while(|_| goes_on(stop));
+    let mut matches = matches.filter_map(|found| whole(&string, found.range(), &mut last));
     let hits: Vec<Hit> = matches
         .by_ref()
         .take(LISTED)
         .map(|found| {
-            let range = chars.range(&found.range());
-            let (shown, mark) = line_around(&string, &found.range());
+            let range = chars.range(&found);
+            let (shown, mark) = line_around(&string, &found);
             Hit {
                 line: text.char_to_line(range.start) + 1,
                 range,
@@ -287,9 +309,9 @@ pub fn replace(text: &Rope, query: &Query, with: &str, only: Option<usize>) -> R
         (None, [Part::Text(same)]) => matcher.find_iter(&text).map(|m| (m.range(), same.clone())).collect(),
         (None, _) => matcher.captures_iter(&text).map(filled).collect(),
     };
-    let mut chars = Chars::new(&text);
+    let (mut chars, mut last) = (Chars::new(&text), 0);
     Ok(changes
         .into_iter()
-        .map(|(bytes, text)| Edit::new(chars.range(&bytes), text))
+        .filter_map(|(bytes, with)| Some(Edit::new(chars.range(&whole(&text, bytes, &mut last)?), with)))
         .collect())
 }

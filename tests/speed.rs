@@ -141,10 +141,16 @@ fn measure() {
     let mut app = common::start();
     time("open", &mut || {
         app.app_mut().open(vec![path.clone().into()]);
-        while app.app().is_busy() {
+        let mut longest = std::time::Duration::ZERO;
+        let mut shown = false;
+        while !shown {
+            shown = !app.app().is_busy();
+            let start = std::time::Instant::now();
             app.harness.step();
+            longest = longest.max(start.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        app.harness.step();
+        println!("the longest frame meanwhile: {:.1} ms", longest.as_secs_f64() * 1000.0);
     });
     time("go to the end", &mut || {
         app.harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::End);
@@ -232,4 +238,13 @@ fn slowest_until(app: &mut common::TestApp, what: &str, done: &dyn Fn(&common::T
         last = !done(app);
     }
     println!("{what}: {:?}, slowest frame {slowest:?}", start.elapsed());
+}
+
+#[test]
+fn a_window_without_anything_to_do_draws_no_frames() {
+    let mut app = start_with(vec![file("plan.txt", "one\ntwo\n")]);
+    app.type_text("x");
+    app.settle();
+    // Fails when each frame asks for another one.
+    app.harness.run();
 }

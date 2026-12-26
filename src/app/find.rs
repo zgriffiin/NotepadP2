@@ -309,10 +309,11 @@ impl App {
     /// Takes in results, starts the search that is needed, and does what was asked. Called in
     /// every frame.
     pub(crate) fn find_work(&mut self, ctx: &egui::Context) {
-        let asking = matches!(self.front, Some(Front::Replace(..)));
-        if std::mem::replace(&mut self.find.asking, asking) && self.front.is_none() {
+        let is_open = matches!(self.front, Some(Front::Replace(..)));
+        if self.find.asking && !is_open && (self.front.is_some() || !self.dialog_open()) {
             // The keyboard goes back to where the user was before the question.
-            self.find.focus = true;
+            self.find.asking = false;
+            self.find.focus = self.front.is_none();
         }
         if self.find.tab != self.tab().id {
             // The user went to another tab, for which nothing was asked, and works there now.
@@ -342,7 +343,7 @@ impl App {
         self.search(ctx);
         if matches!(self.front, Some(Front::Replace(..))) && self.list_is_fresh() {
             // A text may change behind the question, as when a file finishes opening.
-            let (matches, tabs) = self.find.totals();
+            let (matches, tabs, _) = self.replaceable();
             self.front = (matches > 0).then_some(Front::Replace(matches, tabs));
         }
         self.mark_current();
@@ -360,6 +361,9 @@ impl App {
                 self.search_here(ctx);
             } else if self.find.open && self.find.all && !self.list_is_fresh() {
                 self.search_tabs(ctx);
+            } else if !self.questions.is_empty() {
+                // One question at a time, and nothing changes behind it.
+                break;
             } else if let Some(ask) = self.find.asks.pop_front() {
                 self.answer(ctx, ask);
             } else {
@@ -451,17 +455,10 @@ impl App {
         match ask {
             Ask::Replace if self.current().is_some() => self.start_replace(ctx, ask),
             Ask::Replace => self.answer(ctx, Ask::Next),
-            Ask::ReplaceAll if self.find.all => {
-                let (matches, tabs) = self.find.totals();
-                if matches > 0 {
-                    self.front = Some(Front::Replace(matches, tabs));
-                    self.find.asking = true;
-                    drop_focus(ctx);
-                }
-            }
+            Ask::ReplaceAll if self.find.all => self.ask_to_replace(ctx),
             // The texts changed since the user agreed, so they are asked again.
-            Ask::ReplaceInTabs(matches, tabs) if self.find.totals() != (matches, tabs) => {
-                self.answer(ctx, Ask::ReplaceAll);
+            Ask::ReplaceInTabs(matches, tabs) if self.replaceable().0 != matches || self.replaceable().1 != tabs => {
+                self.ask_to_replace(ctx)
             }
             Ask::ReplaceAll | Ask::ReplaceInTabs(..) => self.start_replace(ctx, ask),
             Ask::Next | Ask::Previous if self.find.open && self.find.all => self.go_in_tabs(ask),

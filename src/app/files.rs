@@ -1,23 +1,65 @@
 //! Opening and saving files. The disk work is done on threads, and their results are taken in
 //! at the start of a frame.
 
-use super::App;
-use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
-use crate::files::{self, Loaded};
+use super::{App, Tab};
+use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, key};
+use crate::diff;
+use crate::doc::{Document, Edit};
+use crate::encoding::{Encoding, Format};
+use crate::files::{self, Expect, Loaded, News, NotSaved, Opened, Stamp};
 use crate::fsutil::same_path;
+use crate::ui_ask::{Choice, Question};
+use crate::view::View;
 use eframe::egui::{self, Key};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-enum Done {
-    Opened(PathBuf, Result<Loaded, String>),
-    /// A save of the tab, of the state its text was in.
-    Saved {
+/// What a thread found out or finished.
+pub(super) enum Done {
+    Opened(PathBuf, Result<Box<Opened>, NotOpened>),
+    Saved(Saved),
+    /// The file of the tab is not as the tab last saw it.
+    Moved(u64),
+    /// The look with this number at the file of the tab, whose text had this state.
+    News {
+        tab: u64,
+        look: u64,
+        state: u64,
+        news: News,
+    },
+    /// The edits that turn this state of the text into the version on disk.
+    Replacement {
         tab: u64,
         state: u64,
-        path: PathBuf,
-        result: Result<(), String>,
+        loaded: Box<Loaded>,
+        edits: Vec<Edit>,
     },
+}
+
+/// Why a file did not open, and whether it is no longer there.
+pub(super) struct NotOpened {
+    why: String,
+    gone: bool,
+}
+
+/// A save of the tab, of the state its text was in.
+pub(super) struct Saved {
+    tab: u64,
+    state: u64,
+    path: PathBuf,
+    /// The user chose the place in a dialog.
+    chosen: bool,
+    result: Result<Loaded, NotSaved>,
+}
+
+/// What to do after a save of a tab, asked for while it runs.
+enum Next {
+    Nothing,
+    /// Save once more, to the same file.
+    Again,
+    /// Save to a place that the user chose.
+    To(PathBuf),
 }
 
 /// The dialogs that ask for files. Tests put their own in place.
@@ -27,13 +69,30 @@ pub struct Dialogs {
     pub save: fn(&str) -> Option<PathBuf>,
 }
 
+/// Brings results of threads to the window.
+#[derive(Clone)]
+pub(super) struct Reply {
+    done: Sender<Done>,
+    ctx: egui::Context,
+}
+
+impl Reply {
+    pub fn send(&self, done: Done) {
+        let _ = self.done.send(done);
+        self.ctx.request_repaint();
+    }
+}
+
 pub struct Files {
     pub dialogs: Dialogs,
-    done: Sender<Done>,
+    pub(super) reply: Reply,
     results: Receiver<Done>,
-    /// How many threads are at work.
-    busy: usize,
-    ctx: egui::Context,
+    /// The files that are being read.
+    opening: Vec<PathBuf>,
+    /// The tabs that are being saved, one save at a time, so the last one is what the file holds.
+    saving: HashMap<u64, Next>,
+    /// How many looks at files were started.
+    pub(super) looks: u64,
 }
 
 impl Files {
@@ -44,20 +103,21 @@ impl Files {
                 open: || rfd::FileDialog::new().pick_files().unwrap_or_default(),
                 save: |name| rfd::FileDialog::new().set_file_name(name).save_file(),
             },
-            done,
+            reply: Reply { done, ctx: ctx.clone() },
             results,
-            busy: 0,
-            ctx: ctx.clone(),
+            opening: Vec::new(),
+            saving: HashMap::new(),
+            looks: 0,
         }
     }
 
-    fn start(&mut self, work: impl FnOnce() -> Done + Send + 'static) {
-        self.busy += 1;
-        let (done, ctx) = (self.done.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let _ = done.send(work());
-            ctx.request_repaint();
-        });
+    pub(super) fn is_saving(&self, tab: u64) -> bool {
+        self.saving.contains_key(&tab)
+    }
+
+    pub(super) fn start(&self, work: impl FnOnce(&Reply) + Send + 'static) {
+        let reply = self.reply.clone();
+        std::thread::spawn(move || work(&reply));
     }
 }
 
@@ -65,21 +125,18 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Open file…",
         keys: &[key(CTRL, Key::O)],
-        when: ALWAYS,
         run: |app, _| app.ask_open(),
         ..BASE
     },
     Command {
         name: "Save",
         keys: &[key(CTRL, Key::S)],
-        when: ALWAYS,
         run: |app, _| app.save(false),
         ..BASE
     },
     Command {
         name: "Save as…",
         keys: &[key(CTRL_SHIFT, Key::S)],
-        when: ALWAYS,
         run: |app, _| app.save(true),
         ..BASE
     },
@@ -91,9 +148,9 @@ impl App {
         self.files.dialogs = dialogs;
     }
 
-    /// True while a file is being read or written.
+    /// True while a file is being opened or saved.
     pub fn is_busy(&self) -> bool {
-        self.files.busy > 0
+        !self.files.opening.is_empty() || !self.files.saving.is_empty()
     }
 
     pub fn ask_open(&mut self) {
@@ -101,18 +158,29 @@ impl App {
         self.open(paths);
     }
 
-    /// Opens files in tabs. A file that is open already comes to the front.
+    /// Opens files in tabs, in this order. A file that is open already comes to the front.
     pub fn open(&mut self, paths: Vec<PathBuf>) {
+        let mut new = Vec::new();
         for path in paths {
             let path = std::path::absolute(&path).unwrap_or(path);
-            let open = |t: &&super::Tab| t.path.as_deref().is_some_and(|p| same_path(p, &path));
+            let open = |t: &&Tab| t.path.as_deref().is_some_and(|p| same_path(p, &path));
             if let Some(id) = self.tabs.iter().find(open).map(|t| t.id) {
                 self.activate(id);
-                continue;
+            } else if !self.files.opening.iter().any(|p| same_path(p, &path)) {
+                self.files.opening.push(path.clone());
+                new.push(path);
             }
-            self.files.start(move || {
-                let result = files::read(&path);
-                Done::Opened(path, result)
+        }
+        if !new.is_empty() {
+            self.files.start(move |reply| {
+                for path in new {
+                    let result = files::open(&path).map(Box::new).map_err(|why| NotOpened {
+                        why,
+                        // Without its folder, the drive may only be away.
+                        gone: matches!(Stamp::read(&path), Ok(None)) && path.parent().is_some_and(Path::exists),
+                    });
+                    reply.send(Done::Opened(path, result));
+                }
             });
         }
     }
@@ -120,56 +188,88 @@ impl App {
     /// Saves the tab in view, to a new place when `ask` or when it is a note.
     pub fn save(&mut self, ask: bool) {
         let tab = self.tab();
-        let path = match &tab.path {
-            Some(path) if !ask => Some(path.clone()),
-            path => {
-                let title = tab.title();
-                let name = if path.is_some() { title } else { file_name(&title) };
-                (self.files.dialogs.save)(&name)
-            }
+        let id = tab.id;
+        if tab.doc.read_only {
+            let text = format!("{} is read-only, so there is nothing to save.", tab.title());
+            return self.tell(text, false);
+        }
+        if let Some(path) = tab.path.clone().filter(|_| !ask) {
+            return self.save_tab(id, path, false);
+        }
+        let title = tab.title();
+        let name = if tab.path.is_some() { title } else { file_name(&title) };
+        if let Some(path) = (self.files.dialogs.save)(&name) {
+            self.save_tab(id, path, true);
+        }
+    }
+
+    /// Saves a tab to `path`. Unless the user chose the place just now, a file there that
+    /// another program changed is not replaced.
+    fn save_tab(&mut self, id: u64, path: PathBuf, chosen: bool) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
         };
-        let Some(path) = path else { return };
-        let (tab, format) = (self.tab(), self.tab().format);
-        let (id, state, text) = (tab.id, tab.doc.state(), tab.doc.text().clone());
-        self.files.start(move || Done::Saved {
-            result: files::write(&path, &text.to_string(), format),
-            tab: id,
-            state,
-            path,
+        if let Some(next) = self.files.saving.get_mut(&id) {
+            if chosen {
+                *next = Next::To(path);
+            } else if matches!(next, Next::Nothing) {
+                *next = Next::Again;
+            }
+            return;
+        }
+        let (state, text, format) = (tab.doc.state(), tab.doc.text().clone(), tab.doc.format);
+        let expect = if chosen {
+            Expect::Anything
+        } else {
+            Expect::This(tab.disk, tab.outside.base.clone())
+        };
+        self.files.saving.insert(id, Next::Nothing);
+        self.files.start(move |reply| {
+            let result = files::save(&path, &text, format, &expect);
+            reply.send(Done::Saved(Saved {
+                tab: id,
+                state,
+                path,
+                chosen,
+                result,
+            }));
         });
     }
 
     /// Takes in what the threads finished.
     pub(crate) fn finish_file_work(&mut self) {
         while let Ok(done) = self.files.results.try_recv() {
-            self.files.busy -= 1;
             match done {
-                Done::Opened(path, Ok(loaded)) => self.opened(path, &loaded),
-                Done::Opened(path, Err(why)) => {
-                    self.tell(format!("Couldn't open {}. {why}", path.display()), true);
-                }
-                Done::Saved {
+                Done::Opened(path, result) => self.opened(path, result),
+                Done::Saved(saved) => self.saved(saved),
+                Done::Moved(tab) => self.look_at(tab),
+                Done::News { tab, look, state, news } => self.take_news(tab, look, state, news),
+                Done::Replacement {
                     tab,
                     state,
-                    path,
-                    result: Ok(()),
-                } => {
-                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) {
-                        tab.doc.mark_saved(state);
-                        tab.set_path(path);
-                    }
-                }
-                Done::Saved {
-                    path, result: Err(why), ..
-                } => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
+                    loaded,
+                    edits,
+                } => self.replace_version(tab, state, *loaded, edits),
             }
         }
     }
 
-    fn opened(&mut self, path: PathBuf, loaded: &Loaded) {
-        let mut tab = self.make_tab(&loaded.text);
-        tab.set_path(path);
-        tab.format = loaded.format;
+    fn opened(&mut self, path: PathBuf, result: Result<Box<Opened>, NotOpened>) {
+        self.files.opening.retain(|p| *p != path);
+        let opened = match result {
+            Ok(opened) => *opened,
+            Err(NotOpened { why, gone }) => {
+                if gone {
+                    self.forget_recent(&path);
+                }
+                return self.tell(format!("Couldn't open {}. {why}", path.display()), true);
+            }
+        };
+        let mut tab = self.make_tab("");
+        tab.doc = Document::from_rope(opened.loaded.base.text.clone());
+        tab.view = View::with(opened.prepared, &tab.doc, tab.kind.presenter());
+        tab.set_path(path.clone());
+        tab.adopt(opened.loaded);
         tab.checked.is_new = true;
         // The empty note the app starts with makes room for the first file.
         if self.tabs.len() == 1 && self.tab().is_blank() {
@@ -177,6 +277,103 @@ impl App {
         }
         self.find.moved_to(tab.id);
         self.add_tab(tab);
+        self.remember_recent(path);
+    }
+
+    fn saved(&mut self, saved: Saved) {
+        let Saved { tab: id, path, .. } = saved;
+        let next = self.files.saving.remove(&id).unwrap_or(Next::Nothing);
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return match (next, saved.result) {
+                (Next::Nothing, Ok(_)) => {}
+                (Next::To(path), _) => self.closed_before_save(&path),
+                _ => self.closed_before_save(&path),
+            };
+        };
+        match saved.result {
+            Ok(loaded) => {
+                tab.doc.mark_saved(saved.state);
+                tab.set_path(path.clone());
+                // Undo during the save may have changed how the text is stored.
+                let format = tab.doc.format;
+                tab.adopt(loaded);
+                tab.doc.format = format;
+                self.remember_recent(path.clone());
+                if matches!(next, Next::Again) {
+                    self.save_tab(id, path, false);
+                }
+            }
+            Err(NotSaved::Failed(why)) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
+            Err(_) if matches!(next, Next::To(..)) => {}
+            Err(NotSaved::Changed) => {
+                if tab.doc.is_modified() {
+                    let text = format!("{} isn't saved yet: choose which version to keep.", tab.title());
+                    self.tell(text, false);
+                }
+                self.look_at(id);
+            }
+            Err(NotSaved::NoSuchCharacter(char)) => self.ask_for_utf8(id, path, saved.chosen, char),
+        }
+        if let Next::To(path) = next {
+            self.save_tab(id, path, true);
+        }
+    }
+
+    /// The tab was closed while its save ran, and not all of it was saved.
+    fn closed_before_save(&mut self, path: &Path) {
+        let text = format!(
+            "{} wasn't saved, and its tab was closed. Use “Reopen closed tab” (Ctrl+Shift+T), then save it again.",
+            path.display()
+        );
+        self.tell(text, true);
+    }
+
+    /// The text has a character that the encoding of the file does not have.
+    fn ask_for_utf8(&mut self, id: u64, path: PathBuf, chosen: bool, char: char) {
+        // A character that does not show is named by its number.
+        let char = if char.is_control()
+            || char.is_whitespace()
+            || matches!(char, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+        {
+            format!("U+{:04X}", u32::from(char))
+        } else {
+            format!("“{char}”")
+        };
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        self.ask(Question {
+            title: format!("Save {name} as UTF-8?"),
+            text: format!(
+                "The file isn't saved yet. Its encoding, Windows-1252, doesn't support the character {char}. \
+                 UTF-8 supports all Unicode characters, but a program that expects Windows-1252 may display accented \
+                 characters incorrectly."
+            ),
+            choices: vec![
+                Choice::new("Save as UTF-8", move |app, _| {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.doc.format = Format {
+                            encoding: Encoding::Utf8,
+                            bom: false,
+                            ..tab.doc.format
+                        };
+                    }
+                    app.save_tab(id, path, chosen);
+                }),
+                Choice::new("Cancel", |_, _| {}),
+            ],
+        });
+    }
+
+    /// Finds the edits that lead to the version on disk, for `replace_version`.
+    pub(super) fn find_replacement(&self, tab: &Tab, loaded: Loaded) {
+        let (id, state, text) = (tab.id, tab.doc.state(), tab.doc.text().clone());
+        self.files.start(move |reply| {
+            reply.send(Done::Replacement {
+                tab: id,
+                state,
+                edits: diff::edits(&text, &loaded.base.text),
+                loaded: Box::new(loaded),
+            });
+        });
     }
 }
 

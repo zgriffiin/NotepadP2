@@ -1,8 +1,8 @@
 //! Replacing what was found. The new texts are made on a thread, because there may be very many
 //! matches in very many tabs.
 
-use super::{Ask, Done, Moment, count};
-use crate::app::App;
+use super::{Ask, Done, Moment, count, drop_focus};
+use crate::app::{App, Front};
 use crate::doc::{Kind, Made, Selection};
 use crate::search;
 use eframe::egui;
@@ -11,10 +11,21 @@ impl App {
     /// Makes the edits for a replace on a thread.
     pub(super) fn start_replace(&mut self, ctx: &egui::Context, ask: Ask) {
         let in_tabs = matches!(ask, Ask::ReplaceInTabs(..));
+        if !in_tabs && self.tab().doc.read_only {
+            let text = format!("{} is read-only, so nothing was replaced", self.tab().title());
+            self.find.outcome = Some((self.moment(), text));
+            return;
+        }
         let texts: Vec<_> = self
             .tabs
             .iter()
-            .filter(|tab| in_tabs || tab.id == self.tab().id)
+            .filter(|tab| {
+                if in_tabs {
+                    !tab.doc.read_only
+                } else {
+                    tab.id == self.tab().id
+                }
+            })
             .map(|tab| ((tab.id, tab.doc.version()), tab.doc.text().clone()))
             .collect();
         let only = (ask == Ask::Replace).then(|| self.tab().doc.selection().range().start);
@@ -28,10 +39,40 @@ impl App {
         });
     }
 
+    /// How many matches in how many tabs a replace in all tabs changes, and how many tabs with
+    /// matches it leaves as they are, because they are read-only.
+    pub(super) fn replaceable(&self) -> (usize, usize, usize) {
+        let is_read_only = |id| self.tabs.iter().any(|tab| tab.id == id && tab.doc.read_only);
+        self.find.listed().fold((0, 0, 0), |(matches, tabs, read_only), found| {
+            if is_read_only(found.tab()) {
+                (matches, tabs, read_only + 1)
+            } else {
+                (matches + found.total, tabs + 1, read_only)
+            }
+        })
+    }
+
+    /// Asks before a replace in all tabs. Without anything to replace it says so.
+    pub(super) fn ask_to_replace(&mut self, ctx: &egui::Context) {
+        let (matches, tabs, read_only) = self.replaceable();
+        if matches > 0 {
+            self.front = Some(Front::Replace(matches, tabs));
+            self.find.asking = true;
+            drop_focus(ctx);
+        } else if read_only > 0 {
+            let text = "All matches are in read-only tabs, so nothing was replaced".into();
+            self.find.outcome = Some((self.moment(), text));
+        }
+    }
+
     /// Puts the edits of a replace into the tabs, in each as one undo step. It is `still_wanted`
     /// as long as the user did not change what to find.
     pub(super) fn make_edits(&mut self, ask: Ask, edits: Vec<(Moment, Made)>, still_wanted: bool) {
-        let is_now = |of: Moment| self.tabs.iter().any(|t| (t.id, t.doc.version()) == of);
+        // A file that was loaded again can be read-only now, also with the same text.
+        let is_now = |of: Moment| {
+            let mut tabs = self.tabs.iter();
+            tabs.any(|t| (t.id, t.doc.version()) == of && !t.doc.read_only)
+        };
         if !edits.iter().all(|(of, _)| is_now(*of)) {
             // A text changed or was closed in the meantime, so the edits do not fit it. Before a
             // replace in all tabs the user is asked again.
@@ -70,7 +111,16 @@ impl App {
         let text = format!("Replaced {}", count(matches, "match", "matches"));
         let text = match ask {
             Ask::Replace => return,
-            Ask::ReplaceInTabs(..) => format!("{text} in {}", count(tabs, "tab", "tabs")),
+            Ask::ReplaceInTabs(..) => {
+                let left = match self.replaceable().2 {
+                    0 => String::new(),
+                    left => format!(
+                        ". Matches in {} were not replaced",
+                        count(left, "read-only tab", "read-only tabs")
+                    ),
+                };
+                format!("{text} in {}{left}", count(tabs, "tab", "tabs"))
+            }
             _ => text,
         };
         // It is said at the text that changed, also when the user went to another one since.

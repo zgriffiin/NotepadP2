@@ -1,10 +1,11 @@
 //! The commands box: type a few letters of what you want to do, and choose it. It lists every
-//! command that can be used now, with its shortcut, and finds open tabs by their name.
+//! command that can be used now, with its shortcut, and finds open tabs and recent files by
+//! their name.
 
 use crate::app::{App, Front};
-use crate::commands::{self, BASE, CTRL_SHIFT, Command, key};
+use crate::commands::{self, BASE, CTRL_SHIFT, Command, Extra, key};
 use crate::theme::{self, Palette};
-use crate::widgets::{Entry, entry, in_front, line};
+use crate::widgets::{Entry, entry, hint_end, in_front, line};
 use eframe::egui::{self, FontId, Frame, Key, Margin, Modifiers, RichText, TextEdit, Ui, WidgetInfo, vec2};
 
 const WIDTH: f32 = 500.0;
@@ -24,11 +25,11 @@ pub const COMMANDS: &[Command] = &[Command {
     ..BASE
 }];
 
-#[derive(Clone, Copy)]
 enum Found {
     Command(&'static Command),
     /// An open tab, by its place.
     Tab(usize),
+    Extra(Extra),
 }
 
 /// How well a name fits what was typed: 0 is best, `None` is not at all. `more` holds other
@@ -68,6 +69,11 @@ fn found(app: &App, typed: &str) -> Vec<Found> {
             tabs.filter_map(|(index, tab)| Some((rank(&typed, &tab.title(), "")?, recent.len(), Found::Tab(index)))),
         );
     }
+    found.extend(commands::extras(app).into_iter().filter_map(|extra| {
+        // Each folder of a path is a word.
+        let rank = rank(&typed, &extra.name, &extra.detail.to_lowercase().replace('\\', " "))?;
+        Some((rank, recent.len(), Found::Extra(extra)))
+    }));
     // The sort keeps the order of what is equal.
     found.sort_by_key(|(rank, used, _)| (*rank, *used));
     found.into_iter().map(|(_, _, found)| found).collect()
@@ -84,6 +90,7 @@ pub fn commands_box(app: &mut App, ctx: &egui::Context, p: &Palette) {
             (command.run)(app, ctx);
         }),
         Some(Found::Tab(index)) => app.active = index,
+        Some(Found::Extra(extra)) => app.later(extra.run),
         None if close => {}
         None => app.front = Some(Front::Commands(state)),
     }
@@ -111,10 +118,10 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
     if field.changed() {
         state.chosen = 0;
     }
-    let all = found(app, &state.typed);
+    let mut all = found(app, &state.typed);
     if all.is_empty() {
         ui.add_space(6.0);
-        ui.label(RichText::new("No command or tab has those words. Try others.").color(p.text_weak));
+        ui.label(RichText::new("No command, tab or recent file has those words. Try others.").color(p.text_weak));
         return None;
     }
     let last = all.len() - 1;
@@ -129,7 +136,7 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
     } else {
         0
     };
-    let mut run = enter.then(|| all[state.chosen]);
+    let mut run = enter.then_some(state.chosen);
     ui.spacing_mut().item_spacing.y = 0.0;
     let height = (ROW * ROWS).min(ui.ctx().content_rect().height() - 140.0);
     egui::ScrollArea::vertical()
@@ -141,7 +148,7 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
                     line(ui, p);
                 }
                 let chosen = index == state.chosen;
-                let response = row(app, ui, *one, chosen, p);
+                let response = row(app, ui, one, chosen, p);
                 if chosen {
                     // A screen reader says the chosen command while the field has the keyboard.
                     let id = response.id.accesskit_id();
@@ -153,11 +160,11 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
                     response.scroll_to_me(None);
                 }
                 if response.clicked() {
-                    run = Some(*one);
+                    run = Some(index);
                 }
             }
         });
-    run
+    run.map(|index| all.swap_remove(index))
 }
 
 fn recently_used(app: &App, all: &[Found]) -> usize {
@@ -168,17 +175,26 @@ fn recently_used(app: &App, all: &[Found]) -> usize {
     all.iter().take_while(is_recent).count()
 }
 
-fn row(app: &App, ui: &mut Ui, found: Found, chosen: bool, p: &Palette) -> egui::Response {
+fn row(app: &App, ui: &mut Ui, found: &Found, chosen: bool, p: &Palette) -> egui::Response {
     let size = vec2(ui.available_width(), ROW);
     match found {
         Found::Command(command) => entry(ui, &Entry::of(app, ui.ctx(), command), chosen, size, p),
         Found::Tab(index) => {
-            let name = app.tabs[index].title();
+            let name = app.tabs[*index].title();
             let label = format!("Go to {name}");
             let shown = Entry {
                 name: &name,
                 label: &label,
                 hint: "Open tab".into(),
+                on: None,
+            };
+            entry(ui, &shown, chosen, size, p)
+        }
+        Found::Extra(extra) => {
+            let shown = Entry {
+                name: &extra.name,
+                label: &format!("{} ({})", extra.name, extra.detail),
+                hint: hint_end(ui, &extra.detail, size.x * 0.4),
                 on: None,
             };
             entry(ui, &shown, chosen, size, p)

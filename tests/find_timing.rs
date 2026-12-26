@@ -6,6 +6,7 @@ mod common;
 use common::{file, note, says, start_with};
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
+use notepadp2::doc::Edit;
 use notepadp2::view::Layer;
 
 /// A search takes a moment. What was asked for one tab, or for one tab only, is not done to
@@ -88,6 +89,38 @@ fn keys_that_come_before_a_replace_is_done_do_no_harm() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         app.settle();
         assert!(!app.sees("Find"), "Escape after {frames} frames");
+    }
+}
+
+/// Another program changes the file. What was found or replaced in the version before is dropped.
+#[test]
+fn a_file_that_is_loaded_again_is_searched_again() {
+    let path = file("log.txt", "red one");
+    let mut app = start_with(vec![path.clone()]);
+    app.ctrl(Key::F);
+    app.type_text("red");
+    says(&mut app, "1 of 1");
+    std::fs::write(&path, "red one, and a red one").unwrap();
+    app.wait("the new version", |app| app.sees("1 of 2") || app.sees("2 matches"));
+
+    let long = "red ".repeat(100_000);
+    let done = long.replace("red", "blue");
+    for frames in 0..5 {
+        let mut app = start_with(vec![file("long.txt", &long)]);
+        app.ctrl(Key::H);
+        app.type_text("red");
+        says(&mut app, "1 of 100,000");
+        app.press(Key::Tab);
+        app.type_text("blue");
+        app.harness.get_by_label("Replace all").click();
+        app.harness.run_steps(frames);
+        // The new version has one more at its start, and comes at this very moment.
+        let doc = &mut app.app_mut().tab_mut().doc;
+        doc.follow_file(vec![Edit::new(0..0, "red ")], doc.format);
+        app.wait("the replace", |app| app.text().ends_with("blue blue "));
+        let text = app.text();
+        let whole = text == format!("blue {done}") || text == format!("red {done}");
+        assert!(whole, "after {frames} frames: {}", &text[..40]);
     }
 }
 

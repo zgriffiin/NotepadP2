@@ -4,18 +4,22 @@
 //! Every change goes through `Document::apply`, so undo, the view and "unsaved changes" always
 //! agree about what happened.
 
+mod made;
+
+use crate::encoding::Format;
+pub use made::Made;
+use made::make;
 use ropey::Rope;
-use ropey::str_utils::char_to_byte_idx;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// Typing that pauses longer than this starts a new undo step.
 const TYPING_PAUSE: Duration = Duration::from_secs(2);
+/// How much text that other programs replaced is kept for undo, in bytes.
+const REPLACED_KEPT: usize = 64 << 20;
 /// How many changes are kept for views to catch up on, besides those of the last step.
 const CHANGES_KEPT: usize = 256;
-/// Past this many edits at once, writing the text anew is faster than one edit after another.
-const MANY_EDITS: usize = 2000;
 
 /// Replaces `range` with `text`.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,8 +50,11 @@ impl Change {
     pub fn moved(&self, at: usize) -> usize {
         if at <= self.start {
             at
+        } else if at < self.start + self.removed {
+            // Inside what was replaced: as far into what came in its place.
+            self.start + (at - self.start).min(self.inserted)
         } else {
-            at.saturating_sub(self.removed).max(self.start) + self.inserted
+            at - self.removed + self.inserted
         }
     }
 
@@ -108,6 +115,14 @@ struct Step {
     state_after: u64,
     kind: Kind,
     at: Instant,
+    /// How the file stored the text before and after, when another program changed that too.
+    formats: Option<(Format, Format)>,
+}
+
+impl Step {
+    fn size(&self) -> usize {
+        self.edits.iter().chain(&self.inverse).map(|e| e.text.len()).sum()
+    }
 }
 
 pub struct Document {
@@ -120,13 +135,21 @@ pub struct Document {
     saved_state: u64,
     version: u64,
     changes: VecDeque<Change>,
+    /// How a save stores the text.
+    pub format: Format,
+    /// The text cannot be edited, because a save could not write it back as it was.
+    pub read_only: bool,
 }
 
 impl Document {
     /// A document whose text counts as saved.
     pub fn new(text: &str) -> Self {
+        Self::from_rope(Rope::from_str(text))
+    }
+
+    pub fn from_rope(text: Rope) -> Self {
         Self {
-            text: Rope::from_str(text),
+            text,
             selection: Selection::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -135,6 +158,8 @@ impl Document {
             saved_state: 0,
             version: 0,
             changes: VecDeque::new(),
+            format: Format::default(),
+            read_only: false,
         }
     }
 
@@ -159,14 +184,22 @@ impl Document {
     }
 
     pub fn select(&mut self, selection: Selection) {
-        let end = self.len();
-        self.selection = Selection::new(selection.anchor.min(end), selection.head.min(end));
+        self.selection = Selection::new(self.stop(selection.anchor), self.stop(selection.head));
         // Text typed after the caret moved is a new undo step.
         if let Some(step) = self.undo.last_mut()
             && step.selection_after != self.selection
         {
             step.kind = Kind::Whole;
         }
+    }
+
+    /// A place for the caret at or before `at`: within the text, and not inside a line end of
+    /// two characters, which a text with several kinds of line ends has.
+    fn stop(&self, at: usize) -> usize {
+        let at = at.min(self.len());
+        let char = |at: usize| self.text.get_char(at);
+        let inside = at > 0 && char(at) == Some('\n') && char(at - 1) == Some('\r');
+        at - usize::from(inside)
     }
 
     pub fn is_modified(&self) -> bool {
@@ -202,6 +235,9 @@ impl Document {
     /// Makes `edits` as one undo step, then selects `after`. The edits are in the positions of
     /// the text before any of them, in ascending order, and do not overlap.
     pub fn apply(&mut self, edits: Vec<Edit>, after: Selection, kind: Kind) {
+        if self.read_only {
+            return;
+        }
         if edits.is_empty() {
             return self.select(after);
         }
@@ -211,6 +247,9 @@ impl Document {
 
     /// As `apply`, for edits that were made in a copy of the text as it is now.
     pub fn put(&mut self, made: Made, after: Selection, kind: Kind) {
+        if self.read_only {
+            return;
+        }
         self.redo.clear();
         let selection_before = self.selection;
         self.text = made.text;
@@ -228,6 +267,7 @@ impl Document {
             state_after: self.state,
             kind,
             at: Instant::now(),
+            formats: None,
         };
         // A saved state keeps its own step, so undo can come back to it.
         let joined = state_before != self.saved_state && self.undo.last_mut().is_some_and(|last| join(last, &step));
@@ -236,28 +276,86 @@ impl Document {
         }
     }
 
+    /// Follows a change that another program made to the file, after which the text counts as
+    /// saved. The same text stays selected, and undo brings the old text back, with the way it
+    /// was stored. Text added at the end of a file without changes here, as to a log, is not a
+    /// step to undo.
+    pub fn follow_file(&mut self, edits: Vec<Edit>, format: Format) {
+        let end = self.len();
+        if let [edit] = edits.as_slice()
+            && edit.range == (end..end)
+            && format == self.format
+            && !self.is_modified()
+        {
+            self.replace(&edits);
+        } else if !edits.is_empty() {
+            let mut after = self.selection;
+            for edit in edits.iter().rev() {
+                let change = Change {
+                    start: edit.range.start,
+                    removed: edit.range.len(),
+                    inserted: edit.text.chars().count(),
+                };
+                after = Selection::new(change.moved(after.anchor), change.moved(after.head));
+            }
+            let read_only = std::mem::take(&mut self.read_only);
+            self.apply(edits, after, Kind::Whole);
+            self.read_only = read_only;
+            self.select(self.selection);
+            if let Some(step) = self.undo.last_mut() {
+                step.formats = (format != self.format).then_some((self.format, format));
+            }
+            self.forget_old_steps();
+        }
+        if self.read_only {
+            // What could not be read as text must not come back as text that can be saved.
+            self.undo.clear();
+            self.redo.clear();
+        }
+        self.format = format;
+        self.saved_state = self.state;
+    }
+
+    /// A program that writes a large file again and again would use up the memory.
+    fn forget_old_steps(&mut self) {
+        let mut size = 0;
+        let kept = self.undo.iter().rev().take_while(|step| {
+            size += step.size();
+            size <= REPLACED_KEPT
+        });
+        let kept = kept.count().max(1);
+        self.undo.drain(..self.undo.len().saturating_sub(kept));
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.read_only && !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.read_only && !self.redo.is_empty()
     }
 
     pub fn undo(&mut self) {
-        if let Some(step) = self.undo.pop() {
+        if let Some(mut step) = self.undo.pop() {
             self.replace(&step.inverse);
             self.selection = step.selection_before;
             self.state = step.state_before;
+            if let Some((before, after)) = &mut step.formats {
+                // It may have changed since, without a change of the text.
+                *after = std::mem::replace(&mut self.format, *before);
+            }
             self.redo.push(step);
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(step) = self.redo.pop() {
+        if let Some(mut step) = self.redo.pop() {
             self.replace(&step.edits);
             self.selection = step.selection_after;
             self.state = step.state_after;
+            if let Some((before, after)) = &mut step.formats {
+                *before = std::mem::replace(&mut self.format, *after);
+            }
             self.undo.push(step);
         }
     }
@@ -278,100 +376,6 @@ impl Document {
         let too_many = self.changes.len().saturating_sub(CHANGES_KEPT);
         self.changes.drain(..too_many);
     }
-}
-
-/// Edits that are made already, in a copy of the text. A thread can do that for very many.
-pub struct Made {
-    text: Rope,
-    edits: Vec<Edit>,
-    inverse: Vec<Edit>,
-    changes: Vec<Change>,
-}
-
-impl Made {
-    /// The edits are as `Document::apply` wants them.
-    pub fn new(mut text: Rope, edits: Vec<Edit>) -> Self {
-        debug_assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start));
-        let (inverse, changes) = make(&mut text, &edits);
-        Self {
-            text,
-            edits,
-            inverse,
-            changes,
-        }
-    }
-
-    pub fn edits(&self) -> &[Edit] {
-        &self.edits
-    }
-
-    /// Where the position `at` is after the edits.
-    pub fn moved(&self, at: usize) -> usize {
-        match self.edits.partition_point(|e| e.range.end <= at) {
-            0 => at,
-            before => at - self.edits[before - 1].range.end + self.inverse[before - 1].range.end,
-        }
-    }
-}
-
-/// Makes the edits in `text`. Returns the edits that take them back, and the changes for views.
-fn make(text: &mut Rope, edits: &[Edit]) -> (Vec<Edit>, Vec<Change>) {
-    let removed = if edits.len() > MANY_EDITS {
-        write_anew(text, edits)
-    } else {
-        edit_in_place(text, edits)
-    };
-    let mut changes = Vec::with_capacity(edits.len());
-    let mut inverse = Vec::with_capacity(edits.len());
-    let (mut added, mut taken) = (0, 0);
-    for (edit, removed) in edits.iter().zip(removed) {
-        let inserted = edit.text.chars().count();
-        changes.push(Change {
-            start: edit.range.start,
-            removed: edit.range.len(),
-            inserted,
-        });
-        let start = edit.range.start + added - taken;
-        added += inserted;
-        taken += edit.range.len();
-        inverse.push(Edit::new(start..start + inserted, removed));
-    }
-    // The last one counts as first, so each is in the positions of the text it changed.
-    changes.reverse();
-    (inverse, changes)
-}
-
-/// Makes the edits and returns the texts they took away. The last one goes first, so the
-/// positions of the others stay right.
-fn edit_in_place(text: &mut Rope, edits: &[Edit]) -> Vec<String> {
-    let mut removed = Vec::with_capacity(edits.len());
-    for edit in edits.iter().rev() {
-        removed.push(text.slice(edit.range.clone()).to_string());
-        text.remove(edit.range.clone());
-        text.insert(edit.range.start, &edit.text);
-    }
-    removed.reverse();
-    removed
-}
-
-/// As `edit_in_place`, for very many edits.
-fn write_anew(text: &mut Rope, edits: &[Edit]) -> Vec<String> {
-    let old = text.to_string();
-    let mut new = String::with_capacity(old.len());
-    let mut removed = Vec::with_capacity(edits.len());
-    // How far the old text is copied, in bytes and in characters.
-    let (mut byte, mut char) = (0, 0);
-    for edit in edits {
-        let start = byte + char_to_byte_idx(&old[byte..], edit.range.start - char);
-        let end = start + char_to_byte_idx(&old[start..], edit.range.len());
-        new.push_str(&old[byte..start]);
-        new.push_str(&edit.text);
-        removed.push(old[start..end].to_owned());
-        (byte, char) = (end, edit.range.end);
-    }
-    new.push_str(&old[byte..]);
-    *text = Rope::from_str(&new);
-    removed
 }
 
 /// Adds `step` to `last` when both are the same run of typing or deleting.

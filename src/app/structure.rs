@@ -166,6 +166,7 @@ fn can_lay_out(app: &App) -> bool {
 /// The kind of data to lay out. A note or a plain text file can hold XML or JSON too.
 fn data_kind(tab: &Tab) -> Option<Kind> {
     match tab.kind {
+        _ if tab.doc.read_only => None,
         Kind::Xml | Kind::Json | Kind::JsonWithComments => Some(tab.kind),
         Kind::Plain => structure::guess(tab.doc.text()),
         _ => None,

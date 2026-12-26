@@ -133,18 +133,79 @@ fn what_matches() {
     }
 }
 
+/// A line end of two characters counts as one: no half of it is replaced or left behind.
 #[test]
 fn a_file_with_both_kinds_of_line_ends_keeps_them() {
-    let mut app = start_with(vec![file("mixed.txt", "one\r\ntwo\nthree\r\n")]);
+    for (find, with, last, result) in [
+        ("e$", "E", "2 of 2", "onE\r\ntwo\nthreE\r\n"),
+        ("\\n", "|", "3 of 3", "one|two|three|"),
+        ("\\s", "|", "3 of 3", "one|two|three|"),
+        ("x*$", ";", "4 of 4", "one;\r\ntwo;\nthree;\r\n;"),
+    ] {
+        let mut app = start_with(vec![file("mixed.txt", "one\r\ntwo\nthree\r\n")]);
+        app.ctrl(Key::H);
+        app.type_text(find);
+        app.click("Regular expression");
+        app.wait("a match", |app| app.labels().iter().any(|l| l.starts_with("1 of ")));
+        // The keys come to the last match, and past none.
+        app.press(Key::Enter);
+        app.press_with(Modifiers::SHIFT, Key::Enter);
+        app.press_with(Modifiers::SHIFT, Key::Enter);
+        says(&mut app, last);
+        app.press(Key::Tab);
+        app.type_text(with);
+        app.click("Replace all");
+        app.wait("the replace", |app| {
+            app.labels().iter().any(|l| l.starts_with("Replaced "))
+        });
+        assert_eq!(app.text(), result, "{find}");
+    }
+}
+
+/// A binary or damaged file is searched, but no replace changes it.
+#[test]
+fn read_only_tabs_stay_as_they_are() {
+    let damaged = ["Zürich permit 1\npermit 2\n".as_bytes(), &"\u{4E2D}".as_bytes()[..2]].concat();
+    let path = file("cut-off.log", &damaged);
+    let mut app = start_with(vec![path.clone()]);
+    let before = app.text();
     app.ctrl(Key::H);
-    app.type_text("e$");
-    app.click("Regular expression");
+    app.type_text("permit");
     says(&mut app, "1 of 2");
     app.press(Key::Tab);
-    app.type_text("E");
+    app.type_text("licence");
+    app.press(Key::Enter);
+    says(&mut app, "cut-off.log is read-only, so nothing was replaced");
+    app.press(Key::F3);
+    says(&mut app, "2 of 2");
     app.click("Replace all");
-    says(&mut app, "Replaced 2 matches");
-    assert_eq!(app.text(), "onE\r\ntwo\nthreE\r\n");
+    says(&mut app, "cut-off.log is read-only, so nothing was replaced");
+    app.click("All tabs");
+    says(&mut app, "2 of 2 in 1 tab");
+    app.click("Replace all");
+    says(&mut app, "All matches are in read-only tabs, so nothing was replaced");
+    assert_eq!(app.text(), before);
+    app.press(Key::Escape);
+
+    // Beside a tab that can be changed, the question and the result say what is left.
+    app.ctrl(Key::N);
+    app.type_text("permit 3");
+    app.ctrl_shift(Key::H);
+    says(&mut app, "3 matches in 2 tabs");
+    app.click("Replace all");
+    says(&mut app, "Replace 1 match in 1 tab?");
+    let what = "Every match of \u{201C}permit\u{201D}, in capital or small letters, becomes \u{201C}licence\u{201D}.";
+    assert!(app.sees(&format!("{what} Matches in 1 read-only tab are not replaced.")));
+    app.press(Key::Enter);
+    says(
+        &mut app,
+        "Replaced 1 match in 1 tab. Matches in 1 read-only tab were not replaced",
+    );
+    assert_eq!(app.text(), "licence 3");
+    app.click("cut-off.log");
+    assert_eq!(app.text(), before);
+    assert!(!app.app().tab().doc.is_modified());
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
 }
 
 #[test]
