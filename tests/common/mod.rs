@@ -3,6 +3,7 @@
 #![allow(dead_code)] // Each test file uses some of them.
 
 use eframe::CreationContext;
+pub mod data;
 pub mod process;
 
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};

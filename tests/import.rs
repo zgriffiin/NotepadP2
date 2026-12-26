@@ -82,7 +82,8 @@ fn the_tabs_of_notepad_plus_plus_come_over_once() {
     write_session(&notepad, &entries, 6);
 
     let mut app = start_beside(folder(), notepad);
-    let offer = "Import 6 open tabs from Notepad++? You can also do this later from All commands.";
+    let offer = "Import 6 open tabs from Notepad++, with all unsaved text? Notepad++ stays as it is. \
+                 You can also do this later from All commands (Ctrl+Shift+P).";
     assert!(app.sees(offer));
     app.click("Import tabs");
     wait(&mut app);
@@ -97,7 +98,10 @@ fn the_tabs_of_notepad_plus_plus_come_over_once() {
     assert_eq!(app.text(), "👷 é| here");
     app.click("plan.md (unsaved changes)");
     assert_eq!(app.text(), "new and old");
-    let told = format!("Imported 5 tabs from Notepad++. Couldn't open {}.", gone.display());
+    let told = format!(
+        "Imported 5 tabs from Notepad++. Couldn't open {}. It is still in Notepad++.",
+        gone.display()
+    );
     assert!(app.sees(&told), "{:?}", app.labels());
 }
 
@@ -153,6 +157,67 @@ fn text_that_changed_in_notepad_plus_plus_later_is_not_missed() {
     assert_eq!(app.tabs(), ["Left alone, longer", "Also Changed here", "Changed there"]);
     import(&mut app);
     assert_eq!(app.tabs().len(), 3);
+}
+
+#[test]
+fn an_import_into_an_open_file_does_not_let_a_save_replace_a_newer_version() {
+    let notepad = notepad_folder();
+    let path = file("plan.md", "newer");
+    // Notepad++ read the file at another time than that of the version on disk.
+    let stale = "originalFileLastModifTimestamp=\"1\" originalFileLastModifTimestampHigh=\"1\"";
+    let name = path.to_str().unwrap();
+    write_session(
+        &notepad,
+        &[entry(&notepad, name, Some("older\r\nand edited"), stale)],
+        0,
+    );
+    let mut app = start_beside(folder(), notepad);
+    app.app_mut().open(vec![path.clone()]);
+    wait(&mut app);
+    import(&mut app);
+    assert_eq!(app.text(), "older\nand edited");
+    app.ctrl(Key::S);
+    app.wait("the question", |app| app.sees("Keep my version"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "newer");
+    app.click("Keep my version");
+    app.ctrl(Key::S);
+    wait(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "older\r\nand edited");
+}
+
+#[test]
+fn an_import_leaves_a_note_alone_that_became_a_file_here() {
+    static PLACE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PLACE.set(folder().join("list.txt")).unwrap();
+    let notepad = notepad_folder();
+    let write = |text| write_session(&notepad, &[entry(&notepad, "new 1", Some(text), "")], 0);
+    write("Shopping");
+    let mut app = start_beside(folder(), notepad.clone());
+    import(&mut app);
+    app.app_mut().set_dialogs(notepadp2::app::files::Dialogs {
+        open: Vec::new,
+        save: |_| PLACE.get().cloned(),
+    });
+    app.type_text("My ");
+    app.ctrl(Key::S);
+    wait(&mut app);
+    write("Shopping, changed there");
+    import(&mut app);
+    assert_eq!(app.tabs(), ["list.txt", "Shopping, changed there"]);
+    app.click("list.txt");
+    assert_eq!(app.text(), "My Shopping");
+}
+
+#[test]
+fn an_empty_note_of_notepad_plus_plus_can_get_text_later() {
+    let notepad = notepad_folder();
+    let write = |text| write_session(&notepad, &[entry(&notepad, "new 1", Some(text), "")], 0);
+    write("");
+    let mut app = start_beside(folder(), notepad.clone());
+    import(&mut app);
+    write("Text at last");
+    import(&mut app);
+    assert_eq!(app.tabs(), ["Text at last"]);
 }
 
 #[test]

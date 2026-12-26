@@ -3,44 +3,11 @@
 
 mod common;
 
+use common::data::{note, session_file, session_json, start_on, text_file, texts};
 use common::{TestApp, file, folder, start_in};
 use egui::Key;
 use notepadp2::present::Kind;
-use std::path::{Path, PathBuf};
-
-fn start_on(data: &Path) -> TestApp {
-    start_in(Some(data.to_owned()), Vec::new())
-}
-
-fn session_file(data: &Path) -> PathBuf {
-    data.join("session/session.json")
-}
-
-fn session_json(data: &Path) -> serde_json::Value {
-    serde_json::from_slice(&std::fs::read(session_file(data)).unwrap()).unwrap()
-}
-
-/// Types a note in a tab of its own.
-fn note(app: &mut TestApp, text: &str) {
-    if !app.app().tab().is_blank() {
-        app.ctrl(Key::N);
-    }
-    app.paste(text);
-}
-
-/// The files with text in the session folder, by the text in them.
-fn text_file(data: &Path, content: &str) -> PathBuf {
-    texts(data)
-        .into_iter()
-        .find(|path| std::fs::read_to_string(path).is_ok_and(|text| text == content))
-        .unwrap_or_else(|| panic!("no file has {content:?}"))
-}
-
-fn texts(data: &Path) -> Vec<PathBuf> {
-    let files = std::fs::read_dir(data.join("session")).unwrap();
-    let paths = files.map(|f| f.unwrap().path());
-    paths.filter(|p| p.extension().is_some_and(|e| e == "txt")).collect()
-}
+use std::path::Path;
 
 /// Every tab with what it shows, clicking through them.
 fn all_shown(app: &mut TestApp) -> Vec<(String, String)> {
@@ -144,6 +111,7 @@ fn closed_tabs_come_back_for_30_days() {
     app.wait("the file", |app| !app.app().is_busy());
     assert_eq!((app.tabs().len(), app.shown().as_str()), (2, "from the file"));
     app.ctrl_shift(Key::T);
+    app.wait("the text", |app| !app.app().is_busy());
     assert_eq!(app.shown(), "First");
     drop(app);
 
@@ -366,6 +334,7 @@ fn two_windows_do_not_harm_each_other() {
     }
     let mut app = start_on(&data);
     app.ctrl_shift(Key::T);
+    app.wait("the text", |app| !app.app().is_busy());
     assert_eq!(app.shown(), "Closed there");
 }
 
