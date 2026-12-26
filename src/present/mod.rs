@@ -3,16 +3,18 @@
 //! formatted view does with its markers. The document itself never changes for that: the source
 //! map says which character of the document each shown character stands for.
 
+mod colored;
 mod kind;
 mod plain;
 
+pub use colored::Colored;
 pub use kind::Kind;
 pub use plain::Plain;
 
 use crate::doc::{Change, Document};
 use crate::theme::Palette;
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{Align, Color32, FontId, Key, Modifiers, Painter, Rect};
+use eframe::egui::{Align, Color32, Context, FontId, Key, Modifiers, Painter, Rect};
 use std::ops::Range;
 
 /// The sizes and colors to show text with.
@@ -70,6 +72,9 @@ pub struct Shown {
     pub below: f32,
     /// Draws what is behind the text, such as a bullet or a rule, in the rectangle of the piece.
     pub backdrop: Option<Backdrop>,
+    /// Good places to start a row when a text of one part wraps, in shown characters. Without
+    /// them, rows end at spaces and signs.
+    pub breaks: Vec<usize>,
 }
 
 pub type Backdrop = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
@@ -139,6 +144,17 @@ pub trait Presenter {
     /// characters, beyond the changed lines, that now look different.
     fn changed(&mut self, _doc: &Document, _change: Change) -> Option<Range<usize>> {
         None
+    }
+
+    /// Called at the start of each frame, for a presenter that works out how text looks on a
+    /// thread. Returns the characters that now look different.
+    fn poll(&mut self, _doc: &Document, _ctx: &Context) -> Option<Range<usize>> {
+        None
+    }
+
+    /// True to leave room beside the line numbers for the signs that collapse sections.
+    fn sections(&self) -> bool {
+        false
     }
 
     /// True to show line numbers.

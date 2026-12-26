@@ -86,7 +86,7 @@ impl View {
         if let Some(next) = laid.next(from - at.start) {
             return at.start + next;
         }
-        self.index.next(at).map_or(from, |next| next.start)
+        self.index.next_shown(at).map_or(from, |next| next.start)
     }
 
     pub(super) fn char_before(&mut self, cx: Cx<'_>, from: usize) -> usize {
@@ -95,13 +95,28 @@ impl View {
         if let Some(before) = laid.prev(from - at.start) {
             return at.start + before;
         }
-        let Some(before) = self.index.prev(at) else { return 0 };
+        let Some(before) = self.index.prev_shown(at) else {
+            return 0;
+        };
         let ends_line = self.index.piece(before).ends_line;
         let laid = self.laid(cx, before);
         let end = laid.end();
         // A cut inside a long line is not a character to stop at.
         let stop = if ends_line { end } else { laid.prev(end).unwrap_or(end) };
         before.start + stop
+    }
+
+    /// The position `to`, or the nearest one in view on the way there when it is hidden.
+    pub(super) fn out_of_hidden(&self, to: usize, forward: bool) -> usize {
+        let at = self.index.at_char(to);
+        if !self.index.is_hidden(at) {
+            return to;
+        }
+        if forward && let Some(next) = self.index.next_shown(at) {
+            return next.start;
+        }
+        let before = self.index.shown_from(at);
+        before.start + self.index.piece(before).chars - 1
     }
 
     /// The position one row up or down, in the column the caret started from.
@@ -115,7 +130,11 @@ impl View {
         if y > *rows.start() && y < *rows.end() {
             return at.start + laid.hit(pos2(x, y));
         }
-        let beside = if down { self.index.next(at) } else { self.index.prev(at) };
+        let beside = if down {
+            self.index.next_shown(at)
+        } else {
+            self.index.prev_shown(at)
+        };
         let Some(beside) = beside else {
             return if down { cx.doc.len() } else { 0 };
         };

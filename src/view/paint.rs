@@ -1,6 +1,6 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
-use super::{Cx, Layer, Mark, Marks, Placed, View};
+use super::{Cx, Layer, Mark, Marks, Placed, View, sections};
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -12,7 +12,8 @@ impl View {
     pub(super) fn number_width(&self, ui: &Ui, size: f32) -> f32 {
         let digits = self.index.lines().to_string().len().max(3);
         let digit = ui.fonts_mut(|f| f.glyph_width(&number_font(size), '0'));
-        digits as f32 * digit + 14.0
+        let signs = if self.presenter.sections() { sections::SIGN } else { 0.0 };
+        digits as f32 * digit + 14.0 + signs
     }
 
     pub(super) fn paint(&self, cx: Cx<'_>, frame: Rect, p: &Palette, focused: bool) {
@@ -38,7 +39,11 @@ impl View {
                 backdrop(&text, room);
             }
             for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
-                fill(&text, placed, origin, range, mark_color(p, *mark));
+                if *mark == Mark::Problem {
+                    underline(&text, placed, origin, range, p.danger);
+                } else {
+                    fill(&text, placed, origin, range, mark_color(p, *mark));
+                }
             }
             fill(&text, placed, origin, &selection.range(), selected);
             self.line_end_selected(&text, placed, origin, &selection.range(), selected);
@@ -74,6 +79,7 @@ impl View {
     }
 
     fn numbers(&self, cx: Cx<'_>, frame: Rect, p: &Palette) {
+        let signs = if self.presenter.sections() { sections::SIGN } else { 0.0 };
         let caret_line = self.index.at_char(cx.doc.selection().head).line;
         for placed in &self.placed {
             if !self.index.starts_line(placed.at) {
@@ -87,7 +93,7 @@ impl View {
                 p.text_weak
             };
             cx.ui.painter().with_clip_rect(frame).text(
-                pos2(cx.area.left() - 14.0, y),
+                pos2(cx.area.left() - 14.0 - signs, y),
                 Align2::RIGHT_CENTER,
                 placed.at.line + 1,
                 number_font(cx.look.size),
@@ -134,12 +140,7 @@ fn number_font(size: f32) -> FontId {
 
 /// Fills the part of `range` that `placed` shows.
 fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
-    if range.end <= placed.at.start || range.is_empty() {
-        return;
-    }
-    let start = placed.at.start;
-    let inside = range.start.saturating_sub(start)..range.end - start;
-    for rect in placed.laid.rects(&inside) {
+    for rect in rects(placed, range) {
         let rect = rect.translate(origin.to_vec2());
         // Without wrapping, most of a long line is beside the view.
         if painter.clip_rect().intersects(rect) {
@@ -148,11 +149,30 @@ fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Ra
     }
 }
 
+/// Underlines the part of `range` that `placed` shows, which leaves its colors readable.
+fn underline(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
+    for rect in rects(placed, range) {
+        // A hidden character has no width of its own.
+        let line = Rect::from_min_size(rect.left_bottom() - vec2(0.0, 2.0), vec2(rect.width().max(6.0), 2.5));
+        painter.rect_filled(line.translate(origin.to_vec2()), 1.0, color);
+    }
+}
+
+fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
+    if range.end <= placed.at.start || range.is_empty() {
+        return Vec::new();
+    }
+    let start = placed.at.start;
+    placed
+        .laid
+        .rects(&(range.start.saturating_sub(start)..range.end - start))
+}
+
 fn mark_color(p: &Palette, mark: Mark) -> Color32 {
     match mark {
         Mark::Match => p.mark,
         Mark::CurrentMatch => p.mark_current,
         Mark::Pair => p.accent.gamma_multiply(0.22),
-        Mark::Problem => p.danger.gamma_multiply(0.25),
+        Mark::Problem => p.danger,
     }
 }

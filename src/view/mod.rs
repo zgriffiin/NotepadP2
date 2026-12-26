@@ -6,14 +6,18 @@ mod input;
 mod laid;
 mod motion;
 mod paint;
+mod rows;
 mod scroll;
+mod sections;
 
-use crate::doc::{Change, Document};
+use crate::doc::{Change, Document, Selection};
 use crate::present::{Look, Presenter, Source};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
 use laid::Laid;
+pub use sections::Section;
+use sections::Sections;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -61,6 +65,8 @@ pub struct Options {
     pub line_numbers: bool,
     /// True while something else, such as a dialog, has the keyboard.
     pub blocked: bool,
+    /// How much at the foot can be covered, so the last lines scroll out of there.
+    pub foot: f32,
 }
 
 /// The place at the top of the view: a piece, by the position of its first character, and how
@@ -97,6 +103,11 @@ pub struct View {
     reveal: bool,
     /// The marks of each layer, the first drawn first.
     marks: [Marks; LAYERS],
+    sections: Sections,
+    /// Where the signs to collapse sections are on screen.
+    signs: Vec<Rect>,
+    /// The selection that is known to be out of the collapsed sections.
+    shown_selection: Option<Selection>,
     /// True while line numbers show.
     numbered: bool,
     last_input: f64,
@@ -134,6 +145,9 @@ impl View {
             goal_x: None,
             reveal: false,
             marks: Default::default(),
+            sections: Sections::default(),
+            signs: Vec::new(),
+            shown_selection: None,
             numbered: false,
             last_input: 0.0,
             laid_now: 0,
@@ -145,6 +159,8 @@ impl View {
     pub fn present(&mut self, presenter: Box<dyn Presenter>) {
         self.presenter = presenter;
         self.look = None;
+        self.sections.clear();
+        self.hide();
     }
 
     /// Scrolls to the caret in the next frame.
@@ -166,9 +182,9 @@ impl View {
         self.marks[layer as usize] = marks;
     }
 
-    /// How many marks a layer has, for the tests.
-    pub fn marked(&self, layer: Layer) -> usize {
-        self.marks[layer as usize].len()
+    /// What this layer marks now.
+    pub fn marks(&self, layer: Layer) -> &[(Range<usize>, Mark)] {
+        &self.marks[layer as usize]
     }
 
     fn move_marks(&mut self, changes: &[Change]) {
@@ -202,6 +218,9 @@ impl View {
         self.numbered = options.line_numbers && self.presenter.line_numbers();
         let (area, look) = self.areas(ui, &p, frame, options);
         self.follow(doc);
+        if let Some(range) = self.presenter.poll(doc, ui.ctx()) {
+            self.index.forget(range.start, range.end);
+        }
         self.apply_look(ui, look.clone());
 
         let id = ui.make_persistent_id("text-area");
@@ -212,6 +231,7 @@ impl View {
             self.keys(ui, doc, &look, area, id);
         }
         self.follow(doc);
+        self.show_selection(doc);
         if before != (doc.version(), doc.selection()) {
             self.last_input = ui.input(|i| i.time);
         }
@@ -225,11 +245,16 @@ impl View {
         self.wheel(cx, &response);
         self.scroll_bar(cx, bar, &p);
         if std::mem::take(&mut self.reveal) {
-            self.scroll_to_caret(cx);
+            self.scroll_to_caret(cx, options.foot);
         }
-        self.settle(cx);
+        self.settle(cx, options.foot);
         self.place(cx);
         self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
+        let clicked = self.section_signs(cx, frame, &p);
+        if clicked.is_some() {
+            ui.ctx().request_repaint();
+        }
+        self.section_clicked(doc, clicked);
         self.tidy();
         self.describe(ui, doc, &response);
         response.on_hover_cursor(egui::CursorIcon::Text)
@@ -241,6 +266,9 @@ impl View {
         area.min.y += TOP;
         if self.numbered {
             area.min.x += self.number_width(ui, options.size);
+        } else if self.presenter.sections() {
+            // The signs that collapse sections stay without the numbers.
+            area.min.x += sections::SIGN;
         }
         if let Some(column) = self.presenter.column(options.size) {
             let spare = (area.width() - column).max(0.0) / 2.0;
@@ -266,6 +294,20 @@ impl View {
         }
         let changes: Option<Vec<_>> = doc.changes_since(self.version).map(|c| c.copied().collect());
         self.version = doc.version();
+        // A change opens the section it is in, and between several changes the new part of the
+        // index hides nothing yet.
+        let collapsed = self.sections.has_collapsed();
+        let hide_again = match changes.as_deref() {
+            Some([change]) => self.sections.follow(*change),
+            Some(changes) => {
+                self.sections.follow_all(changes);
+                collapsed
+            }
+            None => {
+                self.sections.clear();
+                collapsed
+            }
+        };
         let changes = changes.unwrap_or_default();
         self.move_marks(&changes);
         self.anchor.start = changes.iter().fold(self.anchor.start, |at, c| c.moved(at));
@@ -278,6 +320,9 @@ impl View {
                 }
             }
             None => self.index = Index::new(doc.text(), self.index.estimate()),
+        }
+        if hide_again {
+            self.hide();
         }
     }
 
@@ -336,7 +381,7 @@ impl View {
             let height = laid.height;
             self.placed.push(Placed { at, y, laid });
             y += height;
-            next = self.index.next(at);
+            next = self.index.next_shown(at);
         }
     }
 

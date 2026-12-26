@@ -170,6 +170,7 @@ impl App {
         let mut tab = self.make_tab(&loaded.text);
         tab.set_path(path);
         tab.format = loaded.format;
+        tab.checked.is_new = true;
         // The empty note the app starts with makes room for the first file.
         if self.tabs.len() == 1 && self.tab().is_blank() {
             self.tabs.clear();
