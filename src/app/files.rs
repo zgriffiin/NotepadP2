@@ -279,7 +279,8 @@ impl App {
             }
             self.finish(done);
         }
-        let is_lost = |t: &&Tab| failed.contains(&t.id) || self.files.is_saving(t.id);
+        let has_changes = |t: &Tab| t.path.is_none() || t.doc.is_modified();
+        let is_lost = |t: &&Tab| has_changes(t) && (failed.contains(&t.id) || self.files.is_saving(t.id));
         let name = |t: &Tab| {
             t.path
                 .as_ref()

@@ -172,6 +172,35 @@ fn a_tab_of_another_window_waits_until_its_text_can_be_read() {
 }
 
 #[test]
+fn a_closed_note_of_another_window_comes_back_once() {
+    let data = folder();
+    let first = start_on(&data);
+    let mut second = start_on(&data);
+    note(&mut second, "Held");
+    note(&mut second, "Closed");
+    second.ctrl(Key::W);
+    drop(second);
+    drop(first);
+    let texts = std::fs::read_dir(data.join("session-2"))
+        .unwrap()
+        .map(|f| f.unwrap().path());
+    let is_held = |p: &std::path::PathBuf| std::fs::read(p).is_ok_and(|text| text == b"Held");
+    let held = hold(&texts.into_iter().find(is_held).unwrap());
+
+    let mut app = start_on(&data);
+    app.ctrl_shift(Key::T);
+    wait(&mut app);
+    assert_eq!(app.shown(), "Closed");
+    drop(app);
+    drop(held);
+    // The list of the other window is read again. The note is known, and not closed there now.
+    let mut app = start_on(&data);
+    app.ctrl_shift(Key::T);
+    wait(&mut app);
+    assert_eq!(app.tabs(), ["New note", "Closed", "Held"]);
+}
+
+#[test]
 fn a_closed_note_whose_text_is_gone_is_told() {
     let data = folder();
     let mut app = start_on(&data);
@@ -308,6 +337,19 @@ fn a_save_that_hangs_or_fails_while_the_app_closes_is_told_at_the_next_start() {
         assert!(!is_told(&start_on(&data), "Couldn't save"), "it is told once");
         drop((hanging, held));
     }
+}
+
+#[test]
+fn a_failed_save_without_changes_is_not_told_at_the_next_start() {
+    let data = folder();
+    let path = file("plan.md", "old");
+    let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+    let held = hold(&path);
+    app.harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::S);
+    app.harness.step();
+    drop(app);
+    drop(held);
+    assert!(!is_told(&start_on(&data), "Couldn't save"));
 }
 
 #[test]

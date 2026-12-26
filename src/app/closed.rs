@@ -56,9 +56,12 @@ impl App {
                 {
                     return self.activate(id);
                 }
-                // What a thread still does for the closed tab does not reach this one.
-                self.next_tab += 1;
-                record.id = self.next_tab;
+                if record.text.is_none() {
+                    // What a thread still does for the closed file does not reach this tab. A tab
+                    // with a text keeps its id, by which `saved::adopt` knows it.
+                    self.next_tab += 1;
+                    record.id = self.next_tab;
+                }
                 self.reread(record)
             }
         };
