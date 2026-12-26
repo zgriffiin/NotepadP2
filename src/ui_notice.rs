@@ -35,27 +35,36 @@ pub fn notice(app: &mut App, ui: &mut Ui, p: &Palette) {
 type Choices = Vec<(&'static str, &'static Command)>;
 
 /// What to say about the file of the tab in view, and the buttons for it.
-fn message(app: &App) -> Option<(&'static str, Choices)> {
+fn message(app: &App) -> Option<(String, Choices)> {
     let tab = app.tab();
-    let command = |name: &str| commands::all().find(|c| c.name == name);
-    let text = match &tab.outside.news {
+    let (name, path) = (tab.title(), tab.path.as_ref()?.display());
+    match &tab.outside.news {
         Some(Differs::Changed(_)) => {
             let choices = app::outside::COMMANDS.iter().map(|c| (c.name, c)).collect();
-            let text = "Another program changed this file, and you have unsaved changes. \
-                        If you load the new version, Undo brings yours back.";
-            return Some((text, choices));
+            let text = format!(
+                "Another program changed {name}, and you have unsaved changes. The new version replaces yours when you \
+                 load it, and Undo brings yours back. If you keep yours, it replaces the new version when you save."
+            );
+            Some((text, choices))
+        }
+        Some(Differs::Gone { .. }) if tab.doc.read_only => {
+            Some((format!("{path} was deleted, moved or renamed."), Vec::new()))
         }
         Some(Differs::Gone { .. }) => {
-            let save = command("Save").filter(|_| !tab.doc.read_only);
-            let text = "This file was deleted, moved or renamed. Its text is still here.";
-            return Some((text, save.map(|c| ("Save it again", c)).into_iter().collect()));
+            let text =
+                format!("{path} was deleted, moved or renamed. Its text is kept here, and Save creates it again.");
+            let save = commands::all().find(|c| c.name == "Save");
+            Some((text, save.map(|c| (c.name, c)).into_iter().collect()))
         }
-        None => match tab.outside.base.as_ref().filter(|_| tab.doc.read_only)?.problem? {
-            Problem::NotText => "This file isn't text, so it is read-only here.",
-            Problem::Unreadable => {
-                "Parts of this file can't be read as text. It is read-only here, because saving would lose those parts."
-            }
-        },
-    };
-    Some((text, Vec::new()))
+        None => {
+            let base = tab.outside.base.as_ref().filter(|_| tab.doc.read_only)?;
+            let text = match base.problem? {
+                Problem::NotText => format!("{name} is a binary file, so it is read-only in NotepadP2."),
+                Problem::Unreadable => format!(
+                    "Parts of {name} can't be read as text. It is read-only, because saving would lose those parts."
+                ),
+            };
+            Some((text, Vec::new()))
+        }
+    }
 }

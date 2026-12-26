@@ -3,7 +3,7 @@
 
 use crate::diff;
 use crate::doc::Edit;
-use crate::encoding::{self, Decoded, Encoding, Format, LineEnds, Problem};
+use crate::encoding::{self, Count, Decoded, Encoding, Format, LineEnds, Problem};
 use crate::fsutil::write_atomically;
 use crate::view::Prepared;
 use ropey::Rope;
@@ -130,6 +130,7 @@ fn read(path: &Path) -> Result<Loaded, String> {
     let mut stamp = Stamp::of(&file.metadata().map_err(|e| reason(&e))?);
     let mut bytes = Vec::new();
     if stamp.size <= LARGEST {
+        bytes.reserve_exact(stamp.size as usize + 1);
         // One byte past the limit, so a file that grows meanwhile is noticed.
         let mut file = file.take(LARGEST + 1);
         file.read_to_end(&mut bytes).map_err(|e| reason(&e))?;
@@ -243,8 +244,8 @@ fn added_text(new: &[u8], base: &Base) -> Option<(String, usize)> {
     if base.format.ends == LineEnds::Lf {
         return Some((text, used));
     }
-    let same_ends = text.matches('\n').count() == text.matches("\r\n").count();
-    same_ends.then(|| (text.replace("\r\n", "\n"), used))
+    let count = Count::of(&text);
+    (count.lf == count.crlf).then(|| (encoding::without_cr(text), used))
 }
 
 /// What the file at a path must still hold for a save.

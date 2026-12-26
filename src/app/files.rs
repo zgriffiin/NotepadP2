@@ -168,7 +168,7 @@ impl App {
         let tab = self.tab();
         let id = tab.id;
         if tab.doc.read_only {
-            let text = format!("{} is read-only here, so there is nothing to save.", tab.title());
+            let text = format!("{} is read-only, so there is nothing to save.", tab.title());
             return self.tell(text, false);
         }
         if let Some(path) = tab.path.clone().filter(|_| !ask) {
@@ -286,8 +286,9 @@ impl App {
         self.ask(Question {
             title: format!("Save {name} as UTF-8?"),
             text: format!(
-                "The file is not saved yet, because its encoding, Windows-1252, has no “{char}”. \
-                 UTF-8 has every character. Programs that expect Windows-1252 may show letters with accents wrong."
+                "The file isn't saved yet. Its encoding, Windows-1252, doesn't support the character “{char}”. \
+                 UTF-8 supports all Unicode characters, but a program that expects Windows-1252 may display accented \
+                 characters incorrectly."
             ),
             choices: vec![
                 Choice::new("Save as UTF-8", move |app, _| {

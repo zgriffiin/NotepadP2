@@ -72,41 +72,86 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     };
     let body = marked.map_or(bytes, |(bom, _)| &bytes[bom.len()..]);
     if let Some(text) = strictly(body, encoding) {
-        let problem = holds_no_text(&text).then_some(Problem::NotText);
-        return decoded(&text, encoding, bom, problem);
+        return decoded(text, encoding, bom, None);
     }
     let cut_off = encoding == Encoding::Utf8 && ends_inside_a_character(body);
     if cut_off || encoding != Encoding::Utf8 {
-        return decoded(&loosely(body, encoding), encoding, bom, Some(Problem::Unreadable));
+        return decoded(loosely(body, encoding), encoding, bom, Some(Problem::Unreadable));
     }
-    let text = from_windows_1252(bytes);
-    let problem = holds_no_text(&text).then_some(Problem::NotText);
-    decoded(&text, Encoding::Windows1252, false, problem)
+    decoded(from_windows_1252(bytes), Encoding::Windows1252, false, None)
 }
 
-fn decoded(text: &str, encoding: Encoding, bom: bool, problem: Option<Problem>) -> Decoded {
-    let ends = line_ends(text);
-    let text = match ends {
-        LineEnds::Lf => text.to_owned(),
-        LineEnds::CrLf => text.replace("\r\n", "\n"),
-        LineEnds::Cr => text.replace('\r', "\n"),
-    };
-    Decoded {
-        text,
-        format: Format { encoding, bom, ends },
-        problem,
-    }
-}
-
-fn line_ends(text: &str) -> LineEnds {
-    let ends = text.matches('\n').count();
-    if ends == 0 && text.contains('\r') {
+fn decoded(text: String, encoding: Encoding, bom: bool, problem: Option<Problem>) -> Decoded {
+    let count = Count::of(&text);
+    let ends = if count.lf == 0 && count.cr > 0 {
         LineEnds::Cr
-    } else if ends == text.matches("\r\n").count() {
+    } else if count.lf == count.crlf {
         LineEnds::CrLf
     } else {
         LineEnds::Lf
+    };
+    let no_text = count.holds_no_text(&text).then_some(Problem::NotText);
+    Decoded {
+        text: match ends {
+            LineEnds::Lf => text,
+            LineEnds::CrLf => without_cr(text),
+            LineEnds::Cr => text.replace('\r', "\n"),
+        },
+        format: Format { encoding, bom, ends },
+        problem: problem.or(no_text),
     }
+}
+
+/// What a text holds of the characters that tell about its format. One pass over the bytes finds
+/// them all, because files can be large.
+#[derive(Default)]
+pub struct Count {
+    pub lf: usize,
+    pub crlf: usize,
+    cr: usize,
+    /// Control characters that text does not use.
+    strange: usize,
+}
+
+impl Count {
+    pub fn of(text: &str) -> Self {
+        let mut count = Self::default();
+        let mut before = 0;
+        for byte in text.bytes() {
+            match byte {
+                b'\n' => {
+                    count.lf += 1;
+                    count.crlf += usize::from(before == b'\r');
+                }
+                b'\r' => count.cr += 1,
+                b'\t' | 0x08 | 0x0C | 0x1B => {}
+                0..=0x1F | 0x7F => count.strange += 1,
+                _ => {}
+            }
+            before = byte;
+        }
+        count
+    }
+
+    /// True when more than one byte in twenty is a control character that text does not use.
+    /// A few, as in some logs, do no harm: they are kept like any other character.
+    fn holds_no_text(&self, text: &str) -> bool {
+        self.strange * 20 > text.len()
+    }
+}
+
+/// Makes "\n" of every "\r\n", in place.
+pub fn without_cr(text: String) -> String {
+    let mut bytes = text.into_bytes();
+    let mut kept = 0;
+    for at in 0..bytes.len() {
+        if bytes[at] != b'\r' || bytes.get(at + 1) != Some(&b'\n') {
+            bytes[kept] = bytes[at];
+            kept += 1;
+        }
+    }
+    bytes.truncate(kept);
+    String::from_utf8(bytes).expect("UTF-8 stays valid without an ASCII character")
 }
 
 /// The text of bytes that are all right in `encoding`.
@@ -169,18 +214,7 @@ fn utf16_without_mark(bytes: &[u8]) -> Option<Encoding> {
         _ => return None,
     };
     let text = strictly(bytes, encoding)?;
-    (!holds_no_text(&text)).then_some(encoding)
-}
-
-/// True when more than one character in twenty is a control character that text does not use.
-/// A few, as in some logs, do no harm: they are kept like any other character.
-fn holds_no_text(text: &str) -> bool {
-    let used = ['\t', '\n', '\r', '\u{8}', '\u{C}', '\u{1B}'];
-    let strange = text
-        .chars()
-        .filter(|c| c.is_ascii_control() && !used.contains(c))
-        .count();
-    strange * 20 > text.chars().count()
+    (!Count::of(&text).holds_no_text(&text)).then_some(encoding)
 }
 
 /// The bytes of `text` in `format`, or the first character that the encoding does not have.

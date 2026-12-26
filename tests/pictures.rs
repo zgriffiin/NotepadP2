@@ -54,7 +54,7 @@ fn pictures_of_files() {
     app.picture("files-two-versions");
     app.click("minutes.txt");
     std::fs::remove_file(&gone).unwrap();
-    app.wait("the notice", |app| app.sees("Save it again"));
+    app.wait("the notice", |app| app.sees("Save"));
     app.picture("files-gone");
     app.click("setup.exe");
     app.command("Use the dark theme");

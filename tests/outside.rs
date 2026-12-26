@@ -8,9 +8,10 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const TWO_VERSIONS: &str = "Another program changed this file, and you have unsaved changes. \
-                            If you load the new version, Undo brings yours back.";
-const GONE: &str = "This file was deleted, moved or renamed. Its text is still here.";
+/// The button of the question which version to keep.
+const TWO_VERSIONS: &str = "Load the new version";
+/// The button of the notice that the file is gone.
+const GONE: &str = "Save";
 
 fn append(path: &Path, bytes: &[u8]) {
     let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
@@ -110,43 +111,49 @@ fn a_log_that_grows_shows_what_was_added() {
     app.wait("the new log", |app| app.text() == "07:16 INFO new log\n");
 }
 
+/// "plan.txt" with an unsaved change here, and changed twice by another program.
+fn two_versions() -> (std::path::PathBuf, TestApp) {
+    let path = file("plan.txt", "one\ntwo\n");
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("mine ");
+    std::fs::write(&path, "one\ntheirs\n").unwrap();
+    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    assert_eq!(app.text(), "mine one\ntwo\n");
+    save(&mut app);
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(on_disk, "one\ntheirs\n", "a save waits for the answer");
+    std::fs::write(&path, "one\ntheirs again\n").unwrap();
+    wait_a_while(&mut app);
+    (path, app)
+}
+
+/// Saves the version made here, which has no question left.
+fn mine_is_saved(path: &Path, app: &mut TestApp) {
+    assert!(app.sees("plan.txt (unsaved changes)") && !app.sees(TWO_VERSIONS));
+    save(app);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "mine one\ntwo\n");
+    assert!(app.sees("plan.txt") && !app.sees(TWO_VERSIONS));
+}
+
 #[test]
-fn with_unsaved_changes_the_user_chooses_the_version() {
-    for load in [true, false] {
-        let path = file("plan.txt", "one\ntwo\n");
-        let mut app = start_with(vec![path.clone()]);
-        app.type_text("mine ");
-        std::fs::write(&path, "one\ntheirs\n").unwrap();
-        app.wait("the question", |app| app.sees(TWO_VERSIONS));
-        assert_eq!(app.text(), "mine one\ntwo\n");
-        save(&mut app);
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "one\ntheirs\n",
-            "a save waits for the answer"
-        );
-        // It changes once more before the answer.
-        std::fs::write(&path, "one\ntheirs again\n").unwrap();
-        wait_a_while(&mut app);
-        if load {
-            app.click("Load the new version");
-            app.wait("the new version", |app| app.text() == "one\ntheirs again\n");
-            assert!(app.sees("plan.txt") && !app.sees(TWO_VERSIONS));
-            app.ctrl(Key::Z);
-            assert_eq!(app.text(), "mine one\ntwo\n", "nothing is lost");
-            assert!(app.sees("plan.txt (unsaved changes)"));
-        } else {
-            // From the keyboard, in the commands box.
-            app.press(Key::F1);
-            app.type_text("keep my");
-            app.press(Key::Enter);
-            assert!(!app.sees(TWO_VERSIONS));
-            assert!(app.sees("plan.txt (unsaved changes)"));
-        }
-        save(&mut app);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine one\ntwo\n");
-        assert!(app.sees("plan.txt") && !app.sees(TWO_VERSIONS));
-    }
+fn with_unsaved_changes_the_new_version_can_be_loaded_and_undone() {
+    let (path, mut app) = two_versions();
+    app.click(TWO_VERSIONS);
+    app.wait("the new version", |app| app.text() == "one\ntheirs again\n");
+    assert!(app.sees("plan.txt") && !app.sees(TWO_VERSIONS));
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "mine one\ntwo\n", "nothing is lost");
+    mine_is_saved(&path, &mut app);
+}
+
+#[test]
+fn with_unsaved_changes_my_version_can_be_kept() {
+    let (path, mut app) = two_versions();
+    // From the keyboard, in the commands box.
+    app.press(Key::F1);
+    app.type_text("keep my");
+    app.press(Key::Enter);
+    mine_is_saved(&path, &mut app);
 }
 
 #[test]
@@ -202,7 +209,7 @@ fn a_deleted_file_stays_open_and_says_so() {
     app.wait("the notice", |app| app.sees(GONE));
     assert_eq!(app.shown(), "one\n");
     assert!(app.sees("plan.txt (unsaved changes)"));
-    app.click("Save it again");
+    app.click(GONE);
     app.wait("the save", |app| !app.app().is_busy());
     assert!(app.sees("plan.txt") && !app.sees(GONE));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");

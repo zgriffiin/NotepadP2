@@ -156,9 +156,8 @@ fn a_file_that_is_not_text_is_shown_but_never_changed() {
         b"This program cannot be run in DOS mode",
     ]
     .concat();
-    let not_text = "This file isn't text, so it is read-only here.";
-    let damaged =
-        "Parts of this file can't be read as text. It is read-only here, because saving would lose those parts.";
+    let not_text = "is a binary file, so it is read-only in NotepadP2.";
+    let damaged = "can't be read as text. It is read-only, because saving would lose those parts.";
     let cases: [(&str, Vec<u8>, &str); 4] = [
         ("picture.png", compressed, not_text),
         ("program.exe", program, not_text),
@@ -168,14 +167,16 @@ fn a_file_that_is_not_text_is_shown_but_never_changed() {
     for (name, content, notice) in cases {
         let path = file(name, &content);
         let mut app = start_with(vec![path.clone()]);
-        assert!(app.sees(notice), "{name}: {:?}", app.labels());
+        let labels = app.labels();
+        let notice_shows = labels.iter().any(|l| l.contains(name) && l.ends_with(notice));
+        assert!(notice_shows, "{labels:?}");
         let shown = app.text();
         app.type_text("x");
         app.paste("y");
         app.press(Key::Delete);
         assert_eq!(app.text(), shown, "{name}");
         save(&mut app);
-        assert!(app.sees(&format!("{name} is read-only here, so there is nothing to save.")));
+        assert!(app.sees(&format!("{name} is read-only, so there is nothing to save.")));
         assert_eq!(std::fs::read(&path).unwrap(), content, "{name}");
     }
 }

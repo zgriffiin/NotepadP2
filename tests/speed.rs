@@ -66,6 +66,7 @@ fn measure() {
             let start = std::time::Instant::now();
             app.harness.step();
             longest = longest.max(start.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         println!("the longest frame meanwhile: {:.1} ms", longest.as_secs_f64() * 1000.0);
     });
