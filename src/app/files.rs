@@ -275,6 +275,7 @@ impl App {
         if self.tabs.len() == 1 && self.tab().is_blank() {
             self.tabs.clear();
         }
+        self.find.moved_to(tab.id);
         self.add_tab(tab);
         self.remember_recent(path);
     }

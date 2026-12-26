@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{TestApp, open};
+use common::{TestApp, file, open, says, start_with};
 use egui::{Key, Modifiers};
 
 const XML: &str = "<orders>\n  <order>\n    <id>1</id>\n    <lines>\n      <line/>\n      <line/>\n    </lines>\n  </order>\n  <order>\n    <id>2</id>\n  </order>\n</orders>";
@@ -318,4 +318,61 @@ fn an_edit_of_many_lines_keeps_a_collapsed_section_elsewhere() {
     app.checked();
     app.ctrl(Key::End);
     assert!(app.sees("1 line collapsed"));
+}
+
+/// A match in a section that is collapsed is found, and going there expands the section.
+#[test]
+fn a_match_in_a_collapsed_section_comes_into_view() {
+    let permit = |number, note| format!("  <Permit>\n    <Number>{number}</Number>\n    {note}\n  </Permit>\n");
+    let permits = [permit(1, "red deck"), permit(2, "stairs"), permit(3, "red roof")].concat();
+    let xml = format!("<Permits>\n{permits}</Permits>\n");
+    let mut app = start_with(vec![file("permits.xml", &xml)]);
+    app.checked();
+    let collapse = |app: &mut TestApp| {
+        app.command("Collapse all sections");
+        let shown = app.shown();
+        assert!(!shown.contains("red") && !shown.contains("stairs"), "{shown}");
+    };
+    let sees = |app: &TestApp, notes: [bool; 3]| {
+        let shown = app.shown();
+        assert_eq!(["deck", "stairs", "roof"].map(|n| shown.contains(n)), notes, "{shown}");
+    };
+    collapse(&mut app);
+    // As the user types, with the keys, and with a click in the list over all tabs.
+    app.ctrl(Key::F);
+    app.type_text("red");
+    says(&mut app, "1 of 2");
+    sees(&app, [true, false, false]);
+    app.press(Key::Enter);
+    says(&mut app, "2 of 2");
+    sees(&app, [true, false, true]);
+    app.press(Key::Escape);
+    assert_eq!(app.copy().as_deref(), Some("red"));
+    collapse(&mut app);
+    // The caret is at the last section now.
+    app.press(Key::F3);
+    app.wait("the match", |app| app.shown().contains("roof"));
+    collapse(&mut app);
+    app.ctrl_shift(Key::F);
+    app.wait("the list", |app| app.sees("permits.xml, line 12: red roof"));
+    app.click("permits.xml, line 12: red roof");
+    sees(&app, [false, false, true]);
+    // A replace expands the sections it changes. The others stay collapsed.
+    app.press(Key::Escape);
+    collapse(&mut app);
+    app.ctrl(Key::H);
+    app.type_text("red");
+    app.wait("the matches", |app| app.sees("2 of 2") || app.sees("1 of 2"));
+    app.press(Key::Escape);
+    collapse(&mut app);
+    app.ctrl(Key::H);
+    app.press(Key::Tab);
+    app.type_text("blue");
+    app.click("Replace all");
+    says(&mut app, "Replaced 2 matches");
+    sees(&app, [true, false, true]);
+    assert_eq!(app.text(), xml.replace("red", "blue"));
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), xml);
+    assert!(!app.shown().contains("stairs"));
 }

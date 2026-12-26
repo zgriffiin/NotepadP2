@@ -139,7 +139,8 @@ impl SourceMap {
 pub trait Presenter {
     fn show(&mut self, source: &Source<'_>, look: &Look) -> Shown;
 
-    /// Called after each change of the text, so a presenter can follow it. Returns the
+    /// Called after each change of the text, so a presenter can follow it. Several edits of one
+    /// step, such as "Replace all", come as one change that covers them. Returns the
     /// characters, beyond the changed lines, that now look different.
     fn changed(&mut self, _doc: &Document, _change: Change) -> Option<Range<usize>> {
         None

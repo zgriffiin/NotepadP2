@@ -26,6 +26,8 @@ use std::sync::Arc;
 pub const LABEL: &str = "Text";
 /// How many pieces stay laid out while they are out of view.
 const LAID_KEPT: usize = 600;
+/// How many moves of marks a frame does at most, before it drops them.
+const MOVES: usize = 5_000_000;
 /// Space between the text and what is beside it.
 const MARGIN: f32 = 12.0;
 /// Space above the first line.
@@ -47,9 +49,11 @@ pub enum Layer {
     Pair,
     Problems,
     Find,
+    /// The match the search is at, over the others.
+    CurrentMatch,
 }
 
-const LAYERS: usize = 3;
+const LAYERS: usize = 4;
 
 type Marks = Vec<(Range<usize>, Mark)>;
 
@@ -198,9 +202,17 @@ impl View {
         &self.marks[layer as usize]
     }
 
-    fn move_marks(&mut self, change: Change) {
-        for (range, _) in self.marks.iter_mut().flatten() {
-            *range = change.moved(range.start)..change.moved(range.end);
+    fn move_marks(&mut self, changes: &[Change]) {
+        for marks in &mut self.marks {
+            // Only a replace of very many matches is that much. Whoever marks sets them again.
+            if marks.len().saturating_mul(changes.len()) > MOVES {
+                marks.clear();
+            }
+            for change in changes {
+                for (range, _) in marks.iter_mut() {
+                    *range = change.moved(range.start)..change.moved(range.end);
+                }
+            }
         }
     }
 
@@ -297,32 +309,35 @@ impl View {
         }
         let changes: Option<Vec<_>> = doc.changes_since(self.version).map(|c| c.copied().collect());
         self.version = doc.version();
-        // The index needs the text right after each change, which is only known for the last one.
-        match changes.as_deref() {
-            Some([change]) => {
-                self.index.follow(*change, doc.text());
-                self.move_marks(*change);
-                self.anchor.start = change.moved(self.anchor.start);
-                if self.sections.follow(*change) {
-                    self.hide();
-                }
-                if let Some(range) = self.presenter.changed(doc, *change) {
+        // A change opens the section it is in, and between several changes the new part of the
+        // index hides nothing yet.
+        let collapsed = self.sections.has_collapsed();
+        let hide_again = match changes.as_deref() {
+            Some([change]) => self.sections.follow(*change),
+            Some(changes) => {
+                self.sections.follow_all(changes);
+                collapsed
+            }
+            None => {
+                self.sections.clear();
+                collapsed
+            }
+        };
+        let changes = changes.unwrap_or_default();
+        self.move_marks(&changes);
+        self.anchor.start = changes.iter().fold(self.anchor.start, |at, c| c.moved(at));
+        // The index needs the text right after a change, so several count as one large change.
+        match changes.into_iter().reduce(Change::and) {
+            Some(change) => {
+                self.index.follow(change, doc.text());
+                if let Some(range) = self.presenter.changed(doc, change) {
                     self.index.forget(range.start, range.end);
                 }
             }
-            _ => {
-                for change in changes.iter().flatten() {
-                    self.move_marks(*change);
-                    self.anchor.start = change.moved(self.anchor.start);
-                    self.presenter.changed(doc, *change);
-                }
-                match &changes {
-                    Some(changes) => self.sections.follow_all(changes),
-                    None => self.sections.clear(),
-                }
-                self.index = Index::new(doc.text(), self.index.estimate());
-                self.hide();
-            }
+            None => self.index = Index::new(doc.text(), self.index.estimate()),
+        }
+        if hide_again {
+            self.hide();
         }
     }
 

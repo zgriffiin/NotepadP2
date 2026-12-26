@@ -1,5 +1,6 @@
 //! "Go to line": one small field, which also tells where the caret is.
 
+use crate::app::find::number;
 use crate::app::{App, Front};
 use crate::commands::{BASE, CTRL, Command, key};
 use crate::doc::{Document, Selection};
@@ -71,7 +72,7 @@ fn contents(ui: &mut Ui, state: &mut GoToLine, doc: &Document, p: &Palette) -> O
     }
     state.wrong |= enter && line.is_none();
     let (note, color) = if state.wrong {
-        (format!("Enter a number from 1 to {}.", grouped(lines)), p.danger)
+        (format!("Enter a number from 1 to {}.", number(lines)), p.danger)
     } else {
         (place(doc), p.text_weak)
     };
@@ -89,26 +90,13 @@ pub fn place(doc: &Document) -> String {
     let column = selection.head - text.line_to_char(line) + 1;
     let place = format!(
         "Line {} of {}, column {}",
-        grouped(line + 1),
-        grouped(text.len_lines()),
-        grouped(column)
+        number(line + 1),
+        number(text.len_lines()),
+        number(column)
     );
     match selection.range().len() {
         0 => place,
         1 => format!("{place}, 1 character selected"),
-        n => format!("{place}, {} characters selected", grouped(n)),
+        n => format!("{place}, {} characters selected", number(n)),
     }
-}
-
-/// A number with a comma between thousands.
-fn grouped(number: usize) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
 }

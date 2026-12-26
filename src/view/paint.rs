@@ -1,6 +1,6 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
-use super::{Cx, Mark, Marks, Placed, View, sections};
+use super::{Cx, Layer, Mark, Marks, Placed, View, sections};
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -23,7 +23,14 @@ impl View {
             Rect::from_x_y_ranges(cx.area.left() - 4.0..=frame.right(), frame.y_range()).intersect(cx.ui.clip_rect()),
         );
         let selection = cx.doc.selection();
-        let selected = p.accent.gamma_multiply(if focused { 0.30 } else { 0.18 });
+        // The match a search is at has a color of its own, which stays clear without this one.
+        let found = &self.marks[Layer::CurrentMatch as usize];
+        let is_match = !focused && found.first().is_some_and(|(range, _)| *range == selection.range());
+        let selected = p.accent.gamma_multiply(match (focused, is_match) {
+            (true, _) => 0.30,
+            (false, true) => 0.0,
+            (false, false) => 0.18,
+        });
         for placed in &self.placed {
             let origin = pos2(cx.area.left() - self.left, cx.area.top() + placed.y);
             let piece = self.piece_range(placed);
@@ -134,7 +141,11 @@ fn number_font(size: f32) -> FontId {
 /// Fills the part of `range` that `placed` shows.
 fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
     for rect in rects(placed, range) {
-        painter.rect_filled(rect.translate(origin.to_vec2()), 2.0, color);
+        let rect = rect.translate(origin.to_vec2());
+        // Without wrapping, most of a long line is beside the view.
+        if painter.clip_rect().intersects(rect) {
+            painter.rect_filled(rect, 2.0, color);
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 
 pub mod arrange;
 pub mod files;
+pub mod find;
 pub mod look;
 pub mod outside;
 pub mod recent;
@@ -22,6 +23,7 @@ use crate::ui_menu::OpenMenu;
 use crate::window_place::{self, WindowPlace};
 use eframe::egui;
 use files::Files;
+use find::Find;
 use outside::Watcher;
 use std::collections::VecDeque;
 use std::mem::discriminant;
@@ -39,6 +41,7 @@ pub struct App {
     pub settings: Settings,
     pub(crate) store: Store,
     pub(crate) files: Files,
+    pub(crate) find: Find,
     watcher: Watcher,
     /// The files that were open lately, the latest first.
     recent: Vec<PathBuf>,
@@ -66,6 +69,8 @@ pub(crate) enum Front {
     GoToLine(GoToLine),
     /// With true once it was drawn.
     Settings(bool),
+    /// The question before so many matches in so many tabs are replaced.
+    Replace(usize, usize),
 }
 
 impl Message {
@@ -99,6 +104,7 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             recent: store.load(recent::FILE).unwrap_or_default(),
             store,
+            find: Find::default(),
             watcher: Watcher::new(files_work.reply.clone()),
             files: files_work,
             inbox: None,
