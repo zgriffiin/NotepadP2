@@ -8,7 +8,7 @@ use crate::encoding::Problem;
 use crate::theme::Palette;
 use crate::widgets::{Kind, button};
 use crate::{app, commands};
-use eframe::egui::{Frame, Label, Margin, RichText, Ui};
+use eframe::egui::{self, Frame, Label, Margin, RichText, Ui};
 
 pub fn notice(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some((text, choices)) = message(app) else { return };
@@ -19,7 +19,10 @@ pub fn notice(app: &mut App, ui: &mut Ui, p: &Palette) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.add(Label::new(RichText::new(text).color(p.text)).wrap());
+                let label = ui.add(Label::new(RichText::new(text).color(p.text)).wrap());
+                // A screen reader says it without going there.
+                ui.ctx()
+                    .accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 for (label, command) in choices {
                     if button(ui, label, Kind::Secondary).clicked() {
                         chosen = Some(command);
@@ -39,13 +42,17 @@ fn message(app: &App) -> Option<(String, Choices)> {
     let tab = app.tab();
     let (name, path) = (tab.title(), tab.path.as_ref()?.display());
     match &tab.outside.news {
-        Some(Differs::Changed(_)) => {
-            let choices = app::outside::COMMANDS.iter().map(|c| (c.name, c)).collect();
-            let text = format!(
-                "Another program changed {name}, and you have unsaved changes. The new version replaces yours when you \
-                 load it, and Undo brings yours back. If you keep yours, it replaces the new version when you save."
-            );
-            Some((text, choices))
+        Some(Differs::Changed(new)) => {
+            let choices = app::outside::COMMANDS.iter().filter(|c| (c.when)(app));
+            let start = format!("Another program changed {name}, and you have unsaved changes.");
+            let rest = if new.base.problem.is_some() {
+                "The new version can't be read as text, so it can't be loaded here. If you keep yours, it replaces the \
+                 new version when you save."
+            } else {
+                "The new version replaces yours when you load it, and Undo brings yours back. If you keep yours, it \
+                 replaces the new version when you save."
+            };
+            Some((format!("{start} {rest}"), choices.map(|c| (c.name, c)).collect()))
         }
         Some(Differs::Gone { .. }) if tab.doc.read_only => {
             Some((format!("{path} was deleted, moved or renamed."), Vec::new()))

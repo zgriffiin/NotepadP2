@@ -4,7 +4,7 @@
 use crate::diff;
 use crate::doc::Edit;
 use crate::encoding::{self, Count, Decoded, Encoding, Format, LineEnds, Problem};
-use crate::fsutil::write_atomically;
+use crate::fsutil::{put, write_temp};
 use crate::view::Prepared;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ use std::time::Duration;
 const LARGEST: u64 = 1 << 30;
 /// How much of the start and the end of a file is compared to tell whether it only grew.
 const EDGE: usize = 4096;
+/// A file up to this size is compared whole.
+const SMALL: u64 = 1 << 20;
 
 /// The time and size of a file, which change when a program writes to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,8 +112,9 @@ pub enum NotSaved {
 /// What Windows says about an error, without its number.
 pub fn reason(error: &io::Error) -> String {
     let text = error.to_string();
-    let end = text.find(" (os error").unwrap_or(text.len());
-    text[..end].to_owned()
+    let parts = text.split_once(" (os error ");
+    let parts = parts.and_then(|(start, rest)| Some((start, rest.split_once(')')?.1)));
+    parts.map_or(text.clone(), |(start, end)| format!("{start}{end}"))
 }
 
 pub fn open(path: &Path) -> Result<Opened, String> {
@@ -175,8 +178,9 @@ pub fn look(path: &Path, seen: Option<Stamp>, base: Option<&Base>, text: &Rope) 
     }
 }
 
+/// Text with a problem does not show every difference between two files.
 fn same(a: &Base, b: &Base) -> bool {
-    a.format == b.format && a.text == b.text
+    a.problem.is_none() && b.problem.is_none() && a.format == b.format && a.text == b.text
 }
 
 /// Waits until no program writes to the file, for about a second at most, and tells whether it
@@ -193,8 +197,8 @@ fn settled(path: &Path) -> io::Result<bool> {
     Ok(stamp.is_some())
 }
 
-/// The new version and the text that was added, when the file only grew, as a log does. It reads
-/// no more than the edges of what was there. `None` when only a full read can tell.
+/// The new version and the text that was added, when the file only grew, as a log does. Of a
+/// large file it reads no more than the edges of what was there. `None` when only a full read can tell.
 fn growth(path: &Path, seen: Stamp, base: &Base) -> Option<(Loaded, String)> {
     let mut file = File::open(path).ok()?;
     let mut stamp = Stamp::of(&file.metadata().ok()?);
@@ -203,13 +207,19 @@ fn growth(path: &Path, seen: Stamp, base: &Base) -> Option<(Loaded, String)> {
     if stamp.size <= seen.size || stamp.size > LARGEST || base.problem.is_some() || !format_known {
         return None;
     }
-    let mut start = vec![0; base.start.len()];
+    let small = seen.size <= SMALL;
+    let before = if small {
+        encoding::encode(&base.text.to_string(), base.format).ok()?
+    } else {
+        base.start.clone()
+    };
+    let mut start = vec![0; before.len()];
     file.read_exact(&mut start).ok()?;
     file.seek(SeekFrom::Start(seen.size - base.end.len() as u64)).ok()?;
     let mut end = Vec::new();
     file.take(LARGEST).read_to_end(&mut end).ok()?;
     let new = end.strip_prefix(base.end.as_slice())?;
-    if start != base.start {
+    if start != before {
         return None;
     }
     let (added, used) = added_text(new, base)?;
@@ -220,7 +230,7 @@ fn growth(path: &Path, seen: Stamp, base: &Base) -> Option<(Loaded, String)> {
     let base = Base {
         text,
         end: end[end.len().saturating_sub(EDGE)..].to_vec(),
-        grown: true,
+        grown: base.grown || !small,
         ..base.clone()
     };
     Some((Loaded { stamp, base }, added))
@@ -259,25 +269,45 @@ pub enum Expect {
 /// Writes the text, and returns what the file holds then. When another program changed the
 /// file meanwhile, it is left as it is.
 pub fn save(path: &Path, text: &Rope, format: Format, expect: &Expect) -> Result<Loaded, NotSaved> {
+    let failed = |e: io::Error| NotSaved::Failed(reason(&e));
     let bytes = encoding::encode(&text.to_string(), format).map_err(NotSaved::NoSuchCharacter)?;
-    if let Expect::This(seen, base) = expect
-        && !is_still(path, *seen, base.as_ref())
+    let there = match expect {
+        Expect::Anything => None,
+        Expect::This(seen, base) => Some(unchanged(path, *seen, base.as_ref())?),
+    };
+    let (temp, written) = write_temp(path, &bytes).map_err(failed)?;
+    // Writing a large file takes a while, so this looks again just before it is replaced.
+    if let Some(there) = there
+        && !Stamp::read(path).is_ok_and(|now| now == there)
     {
+        let _ = std::fs::remove_file(&temp);
         return Err(NotSaved::Changed);
     }
-    let written = write_atomically(path, &bytes).map_err(|e| NotSaved::Failed(reason(&e)))?;
+    let expected = |old: &Metadata| there.is_none_or(|there| there == Some(Stamp::of(old)));
+    if !put(path, &temp, expected).map_err(failed)? {
+        return Err(NotSaved::Changed);
+    }
     Ok(Loaded {
         stamp: Stamp::of(&written),
         base: Base::new(text.clone(), format, None, &bytes),
     })
 }
 
-fn is_still(path: &Path, seen: Option<Stamp>, base: Option<&Base>) -> bool {
-    let now = match Stamp::read(path) {
-        Ok(Some(now)) => now,
-        // Writing tells what is wrong when it cannot be read.
-        Ok(None) | Err(_) => return true,
+/// The stamp of the file, when it still holds what it held before; `None` when it is gone.
+fn unchanged(path: &Path, seen: Option<Stamp>, base: Option<&Base>) -> Result<Option<Stamp>, NotSaved> {
+    let Some(now) = Stamp::read(path).map_err(|e| NotSaved::Failed(reason(&e)))? else {
+        return Ok(None);
     };
-    let surely = seen == Some(now) && base.is_none_or(|base| !base.grown);
-    surely || base.is_some_and(|base| read(path).is_ok_and(|loaded| same(&loaded.base, base)))
+    if seen == Some(now) && base.is_none_or(|base| !base.grown) {
+        return Ok(Some(now));
+    }
+    let Some(base) = base else {
+        return Err(NotSaved::Changed);
+    };
+    let loaded = read(path).map_err(NotSaved::Failed)?;
+    if same(&loaded.base, base) {
+        Ok(Some(loaded.stamp))
+    } else {
+        Err(NotSaved::Changed)
+    }
 }

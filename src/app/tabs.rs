@@ -4,7 +4,6 @@ use super::App;
 use super::outside::Outside;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
-use crate::encoding::Format;
 use crate::files::Stamp;
 use crate::present::Kind;
 use crate::view::View;
@@ -23,7 +22,6 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// What kind of text it holds. Change it with `set_kind`.
     pub kind: Kind,
-    pub format: Format,
     /// The version of the file that the text comes from.
     pub disk: Option<Stamp>,
     pub outside: Outside,
@@ -39,7 +37,6 @@ impl Tab {
             doc,
             path: None,
             kind: Kind::Plain,
-            format: Format::default(),
             disk: None,
             outside: Outside::default(),
             pinned: false,
@@ -158,7 +155,8 @@ impl App {
     }
 
     pub fn reopen_tab(&mut self) {
-        if let Some(tab) = self.closed.pop() {
+        if let Some(mut tab) = self.closed.pop() {
+            tab.outside.stop_looking();
             self.add_tab(tab);
         }
     }

@@ -42,6 +42,7 @@ pub struct App {
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
+    pub(crate) window_title: String,
     next_tab: u64,
     later: Vec<Later>,
 }
@@ -73,6 +74,7 @@ impl App {
             questions: VecDeque::new(),
             message: None,
             closed: Vec::new(),
+            window_title: String::new(),
             next_tab: 1,
             later: Vec::new(),
         };

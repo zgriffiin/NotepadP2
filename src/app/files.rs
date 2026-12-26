@@ -12,19 +12,19 @@ use crate::ui_ask::{Choice, Question};
 use crate::view::View;
 use eframe::egui::{self, Key};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// What a thread found out or finished.
 pub(super) enum Done {
-    Opened(PathBuf, Result<Box<Opened>, String>),
+    Opened(PathBuf, Result<Box<Opened>, NotOpened>),
     Saved(Saved),
     /// The file of the tab is not as the tab last saw it.
     Moved(u64),
-    /// A look at the file of the tab, which had this stamp and this state of the text.
+    /// The look with this number at the file of the tab, whose text had this state.
     News {
         tab: u64,
-        seen: Option<Stamp>,
+        look: u64,
         state: u64,
         news: News,
     },
@@ -37,6 +37,12 @@ pub(super) enum Done {
     },
 }
 
+/// Why a file did not open, and whether it is no longer there.
+pub(super) struct NotOpened {
+    why: String,
+    gone: bool,
+}
+
 /// A save of the tab, of the state its text was in.
 pub(super) struct Saved {
     tab: u64,
@@ -45,6 +51,15 @@ pub(super) struct Saved {
     /// The user chose the place in a dialog.
     chosen: bool,
     result: Result<Loaded, NotSaved>,
+}
+
+/// What to do after a save of a tab, asked for while it runs.
+enum Next {
+    Nothing,
+    /// Save once more, to the same file.
+    Again,
+    /// Save to a place that the user chose.
+    To(PathBuf),
 }
 
 /// The dialogs that ask for files. Tests put their own in place.
@@ -74,8 +89,10 @@ pub struct Files {
     results: Receiver<Done>,
     /// The files that are being read.
     opening: Vec<PathBuf>,
-    /// The tabs that are being saved, and whether to save them once more after that.
-    saving: HashMap<u64, bool>,
+    /// The tabs that are being saved, one save at a time, so the last one is what the file holds.
+    saving: HashMap<u64, Next>,
+    /// How many looks at files were started.
+    pub(super) looks: u64,
 }
 
 impl Files {
@@ -90,6 +107,7 @@ impl Files {
             results,
             opening: Vec::new(),
             saving: HashMap::new(),
+            looks: 0,
         }
     }
 
@@ -156,7 +174,10 @@ impl App {
         if !new.is_empty() {
             self.files.start(move |reply| {
                 for path in new {
-                    let result = files::open(&path).map(Box::new);
+                    let result = files::open(&path).map(Box::new).map_err(|why| NotOpened {
+                        why,
+                        gone: matches!(Stamp::read(&path), Ok(None)),
+                    });
                     reply.send(Done::Opened(path, result));
                 }
             });
@@ -172,33 +193,36 @@ impl App {
             return self.tell(text, false);
         }
         if let Some(path) = tab.path.clone().filter(|_| !ask) {
-            return self.save_tab(id, path, false, tab.format);
+            return self.save_tab(id, path, false);
         }
         let title = tab.title();
         let name = if tab.path.is_some() { title } else { file_name(&title) };
         if let Some(path) = (self.files.dialogs.save)(&name) {
-            self.save_tab(id, path, true, self.tab().format);
+            self.save_tab(id, path, true);
         }
     }
 
     /// Saves a tab to `path`. Unless the user chose the place just now, a file there that
     /// another program changed is not replaced.
-    fn save_tab(&mut self, id: u64, path: PathBuf, chosen: bool, format: Format) {
+    fn save_tab(&mut self, id: u64, path: PathBuf, chosen: bool) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return;
         };
-        // One save at a time, so the last one is what the file holds.
-        if let Some(again) = self.files.saving.get_mut(&id) {
-            *again = true;
+        if let Some(next) = self.files.saving.get_mut(&id) {
+            if chosen {
+                *next = Next::To(path);
+            } else if matches!(next, Next::Nothing) {
+                *next = Next::Again;
+            }
             return;
         }
-        let (state, text) = (tab.doc.state(), tab.doc.text().clone());
+        let (state, text, format) = (tab.doc.state(), tab.doc.text().clone(), tab.doc.format);
         let expect = if chosen {
             Expect::Anything
         } else {
             Expect::This(tab.disk, tab.outside.base.clone())
         };
-        self.files.saving.insert(id, false);
+        self.files.saving.insert(id, Next::Nothing);
         self.files.start(move |reply| {
             let result = files::save(&path, &text, format, &expect);
             reply.send(Done::Saved(Saved {
@@ -218,7 +242,7 @@ impl App {
                 Done::Opened(path, result) => self.opened(path, result),
                 Done::Saved(saved) => self.saved(saved),
                 Done::Moved(tab) => self.look_at(tab),
-                Done::News { tab, seen, state, news } => self.take_news(tab, seen, state, news),
+                Done::News { tab, look, state, news } => self.take_news(tab, look, state, news),
                 Done::Replacement {
                     tab,
                     state,
@@ -229,12 +253,14 @@ impl App {
         }
     }
 
-    fn opened(&mut self, path: PathBuf, result: Result<Box<Opened>, String>) {
+    fn opened(&mut self, path: PathBuf, result: Result<Box<Opened>, NotOpened>) {
         self.files.opening.retain(|p| *p != path);
         let opened = match result {
             Ok(opened) => *opened,
-            Err(why) => {
-                self.forget_recent(&path);
+            Err(NotOpened { why, gone }) => {
+                if gone {
+                    self.forget_recent(&path);
+                }
                 return self.tell(format!("Couldn't open {}. {why}", path.display()), true);
             }
         };
@@ -253,21 +279,24 @@ impl App {
 
     fn saved(&mut self, saved: Saved) {
         let Saved { tab: id, path, .. } = saved;
-        let again = self.files.saving.remove(&id).unwrap_or_default();
+        let next = self.files.saving.remove(&id).unwrap_or(Next::Nothing);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return;
+            return self.saved_after_close(&path, saved.result.is_ok());
         };
         match saved.result {
             Ok(loaded) => {
                 tab.doc.mark_saved(saved.state);
                 tab.set_path(path.clone());
+                // Undo during the save may have changed how the text is stored.
+                let format = tab.doc.format;
                 tab.adopt(loaded);
-                let format = tab.format;
+                tab.doc.format = format;
                 self.remember_recent(path.clone());
-                if again {
-                    self.save_tab(id, path, false, format);
+                if matches!(next, Next::Again) {
+                    self.save_tab(id, path, false);
                 }
             }
+            Err(_) if matches!(next, Next::To(..)) => {}
             Err(NotSaved::Changed) => {
                 if tab.doc.is_modified() {
                     let text = format!("{} isn't saved yet: choose which version to keep.", tab.title());
@@ -278,27 +307,49 @@ impl App {
             Err(NotSaved::NoSuchCharacter(char)) => self.ask_for_utf8(id, path, saved.chosen, char),
             Err(NotSaved::Failed(why)) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
         }
+        if let Next::To(path) = next {
+            self.save_tab(id, path, true);
+        }
+    }
+
+    /// A save ended after its tab was closed.
+    fn saved_after_close(&mut self, path: &Path, saved: bool) {
+        if !saved {
+            let text = format!(
+                "{} wasn't saved. Its tab was closed: press Ctrl+Shift+T to reopen it, then save it again.",
+                path.display()
+            );
+            self.tell(text, true);
+        }
     }
 
     /// The text has a character that the encoding of the file does not have.
     fn ask_for_utf8(&mut self, id: u64, path: PathBuf, chosen: bool, char: char) {
+        // A character that does not show is named by its number.
+        let char =
+            if char.is_control() || char.is_whitespace() || "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}".contains(char) {
+                format!("U+{:04X}", u32::from(char))
+            } else {
+                format!("“{char}”")
+            };
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
         self.ask(Question {
             title: format!("Save {name} as UTF-8?"),
             text: format!(
-                "The file isn't saved yet. Its encoding, Windows-1252, doesn't support the character “{char}”. \
+                "The file isn't saved yet. Its encoding, Windows-1252, doesn't support the character {char}. \
                  UTF-8 supports all Unicode characters, but a program that expects Windows-1252 may display accented \
                  characters incorrectly."
             ),
             choices: vec![
                 Choice::new("Save as UTF-8", move |app, _| {
-                    let ends = app.tabs.iter().find(|t| t.id == id).map(|t| t.format.ends);
-                    let format = Format {
-                        encoding: Encoding::Utf8,
-                        bom: false,
-                        ends: ends.unwrap_or_default(),
-                    };
-                    app.save_tab(id, path, chosen, format);
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.doc.format = Format {
+                            encoding: Encoding::Utf8,
+                            bom: false,
+                            ..tab.doc.format
+                        };
+                    }
+                    app.save_tab(id, path, chosen);
                 }),
                 Choice::new("Cancel", |_, _| {}),
             ],

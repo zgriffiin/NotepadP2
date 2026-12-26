@@ -85,3 +85,12 @@ fn measure() {
         });
     }
 }
+
+#[test]
+fn a_window_without_anything_to_do_draws_no_frames() {
+    let mut app = start_with(vec![file("plan.txt", "one\ntwo\n")]);
+    app.type_text("x");
+    app.settle();
+    // Fails when each frame asks for another one.
+    app.harness.run();
+}

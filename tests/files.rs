@@ -279,3 +279,62 @@ fn a_file_opens_once_and_a_missing_file_is_reported() {
     app.wait("the folder", |app| !app.app().is_busy());
     assert!(app.labels().iter().any(|l| l.ends_with("It is a folder.")));
 }
+
+#[test]
+fn a_place_chosen_while_a_save_runs_gets_the_file_too() {
+    thread_local!(static CHOSEN: std::cell::RefCell<PathBuf> = std::cell::RefCell::default());
+    let (path, other) = (file("plan.txt", "one"), folder().join("copy.txt"));
+    CHOSEN.set(other.clone());
+    let mut app = start_with(vec![path.clone()]);
+    app.app_mut().set_dialogs(Dialogs {
+        open: Vec::new,
+        save: |_| Some(CHOSEN.with_borrow(PathBuf::clone)),
+    });
+    app.type_text("my ");
+    app.app_mut().save(false);
+    app.app_mut().save(true);
+    app.wait("the saves", |app| !app.app().is_busy());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "my one");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "my one");
+    assert_eq!(app.tabs(), ["copy.txt"]);
+}
+
+#[test]
+fn a_save_that_fails_after_its_tab_was_closed_is_reported() {
+    let path = file("plan.txt", "one");
+    let mut app = start_with(vec![path.clone()]);
+    protect(&path, true);
+    app.app_mut().save(false);
+    app.ctrl(Key::W);
+    app.wait("the problem", |app| app.sees("Dismiss"));
+    protect(&path, false);
+    let told = |l: &String| l.contains("plan.txt wasn't saved") && l.contains("Ctrl+Shift+T");
+    assert!(app.labels().iter().any(told));
+}
+
+/// Sets the "Read-only" box of a file in Windows.
+fn protect(path: &std::path::Path, on: bool) {
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(on);
+    std::fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn a_file_that_another_program_locks_stays_a_recent_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (data, path) = (folder(), file("budget.sql", "select 1"));
+    drop(start_in(Some(data.clone()), vec![path.clone()]));
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let mut app = start_in(Some(data), vec![path.clone()]);
+    assert!(app.labels().iter().any(|l| l.starts_with("Couldn't open")));
+    drop(lock);
+    app.press(Key::F1);
+    app.type_text("recent budget");
+    app.press(Key::Enter);
+    app.wait("the file", |app| !app.app().is_busy());
+    assert_eq!(app.shown(), "select 1");
+}

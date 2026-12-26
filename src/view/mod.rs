@@ -253,7 +253,7 @@ impl View {
     }
 
     /// Follows the changes of the text since the last call.
-    fn follow(&mut self, doc: &Document) {
+    pub fn follow(&mut self, doc: &Document) {
         if self.version == doc.version() {
             return;
         }

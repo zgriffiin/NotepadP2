@@ -56,7 +56,11 @@ impl eframe::App for App {
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());
-        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        // Setting it asks for another frame, so it is set only when it is another one.
+        if self.window_title != title {
+            self.window_title.clone_from(&title);
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
     }
 }
 
