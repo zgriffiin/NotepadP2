@@ -83,7 +83,7 @@ pub const COMMANDS: &[Command] = &[
         ..FORMAT
     },
     Command {
-        name: "Check list",
+        name: "Checklist",
         words: "items tasks to-do format",
         run: |app, _| app.format(Format::Checks),
         ..FORMAT

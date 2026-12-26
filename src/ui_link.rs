@@ -66,7 +66,7 @@ fn contents(ui: &mut Ui, state: &mut LinkBox, p: &Palette) -> Option<Choice> {
         first.request_focus();
     }
     ui.label(
-        RichText::new("A web page, an e-mail address, or a file.")
+        RichText::new("A web page, an e-mail address, or the path of a file.")
             .size(12.0)
             .color(p.text_weak),
     );

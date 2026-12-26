@@ -361,7 +361,7 @@ fn block_commands_change_the_selected_lines() {
         ),
         ("- «a\n- b»", &[Run("Bulleted list")], "«a\n\nb»", "a\n\nb"),
         ("- «a\n- b»", &[Run("Numbered list")], "1. «a\n2. b»", "1. a\n2. b"),
-        ("«a\nb»", &[Run("Check list")], "- [ ] «a\n- [ ] b»", "☐ a\n☐ b"),
+        ("«a\nb»", &[Run("Checklist")], "- [ ] «a\n- [ ] b»", "☐ a\n☐ b"),
         ("x\n‸a", &[Run("Bulleted list")], "x\n\n- ‸a", "x\n\n• a"),
         ("- [ ] ‸a", &[Run("Check or uncheck item")], "- [x] ‸a", "☑ a"),
         ("- [x] ‸a", &[Run("Check or uncheck item")], "- [ ] ‸a", "☐ a"),

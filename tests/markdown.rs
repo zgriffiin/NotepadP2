@@ -305,7 +305,7 @@ fn markdown_commands_are_only_there_for_markdown() {
         app.press(Key::Escape);
         is_there
     };
-    let names = ["Bold", "Heading 1", "Check list", "Insert link", "Show Markdown source"];
+    let names = ["Bold", "Heading 1", "Checklist", "Insert link", "Show Markdown source"];
     for name in names {
         assert!(!offers(&mut app, name), "{name} in a text file");
     }
