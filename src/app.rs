@@ -1,18 +1,24 @@
 //! The state of the app. Drawing lives in the `ui_*` modules, and what the app can do in the
 //! modules below, each with its list of commands.
 
+pub mod arrange;
 pub mod files;
 pub mod look;
 pub mod tabs;
 pub mod text;
 
+use crate::commands::Command;
 use crate::settings::{self, Settings};
 use crate::store::Store;
 use crate::theme;
 use crate::ui_commands::CommandsBox;
+use crate::ui_go_to_line::GoToLine;
+use crate::ui_menu::OpenMenu;
+use crate::window_place::{self, WindowPlace};
 use eframe::egui;
 use files::Files;
-use std::path::PathBuf;
+use std::mem::discriminant;
+use std::path::{Path, PathBuf};
 pub use tabs::Tab;
 
 /// Something the UI asks for, done after the frame is drawn.
@@ -26,12 +32,26 @@ pub struct App {
     pub settings: Settings,
     pub(crate) store: Store,
     pub(crate) files: Files,
-    pub(crate) commands_box: Option<CommandsBox>,
+    pub(crate) front: Option<Front>,
+    pub(crate) menu: Option<OpenMenu>,
+    pub(crate) window: WindowPlace,
+    /// The title the window has.
+    pub(crate) window_title: String,
+    /// Shows a file in Windows Explorer. Tests put their own in place.
+    pub explorer: fn(&Path),
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
     next_tab: u64,
     later: Vec<Later>,
+}
+
+/// What is open in front of the text. There is one at a time.
+pub(crate) enum Front {
+    Commands(CommandsBox),
+    GoToLine(GoToLine),
+    /// With true once it was drawn.
+    Settings(bool),
 }
 
 /// A line of text over the foot of the window.
@@ -53,12 +73,17 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             store,
             files: Files::new(&cc.egui_ctx),
-            commands_box: None,
+            front: None,
+            menu: None,
+            window: WindowPlace::default(),
+            window_title: String::new(),
+            explorer: arrange::show_in_explorer,
             message: None,
             closed: Vec::new(),
             next_tab: 1,
             later: Vec::new(),
         };
+        window_place::restore(cc, app.settings.window);
         app.new_note();
         app.apply_theme(&cc.egui_ctx);
         app.open(files);
@@ -102,6 +127,29 @@ impl App {
 
     /// True while something in front of the text has the keyboard.
     pub fn dialog_open(&self) -> bool {
-        self.commands_box.is_some()
+        self.front.is_some() || self.menu.is_some()
+    }
+
+    /// Opens this in front of the text, or closes it when it is open.
+    pub(crate) fn toggle(&mut self, front: Front) {
+        self.front = if self.has_in_front(&front) { None } else { Some(front) };
+    }
+
+    fn has_in_front(&self, front: &Front) -> bool {
+        self.front
+            .as_ref()
+            .is_some_and(|f| discriminant(f) == discriminant(front))
+    }
+
+    /// Runs a command whose shortcut was pressed. What is open in front makes room for it, but
+    /// a command for how the app looks, such as the text size, leaves it open.
+    pub(crate) fn run_shortcut(&mut self, command: &Command, ctx: &egui::Context) {
+        self.menu = None;
+        let front = self.front.as_ref().map(discriminant);
+        (command.run)(self, ctx);
+        let changes_look = look::COMMANDS.iter().any(|c| c.name == command.name);
+        if !changes_look && self.front.as_ref().map(discriminant) == front {
+            self.front = None;
+        }
     }
 }

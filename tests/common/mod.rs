@@ -70,6 +70,64 @@ pub fn start_in(data: Option<PathBuf>, files: Vec<PathBuf>) -> TestApp {
     app
 }
 
+/// Notes with these texts, the last in view.
+pub fn notes(texts: &[&str]) -> TestApp {
+    let mut app = start();
+    for (index, text) in texts.iter().enumerate() {
+        if index > 0 {
+            app.ctrl(Key::N);
+        }
+        app.type_text(text);
+    }
+    app
+}
+
+/// Titles of notes as the owner has them: many, and long.
+const NOTES: [&str; 9] = [
+    "Permit review meeting, questions for the building department",
+    "Utility billing go-live checklist",
+    "SELECT * FROM PermitHeader WHERE Status = 'Issued'",
+    "Call back about the backflow device import",
+    "Data conversion: accounts that have no service address",
+    "Agenda",
+    "Fee schedule changes for January, still to be confirmed by finance",
+    "Inspection types to add before the training",
+    "2026-11-03 notes",
+];
+
+/// The app with 35 tabs: 10 files, and then notes, of which two files and a note are pinned.
+/// A file is in view.
+pub fn start_with_many_tabs(data: Option<PathBuf>) -> TestApp {
+    let names = [
+        "Readme.md",
+        "export-permits.xml",
+        "NGEvents.log",
+        "fees.sql",
+        "appsettings.json",
+        "Cutover plan.md",
+        "message.eml",
+        "web.config",
+        "accounts.csv.txt",
+        "Release notes 2026.1.md",
+    ];
+    let mut app = start_in(data, Vec::new());
+    for name in names {
+        app.app_mut().open(vec![file(name, "one\ntwo\nthree\n")]);
+        app.wait("the file to open", |app| !app.app().is_busy());
+    }
+    for i in 0..25 {
+        app.ctrl(Key::N);
+        app.type_text(NOTES[i % NOTES.len()]);
+    }
+    for index in [0, 5, 10] {
+        app.app_mut().active = index;
+        app.command("Pin tab");
+    }
+    app.app_mut().active = 10;
+    app.settle();
+    app
+}
+
 pub struct TestApp {
     pub harness: Harness<'static, App>,
 }
@@ -124,6 +182,27 @@ impl TestApp {
         nodes.filter_map(|n| n.accesskit_node().label().or(n.value())).collect()
     }
 
+    /// Where what has this label is.
+    pub fn rect(&self, label: &str) -> egui::Rect {
+        self.harness.get_by_label(label).rect()
+    }
+
+    /// The name of what has the keyboard.
+    pub fn focused(&self) -> Option<String> {
+        let nodes = self.harness.root().children_recursive();
+        nodes
+            .filter(|n| n.is_focused())
+            .find_map(|n| n.accesskit_node().label())
+    }
+
+    /// The commands on screen: the entries of the menu or of the commands box that is open.
+    pub fn menu(&self) -> Vec<String> {
+        let known: Vec<&str> = notepadp2::commands::all().map(|c| c.name).collect();
+        let buttons = self.harness.query_all_by_role(egui::accesskit::Role::Button);
+        let names = buttons.filter_map(|n| n.accesskit_node().label());
+        names.filter(|l| known.contains(&l.as_str())).collect()
+    }
+
     pub fn sees(&self, label: &str) -> bool {
         self.harness.query_all_by_label(label).next().is_some()
     }
@@ -158,6 +237,26 @@ impl TestApp {
     /// Clicks what has this label.
     pub fn click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
+        self.settle();
+    }
+
+    /// Right-clicks what has this label.
+    pub fn right_click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click_secondary();
+        self.settle();
+    }
+
+    pub fn right_click_at(&mut self, pos: Pos2) {
+        self.harness.hover_at(pos);
+        for pressed in [true, false] {
+            let event = Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.harness.event(event);
+        }
         self.settle();
     }
 

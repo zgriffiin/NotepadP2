@@ -150,7 +150,7 @@ impl View {
             Key::ArrowRight if command => motion::next_word(cx.doc, from),
             Key::ArrowLeft => self.char_before(cx, from),
             Key::ArrowRight => self.char_after(cx, from),
-            Key::ArrowUp | Key::ArrowDown if command => return None,
+            Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown if command => return None,
             Key::ArrowUp => self.row_beside(cx, from, false),
             Key::ArrowDown => self.row_beside(cx, from, true),
             Key::PageUp => self.page_beside(cx, from, false),
