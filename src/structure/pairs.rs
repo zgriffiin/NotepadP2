@@ -77,7 +77,7 @@ impl<'a> Matcher<'a> {
     /// The bracket at the byte `at`, if there is one. `None` when it is no bracket or opens.
     pub fn bracket(&mut self, text: &'a str, at: usize) -> Option<Closed> {
         let range = at..at + 1;
-        match &text[range.clone()] {
+        match text.get(range.clone())? {
             open @ ("{" | "[" | "(") => {
                 self.open(open, range.clone(), range);
                 None

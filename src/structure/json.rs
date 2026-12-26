@@ -98,7 +98,8 @@ pub fn check(reading: &mut Reading<'_>, relaxed: bool) -> Vec<End> {
         if reading.problem.is_none() {
             grammar.check(reading, &part, matcher.last_name());
         }
-        if let Some(closed) = matcher.bracket(text, part.range.start) {
+        let is_bracket = matches!(part.kind, Kind::Open | Kind::Close);
+        if is_bracket && let Some(closed) = matcher.bracket(text, part.range.start) {
             check_close(reading, &matcher, part.range.clone(), &closed);
         }
         if part.kind == Kind::Close && matcher.last_open().is_none() {
@@ -237,10 +238,12 @@ impl Grammar {
 
 fn check_string(reading: &mut Reading<'_>, range: Range<usize>) {
     let string = &reading.text[range.clone()];
-    let inside = string[1..].strip_suffix('"');
     let mut bytes = string.bytes().enumerate().skip(1);
     while let Some((at, byte)) = bytes.next() {
         let start = range.start + at;
+        if byte == b'"' {
+            return;
+        }
         if byte < 0x20 {
             return reading.report(start..start + 1, |line| {
                 format!("The text on line {line} has a tab or a control character. Write a tab as \\t.")
@@ -264,11 +267,9 @@ fn check_string(reading: &mut Reading<'_>, range: Range<usize>) {
             });
         }
     }
-    if inside.is_none() {
-        reading.report(range, |line| {
-            format!("The text that starts on line {line} has no closing quote.")
-        });
-    }
+    reading.report(range, |line| {
+        format!("The text that starts on line {line} has no closing quote.")
+    });
 }
 
 fn check_word(reading: &mut Reading<'_>, range: Range<usize>) {

@@ -136,10 +136,20 @@ impl Outside {
                 }
                 self.root.get_or_insert(name);
             }
-            Kind::Declaration => self.declared = true,
+            Kind::Declaration if is_outside && self.root.is_none() && text.starts_with("<!DOCTYPE") => {
+                self.declared = true;
+            }
+            Kind::Declaration => reading.report(part.range.start..part.range.start + 2, |line| {
+                format!("The <! on line {line} does not start a comment, CDATA or DOCTYPE.")
+            }),
             Kind::Instruction if part.range.start > 0 && is_xml_declaration(text) => {
                 reading.report(part.range.clone(), |line| {
                     format!("The XML declaration on line {line} must be at the very start of the text.")
+                });
+            }
+            Kind::Instruction if text.starts_with("<?xml ") && !is_complete(text) => {
+                reading.report(part.range.clone(), |line| {
+                    format!("The XML declaration on line {line} must look like <?xml version=\"1.0\"?>.")
                 });
             }
             _ => {}
@@ -189,6 +199,28 @@ fn is_reference(name: &str) -> bool {
 fn is_xml_declaration(text: &str) -> bool {
     let after = text.strip_prefix("<?xml").unwrap_or_default();
     after.starts_with(char::is_whitespace)
+}
+
+/// True when the XML declaration has a version, and after it nothing but an encoding and
+/// "standalone".
+fn is_complete(declaration: &str) -> bool {
+    let mut rest = declaration.trim_start_matches("<?xml").trim_end_matches("?>");
+    let mut found = 0;
+    for name in ["version", "encoding", "standalone"] {
+        let Some(after) = rest.trim_start().strip_prefix(name) else {
+            continue;
+        };
+        let value = after.trim_start().strip_prefix('=').unwrap_or_default().trim_start();
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            return false;
+        };
+        let Some((_, after)) = value[1..].split_once(quote) else {
+            return false;
+        };
+        rest = after;
+        found += 1;
+    }
+    found > 0 && declaration.contains("version") && rest.trim().is_empty()
 }
 
 /// Goes through the parts of a text. They follow each other without gaps.

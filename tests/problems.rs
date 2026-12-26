@@ -72,6 +72,16 @@ const XML: &[(&str, &str, &str)] = &[
         "<b",
     ),
     (
+        "<?xml verson=\"1.0\"?><a/>",
+        "The XML declaration on line 1 must look like <?xml version=\"1.0\"?>.",
+        "<?xml verson=\"1.0\"?>",
+    ),
+    (
+        "<a>\n<!- b --></a>",
+        "The <! on line 2 does not start a comment, CDATA or DOCTYPE.",
+        "<!",
+    ),
+    (
         "\n<?xml version=\"1.0\"?><a/>",
         "The XML declaration on line 2 must be at the very start of the text.",
         "<?xml version=\"1.0\"?>",
