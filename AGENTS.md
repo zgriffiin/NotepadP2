@@ -27,7 +27,7 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - There is one window for each data folder (`src/instance`), held by a named mutex, so a run with its own `APPDATA` is separate from the user's window.
 - Something to do whose name is only known at run time, such as a recent file, is an `Entry` (`commands::entries`).
 - UI code asks for changes with `app.later(...)`, which runs after the frame is drawn.
-- The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `fsutil::write_atomically`, so a failed save never damages them.
+- The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `files::save`, so a failed save never damages them.
 - **What a tab must remember after a restart is in `Record`** (`src/app/saved.rs`, which also says which files are written and in what order), and its change is in `App::fingerprint` (`src/app/session.rs`). A text leaves the disk when its tab is in neither `app.tabs` nor `app.closed`, so close tabs with `App::close_tab` only. A tab with `loading` set has no text yet.
 - Text on screen follows the `ui-ux` skill. Icons come from the Windows icon font.
 - Pin new crates to versions at least 48 hours old, and prefer a small amount of code to a new crate.

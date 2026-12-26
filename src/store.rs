@@ -1,15 +1,16 @@
 //! The app's own files, in its data folder. They are written on a thread of their own, so the
 //! window never waits for the disk.
 
+use crate::files::reason;
 use crate::fsutil::replace_own;
 use ropey::Rope;
 use serde::{Serialize, de::DeserializeOwned};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the thread does with a file.
 enum Work {
@@ -23,6 +24,10 @@ type Problem = Arc<Mutex<Option<String>>>;
 
 /// How often a file is tried that another program, such as a virus scanner, holds for a moment.
 const TRIES: u32 = 5;
+/// After that, it is tried again this often,
+const TRY_AGAIN: Duration = Duration::from_secs(1);
+/// and for this long when the app closes.
+const LONGEST_CLOSE: Duration = Duration::from_secs(10);
 
 /// The data folder. Dropping it waits until everything is written.
 pub struct Store {
@@ -58,18 +63,16 @@ impl Store {
 
     /// Reads a JSON file; `None` when it is missing or damaged.
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        serde_json::from_slice(&self.read(name).ok()?).ok()
+        serde_json::from_slice(&read(&self.folder.as_ref()?.join(name)).ok()?).ok()
     }
 
-    /// Reads a text. What is damaged in it shows as "�".
-    pub fn load_text(&self, name: &str) -> io::Result<String> {
-        let bytes = self.read(name)?;
-        Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
-    }
-
-    fn read(&self, name: &str) -> io::Result<Vec<u8>> {
-        let folder = self.folder.as_ref().ok_or(io::ErrorKind::NotFound)?;
-        retry(|| std::fs::read(folder.join(name)))
+    /// What reads a text, on any thread. What is damaged in the text shows as "�".
+    pub fn text_reader(&self, name: &str) -> impl FnOnce() -> io::Result<String> + Send + use<> {
+        let path = self.folder.as_ref().map(|folder| folder.join(name));
+        move || {
+            let bytes = read(&path.ok_or(io::ErrorKind::NotFound)?)?;
+            Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+        }
     }
 
     /// Writes a JSON file in the background. Files are written in the order of the calls.
@@ -83,7 +86,7 @@ impl Store {
         self.send(name, Work::Text(text.clone()));
     }
 
-    /// Deletes a file after the files before it are written, and only when all of them were.
+    /// Deletes a file when all files before it are written.
     pub fn delete(&self, name: &str) {
         self.send(name, Work::Delete);
     }
@@ -94,9 +97,9 @@ impl Store {
         }
     }
 
-    /// Why a file could not be written, once.
-    pub fn take_problem(&self) -> Option<String> {
-        self.problem.lock().ok()?.take()
+    /// Why files could not be written the last time. They are tried again until they are.
+    pub fn problem(&self) -> Option<String> {
+        self.problem.lock().ok()?.clone()
     }
 }
 
@@ -110,35 +113,61 @@ impl Drop for Store {
 }
 
 fn write_all(queue: &Receiver<Job>, problem: &Problem) {
-    while let Ok(first) = queue.recv() {
-        // Of several versions of one file, only the newest is written.
-        let mut jobs = vec![first];
-        while let Ok((path, work)) = queue.try_recv() {
+    // What is not done yet, because writing failed.
+    let mut jobs: Vec<Job> = Vec::new();
+    // When the app closed.
+    let mut closed: Option<Instant> = None;
+    loop {
+        let next = if jobs.is_empty() {
+            queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            queue.recv_timeout(TRY_AGAIN)
+        };
+        let is_closed = matches!(next, Err(RecvTimeoutError::Disconnected));
+        for (path, work) in next.ok().into_iter().chain(queue.try_iter()) {
+            // Of several versions of one file, only the newest is written.
             jobs.retain(|(other, _)| *other != path);
             jobs.push((path, work));
         }
-        // Files that are no longer needed go last, so a crash in between loses nothing.
-        jobs.sort_by_key(|(_, work)| matches!(work, Work::Delete));
-        let mut failed = false;
-        for (path, work) in jobs {
-            let done = match work {
-                Work::Write(bytes) => write(&path, &bytes),
-                Work::Text(text) => write(&path, text.to_string().as_bytes()),
-                Work::Delete => {
-                    if !failed {
-                        let _ = retry(|| std::fs::remove_file(&path));
-                    }
-                    continue;
-                }
-            };
-            if let Err(error) = done {
-                failed = true;
-                if let Ok(mut problem) = problem.lock() {
-                    *problem = Some(error.to_string());
-                }
+        if !jobs.is_empty() {
+            let why = work_off(&mut jobs);
+            if let Ok(mut problem) = problem.lock() {
+                *problem = why;
             }
         }
+        if is_closed {
+            let since = *closed.get_or_insert_with(Instant::now);
+            if jobs.is_empty() || since.elapsed() > LONGEST_CLOSE {
+                return;
+            }
+            std::thread::sleep(TRY_AGAIN / 4);
+        }
     }
+}
+
+/// Does the jobs and keeps those that failed. Returns why the last one failed. Files that are
+/// no longer needed are deleted when everything is written, so a crash in between, or a disk
+/// that is full, loses nothing.
+fn work_off(jobs: &mut Vec<Job>) -> Option<String> {
+    let mut why = None;
+    jobs.retain(|(path, work)| {
+        let done = match work {
+            Work::Write(bytes) => write(path, bytes),
+            Work::Text(text) => write(path, text.to_string().as_bytes()),
+            Work::Delete => return true,
+        };
+        done.map_err(|error| why = Some(reason(&error))).is_err()
+    });
+    if why.is_none() {
+        for (path, _) in jobs.drain(..) {
+            let _ = retry(|| std::fs::remove_file(&path));
+        }
+    }
+    why
+}
+
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    retry(|| std::fs::read(path))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {

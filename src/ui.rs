@@ -5,7 +5,8 @@ use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button};
 use crate::{commands, ui_ask, ui_commands, ui_notice, ui_tabs};
-use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
+use eframe::egui::accesskit::Live;
+use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Key, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
 
 /// How long a message that is not a problem stays, in seconds.
 const MESSAGE_TIME: f64 = 5.0;
@@ -39,6 +40,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let p = theme::palette(ui);
         let ctx = ui.ctx().clone();
+        // Esc closes a message when nothing in front of the window takes it.
+        let esc = !self.dialog_open() && ctx.input(|i| i.key_pressed(Key::Escape));
         ui_tabs::tabs(self, ui, &p);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface))
@@ -57,21 +60,25 @@ impl eframe::App for App {
             });
         ui_commands::commands_box(self, &ctx, &p);
         ui_ask::question(self, &ctx, &p);
-        message(self, &ctx, &p);
+        message(self, &ctx, &p, esc);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());
-        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        // Setting it asks for another frame, so it is set only when it is another one.
+        if self.window_title != title {
+            self.window_title.clone_from(&title);
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
     }
 }
 
 /// The message over the foot of the window.
-fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
+fn message(app: &mut App, ctx: &egui::Context, p: &Palette, esc: bool) {
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
     let width = ctx.content_rect().width();
     let until = *message.until.get_or_insert(now + MESSAGE_TIME);
     let stays = message.is_problem || message.action.is_some();
-    let mut close = !stays && now >= until;
+    let mut close = esc || !stays && now >= until;
     let mut run = None;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
@@ -83,9 +90,13 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // The rest of the row is for the buttons.
-                        ui.set_max_width((width - 300.0).max(200.0));
-                        ui.label(RichText::new(&message.text).color(p.text));
+                        ui.vertical(|ui| {
+                            // The rest of the row is for the buttons.
+                            ui.set_max_width((width - 300.0).max(200.0));
+                            let label = ui.label(RichText::new(&message.text).color(p.text));
+                            // A screen reader reads it when it appears.
+                            ctx.accesskit_node_builder(label.id, |node| node.set_live(Live::Polite));
+                        });
                         if let Some((label, action)) = message.action {
                             run = button(ui, label, Kind::Primary).clicked().then_some(action);
                             close |= run.is_some() | button(ui, "Not now", Kind::Secondary).clicked();

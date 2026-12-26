@@ -48,6 +48,7 @@ fn pictures_of_files() {
     let data = folder();
     let files = vec![program, gone.clone(), export, plan.clone()];
     let mut app = start_in(Some(data.clone()), files);
+    app.command("Use the light theme");
     app.type_text("Draft: ");
     std::fs::write(&plan, "Step 1: training for supervisors\r\n").unwrap();
     app.wait("the question", |app| app.sees("Load the new version"));

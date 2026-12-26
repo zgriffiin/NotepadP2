@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -94,12 +95,17 @@ impl Saved {
                 .collect()
         }
         let stored: Stored = store.load(name)?;
-        Some(Self {
+        let mut saved = Self {
             active: stored.active,
             tabs: each(stored.tabs),
             closed: each(stored.closed),
             gone: stored.gone,
-        })
+        };
+        // Any other name could lead to a file that is not a text of the app.
+        for record in saved.records() {
+            record.text = record.text.take().filter(|name| parts(name).is_some());
+        }
+        Some(saved)
     }
 
     fn save(&self, store: &Store, name: &str) {
@@ -186,13 +192,9 @@ impl Slot {
         self.texts.insert(name.to_owned());
     }
 
-    pub fn load_text(&self, store: &Store, name: &str) -> std::io::Result<String> {
-        store.load_text(&format!("{}/{name}", self.name))
-    }
-
-    /// A text that could not be read stays on disk, and is tried again at the next start.
-    pub fn leave_text(&mut self, name: &str) {
-        self.texts.remove(name);
+    /// What reads the text, on any thread.
+    pub fn text_reader(&self, store: &Store, name: &str) -> impl FnOnce() -> io::Result<String> + Send + use<> {
+        store.text_reader(&format!("{}/{name}", self.name))
     }
 
     /// Writes the session, and then deletes the texts it no longer has.
@@ -337,12 +339,13 @@ fn attach_new_texts(saved: &mut Saved, texts: &HashSet<String>) {
     new.sort_by_key(|name| parts(name));
     for name in new {
         let Some((id, number)) = parts(name) else { continue };
+        let is_closed = saved.closed.iter().any(|c| c.tab.id == id);
         let tab = saved.tabs.iter_mut().find(|r| r.id == id);
         let is_newer = |r: &Record| r.text.as_deref().and_then(parts).is_none_or(|(_, n)| n < number);
         match tab {
             Some(tab) if is_newer(tab) => tab.text = Some(name.clone()),
             tab => {
-                let id = if tab.is_some() { number } else { id };
+                let id = if tab.is_some() || is_closed { number } else { id };
                 saved.tabs.push(Record {
                     id,
                     text: Some(name.clone()),

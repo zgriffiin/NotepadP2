@@ -1,11 +1,12 @@
 //! "Import tabs from Notepad++". Reading is done in `notepad.rs`, on a thread.
 
 use super::files::Done;
+use super::outside::Outside;
 use super::saved::Origin;
 use super::{App, Message, Tab};
 use crate::commands::Command;
 use crate::doc::Document;
-use crate::doc::{Edit, Kind as EditKind, Selection};
+use crate::doc::{Edit, Selection};
 use crate::files::Opened;
 use crate::notepad;
 use crate::view::{Anchor, View};
@@ -43,7 +44,10 @@ impl App {
         }
         let tabs = if count == 1 { "tab" } else { "tabs" };
         self.message = Some(Message {
-            text: format!("Import {count} open {tabs} from Notepad++? You can also do this later from All commands."),
+            text: format!(
+                "Import {count} open {tabs} from Notepad++, with all unsaved text? Notepad++ stays as it is. \
+                 You can also do this later from All commands (Ctrl+Shift+P)."
+            ),
             is_problem: false,
             until: None,
             action: Some(("Import tabs", App::import)),
@@ -53,6 +57,7 @@ impl App {
     pub fn import(&mut self) {
         if let Some(folder) = self.notepad.clone() {
             self.read(move || Done::NotepadRead(notepad::read(&folder)));
+            self.tell("Importing tabs from Notepad++…", false);
         }
     }
 
@@ -78,7 +83,7 @@ impl App {
             }
         }
         if let Some(id) = blank.filter(|_| count > 0) {
-            self.tabs.retain(|tab| tab.id != id);
+            self.tabs.retain(|tab| tab.id != id || !tab.is_blank());
         }
         self.active = self.active.min(self.tabs.len() - 1);
         if let Some(id) = in_view {
@@ -95,7 +100,7 @@ impl App {
         let text = &loaded.base.text;
         let origin = from.unsaved.as_ref().map(|name| Origin {
             name: name.clone(),
-            text: hash(text.chars()),
+            text: from.hash,
         });
         let same = |t: &Tab| {
             origin
@@ -113,13 +118,16 @@ impl App {
         }
         if let Some(index) = there {
             let tab = &mut self.tabs[index];
-            if tab.is_untouched() {
-                let selection = tab.doc.selection();
+            if tab.is_untouched(Some(tab.id) == open) {
                 let edit = Edit::new(0..tab.doc.len(), text.to_string());
-                tab.doc.apply(vec![edit], selection, EditKind::Whole);
+                tab.doc.follow_file(vec![edit], loaded.base.format);
+                tab.doc.mark_modified();
                 tab.origin = origin;
                 if tab.path.is_some() {
+                    // The changes were made to the version that Notepad++ knew. If the file is
+                    // another one now, the user is asked before a save replaces that.
                     tab.disk = Some(loaded.stamp);
+                    tab.outside = Outside::default();
                 }
                 return Some(tab.id);
             }
@@ -140,7 +148,7 @@ impl App {
             tab.name = None;
             tab.disk = Some(loaded.stamp);
         }
-        tab.format = loaded.base.format;
+        tab.doc.format = loaded.base.format;
         if origin.is_some() {
             tab.doc.mark_modified();
         } else {
@@ -161,11 +169,12 @@ impl App {
 }
 
 impl Tab {
-    /// True when the user changed nothing since the tab was opened or imported.
-    fn is_untouched(&self) -> bool {
-        let is_saved = self.path.is_some() && !self.doc.is_modified();
-        let as_imported = |text: &Rope| self.origin.as_ref().is_some_and(|o| o.text == hash(text.chars()));
-        self.loading.is_none() && (is_saved || as_imported(self.doc.text()))
+    /// True when the user changed nothing since the tab was imported or, for `same_file`, since
+    /// it was opened or saved.
+    fn is_untouched(&self, same_file: bool) -> bool {
+        let is_saved = same_file && !self.doc.is_modified();
+        let as_imported = |text: &Rope| self.origin.as_ref().is_some_and(|o| o.text == notepad::hash(text));
+        self.loading.is_none() && !self.doc.read_only && (is_saved || as_imported(self.doc.text()))
     }
 }
 
@@ -175,24 +184,22 @@ fn is_default_name(name: &str) -> bool {
     number.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// A number for a text that stays the same in later versions of the app (FNV-1a).
-fn hash(text: impl Iterator<Item = char>) -> u64 {
-    text.fold(0xcbf2_9ce4_8422_2325, |hash, c| {
-        (hash ^ u64::from(u32::from(c))).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
 fn summary(count: usize, failed: &[String]) -> String {
     let done = match count {
-        0 => "There is nothing new to import from Notepad++.".to_owned(),
-        1 => "Imported 1 tab from Notepad++.".to_owned(),
+        0 if failed.is_empty() => return "There is nothing new to import from Notepad++.".into(),
+        0 => String::new(),
+        1 => "Imported 1 tab from Notepad++.".into(),
         _ => format!("Imported {count} tabs from Notepad++."),
     };
     let names = failed.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
-    match failed.len() {
-        0 => done,
-        1 => format!("{done} Couldn't open {names}."),
-        n if n <= NAMES => format!("{done} Couldn't open {n} files: {names}."),
-        n => format!("{done} Couldn't open {n} files: {names} and {} more.", n - NAMES),
-    }
+    let failed = match failed.len() {
+        0 => return done,
+        1 => format!("Couldn't open {names}. It is still in Notepad++."),
+        n if n <= NAMES => format!("Couldn't open {n} files: {names}. They are still in Notepad++."),
+        n => format!(
+            "Couldn't open {n} files: {names} and {} more. They are still in Notepad++.",
+            n - NAMES
+        ),
+    };
+    format!("{done} {failed}").trim_start().to_owned()
 }

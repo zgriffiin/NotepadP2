@@ -48,6 +48,7 @@ pub struct App {
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Closed>,
+    pub(crate) window_title: String,
     next_tab: u64,
     /// Nothing was kept in the data folder before.
     is_first_start: bool,
@@ -89,6 +90,7 @@ impl App {
             questions: VecDeque::new(),
             message: None,
             closed: Vec::new(),
+            window_title: String::new(),
             next_tab: 1,
             is_first_start: false,
             notepad: None,

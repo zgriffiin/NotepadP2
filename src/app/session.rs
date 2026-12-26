@@ -10,6 +10,7 @@ use crate::view::{Anchor, View};
 use eframe::egui;
 use ropey::Rope;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,8 +18,6 @@ use std::time::{Duration, Instant, SystemTime};
 const PAUSE: Duration = Duration::from_millis(500);
 /// and at least this often while it changes.
 const LONGEST: Duration = Duration::from_secs(3);
-/// After a write failed, it is tried again.
-const TRY_AGAIN: Duration = Duration::from_secs(5);
 /// Closed tabs are kept for 30 days, in seconds.
 const CLOSED_KEPT: u64 = 30 * 24 * 60 * 60;
 
@@ -55,8 +54,8 @@ pub struct Session {
     seen: u64,
     /// The first and the last change that are not kept yet.
     changed: Option<(Instant, Instant)>,
-    /// How many texts could not be read.
-    unread: usize,
+    /// A text of the session is no longer on disk.
+    is_missing: bool,
     /// The user was told that writing fails.
     told: bool,
 }
@@ -100,14 +99,16 @@ impl App {
         let (first, rest): (Vec<_>, Vec<_>) = tabs.into_iter().enumerate().partition(|(_, r)| r.id == active);
         let mut restored: Vec<(usize, Tab)> = Vec::new();
         for (place, record) in first.into_iter().chain(rest) {
-            restored.extend(self.restore(record).map(|tab| (place, tab)));
+            let text = self.text_reader(&record).map(|read| read());
+            restored.extend(self.restore(record, text).map(|tab| (place, tab)));
         }
         restored.sort_by_key(|(place, _)| *place);
         if found.is_damaged {
-            let text = "The list of tabs was damaged. Your notes are here, but some files may have to be opened again.";
+            let text = "The list of open tabs was damaged. All notes and unsaved changes are restored. If a file is \
+                        missing from the tabs, open it again.";
             self.tell(text, true);
-        } else if self.session.unread > 0 {
-            let text = "Couldn't read the text of some notes. NotepadP2 tries again when it starts the next time.";
+        } else if self.session.is_missing {
+            let text = "Couldn't restore all notes and unsaved changes, because their text is no longer on this PC.";
             self.tell(text, true);
         }
         self.tabs = restored.into_iter().map(|(_, tab)| tab).collect();
@@ -124,20 +125,26 @@ impl App {
         }
     }
 
-    /// Makes the tab again. The text of a file without unsaved changes comes later, because
-    /// the disk or the network can be slow. `None` when the text of a note cannot be read.
-    fn restore(&mut self, record: Record) -> Option<Tab> {
-        let kept = record.text.as_ref().and_then(|name| {
-            let slot = self.session.slot.as_mut()?;
-            let text = slot.load_text(&self.store, name);
-            if text.is_err() {
-                slot.leave_text(name);
-                self.session.unread += 1;
+    /// Reads the kept text of a tab, when it has one.
+    fn text_reader(&self, record: &Record) -> Option<impl FnOnce() -> io::Result<String> + Send + use<>> {
+        let slot = self.session.slot.as_ref()?;
+        Some(slot.text_reader(&self.store, record.text.as_ref()?))
+    }
+
+    /// Makes the tab again, with its kept text. The text of a file without unsaved changes comes
+    /// later, because the disk or the network can be slow. `None` when the text of a note is gone.
+    fn restore(&mut self, mut record: Record, text: Option<io::Result<String>>) -> Option<Tab> {
+        let mut kept = None;
+        if let (Some(name), Some(text)) = (&record.text, text) {
+            match text {
+                Ok(text) => kept = Some((name.clone(), text)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    self.session.is_missing = true;
+                    record.path.as_ref()?;
+                    record.text = None;
+                }
+                Err(error) => return Some(Tab::unread(record, Some(files::reason(&error)))),
             }
-            Some((name.clone(), text.ok()?))
-        });
-        if kept.is_none() && record.text.is_some() && record.path.is_none() {
-            return None;
         }
         let mut tab = Tab::new(record.id, kept.as_ref().map_or("", |(_, text)| text));
         tab.pinned = record.pinned;
@@ -149,7 +156,7 @@ impl App {
         }
         match kept {
             Some((name, _)) => {
-                tab.format = record.format;
+                tab.doc.format = record.format;
                 tab.disk = record.disk;
                 tab.doc.mark_modified();
                 tab.show_place(&record);
@@ -178,9 +185,9 @@ impl App {
                 tab.adopt(opened.loaded);
                 tab.show_place(&loading.record);
             }
-            Err(why) => {
+            Err(error) => {
                 if let Some(loading) = &mut tab.loading {
-                    loading.problem = Some(why);
+                    loading.problem = Some(error);
                 }
             }
         }
@@ -190,31 +197,76 @@ impl App {
         self.read(move || Done::Restored(id, files::open(&path).map(Box::new)));
     }
 
-    /// Reads the file of a restored tab once more, after that failed.
+    /// Reads a restored tab once more, after that failed.
     pub fn read_again(&mut self, id: u64) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        if let (Some(loading), Some(path)) = (&mut tab.loading, &tab.path)
-            && loading.problem.take().is_some()
-        {
-            let path = path.clone();
-            self.read_restored(id, path);
+        let failed = self.tabs[index].loading.as_ref().filter(|l| l.problem.is_some());
+        let Some(record) = failed.map(|l| l.record.clone()) else {
+            return;
+        };
+        self.tabs[index] = Tab {
+            pinned: self.tabs[index].pinned,
+            ..self.reread(record)
+        };
+    }
+
+    /// A tab that gets its text a moment later.
+    fn reread(&mut self, record: Record) -> Tab {
+        let id = record.id;
+        match self.text_reader(&record) {
+            Some(read) => self.read(move || Done::TextRead(id, read())),
+            None if record.path.is_some() => self.read_restored(id, record.path().unwrap_or_default()),
+            // An empty note.
+            None => return self.restore(record, None).unwrap_or_else(|| self.make_tab("")),
+        }
+        Tab::unread(record, None)
+    }
+
+    /// Takes in the kept text of a tab that was opened again.
+    pub(super) fn text_read(&mut self, id: u64, text: io::Result<String>) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let Some(loading) = &self.tabs[index].loading else {
+            return;
+        };
+        let (record, pinned, title) = (
+            loading.record.clone(),
+            self.tabs[index].pinned,
+            self.tabs[index].title(),
+        );
+        self.session.is_missing = false;
+        match self.restore(record, Some(text)) {
+            Some(tab) => self.tabs[index] = Tab { pinned, ..tab },
+            None => self.close_now(id),
+        }
+        if self.session.is_missing {
+            self.tell(
+                format!("Couldn't restore the unsaved text of {title}, because it is no longer on this PC."),
+                true,
+            );
         }
     }
 
     /// Puts a tab that left the window with the closed ones. Text of a file that is not saved
     /// is given up here, so ask first.
     pub(super) fn keep_closed(&mut self, tab: Tab) {
-        let what = if tab.path.is_some() {
+        let what = if tab.path.is_some() || tab.loading.is_some() {
             // Its file has the text. It is read again then, because it may change until then.
             let path = tab.path.clone();
             self.closed
                 .retain(|c| c.record().path().is_none() || c.record().path() != path);
-            What::Record(Record {
-                text: None,
-                ..tab.record()
-            })
+            let mut record = tab.record();
+            if tab.loading.is_none() {
+                record.text = None;
+            }
+            if tab.doc.is_modified() {
+                // Another import can bring the changes back that the user gave up here.
+                record.origin = None;
+            }
+            What::Record(record)
         } else {
             What::Tab(Box::new(tab))
         };
@@ -226,20 +278,17 @@ impl App {
     pub fn reopen_tab(&mut self) {
         let Some(closed) = self.closed.pop() else { return };
         let tab = match closed.what {
-            What::Tab(tab) => Some(*tab),
+            What::Tab(tab) => *tab,
             What::Record(record) => {
                 if let Some(path) = record.path()
                     && let Some(id) = self.tab_of(&path)
                 {
                     return self.activate(id);
                 }
-                self.restore(record)
+                self.reread(record)
             }
         };
-        match tab {
-            Some(tab) => self.add_tab(tab),
-            None => self.tell("Couldn't read the text of the closed note.", true),
-        }
+        self.add_tab(tab);
     }
 
     /// True when a note of Notepad++ is here, open or closed, with this text.
@@ -259,9 +308,7 @@ impl App {
             return;
         }
         let now = Instant::now();
-        if let Some(why) = self.store.take_problem() {
-            self.write_again(&why, now);
-        }
+        self.tell_problem();
         let seen = self.fingerprint();
         if seen != std::mem::replace(&mut self.session.seen, seen) {
             let first = self.session.changed.map_or(now, |(first, _)| first);
@@ -280,23 +327,15 @@ impl App {
         }
     }
 
-    fn write_again(&mut self, why: &str, now: Instant) {
-        for tab in &mut self.tabs {
-            if let Some(kept) = &mut tab.kept {
-                kept.text = Rope::new();
-            }
-        }
-        for closed in &mut self.closed {
-            if let What::Tab(tab) = &mut closed.what
-                && let Some(kept) = &mut tab.kept
-            {
-                kept.text = Rope::new();
-            }
-        }
-        let first = now + TRY_AGAIN;
-        self.session.changed = Some((first, first));
-        if !std::mem::replace(&mut self.session.told, true) {
-            let text = format!("Couldn't keep your notes on this PC. NotepadP2 tries again every few seconds. {why}");
+    /// Tells the user when writing fails, once until it works again.
+    fn tell_problem(&mut self) {
+        let problem = self.store.problem();
+        let is_new = problem.is_some() && !self.session.told;
+        self.session.told = problem.is_some();
+        if let Some(why) = problem.filter(|_| is_new) {
+            let text = format!(
+                "Couldn't save your notes and unsaved changes. Leave NotepadP2 open: it tries again every second. {why}"
+            );
             self.tell(text, true);
         }
     }
@@ -382,6 +421,19 @@ impl Closed {
 }
 
 impl Tab {
+    /// A tab whose text is on disk but is not read yet, or could not be read.
+    fn unread(record: Record, problem: Option<String>) -> Self {
+        let mut tab = Self::new(record.id, "");
+        tab.pinned = record.pinned;
+        tab.name.clone_from(&record.name);
+        tab.origin.clone_from(&record.origin);
+        if let Some(path) = record.path() {
+            tab.set_path(path);
+        }
+        tab.loading = Some(Loading { record, problem });
+        tab
+    }
+
     /// True when the tab has text that is in no file of the user.
     fn has_own_text(&self) -> bool {
         self.loading.is_none()
@@ -400,7 +452,7 @@ impl Tab {
             name: self.name.clone(),
             text: self.kept.as_ref().map(|kept| kept.name.clone()),
             kind: self.kind,
-            format: self.format,
+            format: self.doc.format,
             pinned: self.pinned,
             anchor: selection.anchor,
             head: selection.head,

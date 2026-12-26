@@ -6,7 +6,6 @@ use super::saved::Origin;
 use super::session::{Kept, Loading};
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
-use crate::encoding::Format;
 use crate::files::Stamp;
 use crate::fsutil::same_path;
 use crate::present::Kind;
@@ -27,7 +26,6 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// What kind of text it holds. Change it with `set_kind`.
     pub kind: Kind,
-    pub format: Format,
     /// The version of the file that the text comes from.
     pub disk: Option<Stamp>,
     pub outside: Outside,
@@ -53,7 +51,6 @@ impl Tab {
             doc,
             path: None,
             kind: Kind::Plain,
-            format: Format::default(),
             disk: None,
             outside: Outside::default(),
             pinned: false,
@@ -100,7 +97,7 @@ impl Tab {
 
     /// True for a note without text, which has nothing to keep.
     pub fn is_blank(&self) -> bool {
-        self.path.is_none() && self.doc.is_empty()
+        self.path.is_none() && self.doc.is_empty() && self.loading.is_none()
     }
 }
 
@@ -178,23 +175,37 @@ impl App {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return;
         };
+        // It closes when the save that runs is done.
+        if tab.close_when_saved {
+            return;
+        }
         if tab.path.is_none() || !tab.doc.is_modified() || tab.loading.is_some() {
             return self.close_now(id);
         }
-        let title = format!("Save changes to {}?", tab.title());
-        self.activate(id);
+        let (name, path) = (tab.title(), tab.path.as_deref().unwrap_or(Path::new("")).display());
+        let (title, text) = if tab.outside.is_gone() {
+            let text = format!("{path} was deleted, moved or renamed. If you don't save, the text will be lost.");
+            (format!("Save {name}?"), text)
+        } else {
+            let text = format!("If you don't save, your changes to {path} will be lost.");
+            (format!("Save changes to {name}?"), text)
+        };
         self.ask(Question {
             title,
-            text: "Your changes are lost if you don't save them.".into(),
+            text,
             choices: vec![
                 Choice::new("Save", move |app, _| {
                     app.activate(id);
-                    app.tab_mut().close_when_saved = true;
-                    app.save(false);
+                    if app.tab().id == id {
+                        app.tab_mut().close_when_saved = true;
+                        app.save(false);
+                    }
                 }),
                 Choice::new("Don't save", move |app, _| app.close_now(id)),
-                Choice::new("Cancel", |_, _| {}),
+                // It also ends the closing of several tabs.
+                Choice::new("Cancel", |app, _| app.questions.retain(|q| q.closes.is_none())),
             ],
+            closes: Some(id),
         });
     }
 

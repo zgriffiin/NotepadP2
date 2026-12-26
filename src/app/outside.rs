@@ -21,8 +21,15 @@ pub struct Outside {
     /// the same text.
     pub base: Option<Base>,
     pub news: Option<Differs>,
-    /// A thread is reading the file to see what changed.
-    looking: bool,
+    /// The number of the look at the file that is under way. Its news no longer counts once the
+    /// tab knows another version.
+    looking: Option<u64>,
+}
+
+impl Outside {
+    pub(super) fn is_gone(&self) -> bool {
+        matches!(self.news, Some(Differs::Gone { .. }))
+    }
 }
 
 /// How the file differs from what the tab knows, until the user decides.
@@ -37,29 +44,34 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Load the new version",
         keys: &[],
-        when: has_two_versions,
-        run: |app, _| app.load_new_version(),
+        when: |app| matches!(&app.tab().outside.news, Some(Differs::Changed(new)) if new.base.problem.is_none()),
+        run: |app, _| app.load_new_version(app.tab().id),
     },
     Command {
         name: "Keep my version",
         keys: &[],
-        when: has_two_versions,
+        when: |app| matches!(app.tab().outside.news, Some(Differs::Changed(_))),
         run: |app, _| app.keep_my_version(),
     },
 ];
-
-fn has_two_versions(app: &App) -> bool {
-    matches!(app.tab().outside.news, Some(Differs::Changed(_)))
-}
 
 impl Tab {
     /// Takes what the file holds now as what the tab knows about it.
     pub(super) fn adopt(&mut self, loaded: Loaded) {
         self.disk = Some(loaded.stamp);
-        self.format = loaded.base.format;
+        self.doc.format = loaded.base.format;
         self.doc.read_only = loaded.base.problem.is_some();
         self.outside.base = Some(loaded.base);
         self.outside.news = None;
+        self.outside.looking = None;
+    }
+
+    /// Puts another version of the file in the tab.
+    fn follow(&mut self, edits: Vec<Edit>, loaded: Loaded) {
+        self.doc.follow_file(edits, loaded.base.format);
+        // The view can follow one change at a time cheaply, also while it is not drawn.
+        self.view.follow(&self.doc);
+        self.adopt(loaded);
     }
 
     /// The version of the file that was looked at last.
@@ -95,36 +107,36 @@ impl App {
         if self.files.is_saving(id) {
             return;
         }
-        let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == id && !t.outside.looking && t.loading.is_none())
-        else {
+        let is_free = |t: &Tab| t.outside.looking.is_none() && t.loading.is_none();
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && is_free(t)) else {
             return;
         };
         let Some(path) = tab.path.clone() else { return };
-        tab.outside.looking = true;
-        let (seen, state) = (tab.seen(), tab.doc.state());
+        self.files.looks += 1;
+        let look = self.files.looks;
+        tab.outside.looking = Some(look);
+        let state = tab.doc.state();
         let (disk, base, text) = (tab.disk, tab.outside.base.clone(), tab.doc.text().clone());
         self.files.start(move |reply| {
             let news = files::look(&path, disk, base.as_ref(), &text);
             reply.send(Done::News {
                 tab: id,
-                seen,
+                look,
                 state,
                 news,
             });
         });
     }
 
-    pub(super) fn take_news(&mut self, id: u64, seen: Option<Stamp>, state: u64, news: News) {
+    pub(super) fn take_news(&mut self, id: u64, look: u64, state: u64, news: News) {
         let saving = self.files.is_saving(id);
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+        let tab = self.tabs.iter_mut().find(|t| t.id == id);
+        // After a save in between, this is about an older version.
+        let Some(tab) = tab.filter(|t| t.outside.looking == Some(look)) else {
             return;
         };
-        tab.outside.looking = false;
-        // A save came in between, so this is about an older version.
-        if saving || tab.seen() != seen || matches!(news, News::Unknown) {
+        tab.outside.looking = None;
+        if saving || matches!(news, News::Unknown) {
             return;
         }
         if matches!(news, News::Gone) {
@@ -143,8 +155,7 @@ impl App {
                 loaded, edits, in_tab, ..
             } => {
                 if !tab.doc.is_modified() {
-                    tab.doc.follow_file(edits);
-                    tab.adopt(*loaded);
+                    tab.follow(edits, *loaded);
                 } else if in_tab && tab.doc.state() == state {
                     tab.doc.mark_saved(state);
                     tab.adopt(*loaded);
@@ -156,20 +167,28 @@ impl App {
         }
     }
 
-    fn load_new_version(&mut self) {
-        if let Some(Differs::Changed(loaded)) = &self.tab().outside.news {
-            self.find_replacement(self.tab(), Loaded::clone(loaded));
+    fn load_new_version(&self, id: u64) {
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+            && let Some(Differs::Changed(new)) = &tab.outside.news
+            && new.base.problem.is_none()
+        {
+            self.find_replacement(tab, Loaded::clone(new));
         }
     }
 
     /// Puts the version on disk in the tab. Undo brings back what was there.
     pub(super) fn replace_version(&mut self, id: u64, state: u64, loaded: Loaded, edits: Vec<Edit>) {
-        let tab = self.tabs.iter_mut().find(|t| t.id == id);
         // After typing in the meantime the edits do not fit, and the question is still there.
-        if let Some(tab) = tab.filter(|t| t.doc.state() == state && t.seen() == Some(loaded.stamp)) {
-            tab.doc.follow_file(edits);
-            tab.adopt(loaded);
+        let tab = self.tabs.iter_mut().find(|t| t.id == id && t.doc.state() == state);
+        let Some(tab) = tab else { return };
+        let Some(Differs::Changed(new)) = &tab.outside.news else {
+            return;
+        };
+        if new.stamp == loaded.stamp {
+            return tab.follow(edits, loaded);
         }
+        // An even newer version came since the user chose to load it.
+        self.load_new_version(id);
     }
 
     fn keep_my_version(&mut self) {
@@ -178,6 +197,7 @@ impl App {
             // From now on a save replaces the version that the user has decided against.
             tab.disk = Some(loaded.stamp);
             tab.outside.base = Some(loaded.base);
+            tab.outside.looking = None;
             tab.doc.mark_modified();
         }
     }
@@ -261,7 +281,11 @@ fn watch(orders: &Receiver<Order>, reply: &Reply) {
                 }
                 in_view = watched;
             }
-            Ok(Order::LookNow(all)) => all.iter().for_each(|w| report(w, reply)),
+            Ok(Order::LookNow(all)) => {
+                // A network that does not answer holds up only this look.
+                let reply = reply.clone();
+                std::thread::spawn(move || all.iter().for_each(|w| report(w, &reply)));
+            }
             Err(RecvTimeoutError::Timeout) => {
                 next = Instant::now() + EVERY;
                 in_view.iter().for_each(|w| report(w, reply));

@@ -3,6 +3,7 @@
 
 use crate::encoding::{Encoding, LineEnds};
 use crate::files::{self, Base, Opened, Stamp};
+use ropey::Rope;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,6 +17,8 @@ pub struct Tab {
     /// The name of the file in `backup` with its unsaved text.
     pub unsaved: Option<String>,
     pub opened: Result<Opened, String>,
+    /// The number of its unsaved text (`hash`).
+    pub hash: u64,
     pub pinned: bool,
     pub in_view: bool,
     /// Where the selection starts, and the caret, in characters.
@@ -166,6 +169,7 @@ fn read_tab(folder: &Path, tab: &Attributes, in_view: bool) -> Tab {
         opened.map_or(0, |o| characters(&o.loaded.base, number(tab, name)))
     };
     Tab {
+        hash: opened.as_ref().map_or(0, |o| hash(&o.loaded.base.text)),
         anchor: at("startPos"),
         head: at("endPos"),
         line: usize::try_from(number(tab, "firstVisibleLine")).unwrap_or(0),
@@ -176,6 +180,13 @@ fn read_tab(folder: &Path, tab: &Attributes, in_view: bool) -> Tab {
         pinned: text(tab, "tabPinned") == "yes",
         in_view,
     }
+}
+
+/// A number for a text that stays the same in later versions of the app (FNV-1a).
+pub fn hash(text: &Rope) -> u64 {
+    text.chars().fold(0xcbf2_9ce4_8422_2325, |hash, c| {
+        (hash ^ u64::from(u32::from(c))).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 fn read_unsaved(backup: &Path, path: Option<&Path>, tab: &Attributes) -> Result<Opened, String> {
