@@ -129,7 +129,10 @@ fn a_character_that_does_not_fit_the_encoding_is_reported_before_the_save() {
     let path = file("export.txt", content);
     let mut app = start_with(vec![path.clone()]);
     app.type_text("中");
-    save(&mut app);
+    app.app_mut().save(false);
+    app.press(Key::F1);
+    app.wait("the question", |app| !app.app().is_busy());
+    assert!(!app.sees("Find a command or an open tab"), "only the question is open");
     assert!(app.sees("Save export.txt as UTF-8?"));
     assert_eq!(std::fs::read(&path).unwrap(), content, "nothing is written yet");
     app.click("Cancel");
@@ -204,7 +207,9 @@ fn recent_files_are_in_the_commands_box_also_after_a_restart() {
     app.wait("the file", |app| !app.app().is_busy());
     assert_eq!(app.shown(), "select 1");
     app.press(Key::F1);
-    app.type_text("minutes");
+    // By its folder.
+    let folder = b.parent().unwrap().file_name().unwrap().to_str().unwrap();
+    app.type_text(&format!("minutes {folder}"));
     app.click(&entry(&b));
     app.wait("the file", |app| !app.app().is_busy());
     assert!(app.labels().iter().any(|l| l.starts_with("Couldn't open")));

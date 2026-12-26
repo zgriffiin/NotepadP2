@@ -145,9 +145,13 @@ pub fn hint_end(ui: &Ui, path: &str, max_width: f32) -> String {
     if fits(path) {
         return path.to_owned();
     }
-    let shorter = path.match_indices('\\').map(|(at, _)| format!("…{}", &path[at..]));
-    let shorter = shorter.skip(1).find(|text| fits(text));
-    shorter.unwrap_or_else(|| "…".into())
+    let end = |at: usize| format!("…{}", &path[at..]);
+    let folders = path.match_indices('\\').skip(1).map(|(at, _)| end(at));
+    // The end of the last folder, when even that is too long.
+    let last = path.rfind('\\').unwrap_or(0);
+    let characters = path[last..].char_indices().map(|(at, _)| end(last + at));
+    let shorter = folders.chain(characters).find(|text| fits(text));
+    shorter.unwrap_or_default()
 }
 
 /// The width that shows all of the entry.
