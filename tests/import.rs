@@ -82,7 +82,7 @@ fn the_tabs_of_notepad_plus_plus_come_over_once() {
     write_session(&notepad, &entries, 6);
 
     let mut app = start_beside(folder(), notepad);
-    let offer = "Notepad++ has 6 open tabs. You can also import later, from All commands.";
+    let offer = "Import 6 open tabs from Notepad++? You can also do this later from All commands.";
     assert!(app.sees(offer));
     app.click("Import tabs");
     wait(&mut app);

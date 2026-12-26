@@ -38,13 +38,9 @@ impl App {
         if count == 0 || self.message.is_some() {
             return;
         }
-        let tabs = if count == 1 {
-            "1 open tab"
-        } else {
-            &format!("{count} open tabs")
-        };
+        let tabs = if count == 1 { "tab" } else { "tabs" };
         self.message = Some(Message {
-            text: format!("Notepad++ has {tabs}. You can also import later, from All commands."),
+            text: format!("Import {count} open {tabs} from Notepad++? You can also do this later from All commands."),
             is_problem: false,
             until: None,
             action: Some(("Import tabs", App::import)),
