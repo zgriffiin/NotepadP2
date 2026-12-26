@@ -5,7 +5,7 @@ use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
-use crate::{commands, ui_commands, ui_go_to_line, ui_menu, ui_problem, ui_settings, ui_tabs};
+use crate::{commands, ui_ask, ui_commands, ui_go_to_line, ui_menu, ui_notice, ui_problem, ui_settings, ui_tabs};
 use eframe::egui::{
     self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
 };
@@ -27,9 +27,14 @@ impl eframe::App for App {
         }
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         self.open(dropped);
+        self.open_received(ctx);
         self.finish_file_work();
+        self.watch_files(ctx);
         self.keep_window_place(ctx);
-        commands::shortcuts(self, ctx);
+        // A question waits for its answer.
+        if self.questions.is_empty() {
+            commands::shortcuts(self, ctx);
+        }
         // Escape dismisses a message once nothing else is open that it closes.
         if self.message.as_ref().is_some_and(Message::can_dismiss)
             && !self.dialog_open()
@@ -50,6 +55,7 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface))
             .show(ui, |ui| {
+                ui_notice::notice(self, ui, &p);
                 // A click beside an open menu closes it and goes to the text as well.
                 let clicks = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
                 let options = Options {
@@ -74,6 +80,7 @@ impl eframe::App for App {
         ui_commands::commands_box(self, &ctx, &p);
         ui_go_to_line::go_to_line(self, &ctx, &p);
         ui_settings::settings(self, &ctx, &p);
+        ui_ask::question(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());

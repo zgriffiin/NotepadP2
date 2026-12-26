@@ -16,6 +16,7 @@ use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
 use laid::Laid;
+use ropey::Rope;
 pub use sections::Section;
 use sections::Sections;
 use std::ops::Range;
@@ -122,14 +123,28 @@ struct Cx<'a> {
     area: Rect,
 }
 
-impl View {
-    pub fn new(doc: &Document, presenter: Box<dyn Presenter>) -> Self {
+/// The slow part of making a view for a large text, which can be done on a thread.
+pub struct Prepared(Index);
+
+impl Prepared {
+    pub fn new(text: &Rope) -> Self {
         let estimate = Estimate {
             chars_per_row: 100.0,
             row_height: 18.0,
         };
+        Self(Index::new(text, estimate))
+    }
+}
+
+impl View {
+    pub fn new(doc: &Document, presenter: Box<dyn Presenter>) -> Self {
+        Self::with(Prepared::new(doc.text()), doc, presenter)
+    }
+
+    /// `prepared` was made from the text of `doc` as it is now.
+    pub fn with(prepared: Prepared, doc: &Document, presenter: Box<dyn Presenter>) -> Self {
         Self {
-            index: Index::new(doc.text(), estimate),
+            index: prepared.0,
             presenter,
             version: doc.version(),
             look: None,
@@ -276,7 +291,7 @@ impl View {
     }
 
     /// Follows the changes of the text since the last call.
-    fn follow(&mut self, doc: &Document) {
+    pub fn follow(&mut self, doc: &Document) {
         if self.version == doc.version() {
             return;
         }
@@ -340,7 +355,11 @@ impl View {
             return laid.clone();
         }
         let end = at.start + piece.chars - usize::from(piece.ends_line);
-        let text = cx.doc.slice(at.start..end);
+        let mut text = cx.doc.slice(at.start..end);
+        // In a text with several kinds of line ends, "\r" is a part of some of them.
+        if piece.ends_line && text.ends_with('\r') {
+            text.pop();
+        }
         let source = Source {
             doc: cx.doc,
             text: &text,
