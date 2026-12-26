@@ -173,7 +173,7 @@ impl View {
                 modifiers,
                 ..
             } => {
-                let done = self.presenter.key(doc, *key, *modifiers)
+                let done = !doc.read_only && self.presenter.key(doc, *key, *modifiers)
                     || self.move_caret(ui, doc, look, area, *key, *modifiers)
                     || self.delete_key(ui, doc, look, area, *key, modifiers.command);
                 if !done {
@@ -187,7 +187,7 @@ impl View {
     /// Puts `text` in place of `range`.
     fn put(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: Kind) {
         let text = edits::normalize(text);
-        let nothing = range.is_empty() && text.is_empty();
+        let nothing = doc.read_only || (range.is_empty() && text.is_empty());
         if !nothing && !self.presenter.replace(doc, range.clone(), &text, kind) {
             edits::replace(doc, range, &text, kind);
         }

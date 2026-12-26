@@ -1,10 +1,11 @@
 //! Tabs: each holds a note or a file.
 
 use super::App;
+use super::outside::Outside;
 use super::structure::Checked;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
-use crate::files::Format;
+use crate::files::Stamp;
 use crate::present::Kind;
 use crate::view::View;
 use eframe::egui::Key;
@@ -24,7 +25,9 @@ pub struct Tab {
     pub kind: Kind,
     /// Shows Markdown with its signs, until the tab is closed.
     pub shows_source: bool,
-    pub format: Format,
+    /// The version of the file that the text comes from.
+    pub disk: Option<Stamp>,
+    pub outside: Outside,
     pub pinned: bool,
     /// What is known about the structure of the text.
     pub(super) checked: Checked,
@@ -40,7 +43,8 @@ impl Tab {
             path: None,
             kind: Kind::Plain,
             shows_source: false,
-            format: Format::default(),
+            disk: None,
+            outside: Outside::default(),
             pinned: false,
             checked: Checked::default(),
         }
@@ -162,7 +166,8 @@ impl App {
     }
 
     pub fn reopen_tab(&mut self) {
-        if let Some(tab) = self.closed.pop() {
+        if let Some(mut tab) = self.closed.pop() {
+            tab.outside.stop_looking();
             self.add_tab(tab);
         }
     }

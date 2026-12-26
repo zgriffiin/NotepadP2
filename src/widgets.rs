@@ -133,6 +133,27 @@ const HINT_FONT: FontId = FontId::new(12.0, egui::FontFamily::Proportional);
 /// The room for the check mark of a choice.
 const CHECK: f32 = 22.0;
 
+/// A path to show as a hint. A long one loses its first folders, because the last ones tell
+/// more.
+pub fn hint_end(ui: &Ui, path: &str, max_width: f32) -> String {
+    let fits = |text: &str| {
+        let text = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), HINT_FONT, Color32::PLACEHOLDER);
+        text.size().x <= max_width
+    };
+    if fits(path) {
+        return path.to_owned();
+    }
+    let end = |at: usize| format!("…{}", &path[at..]);
+    let folders = path.match_indices('\\').skip(1).map(|(at, _)| end(at));
+    // The end of the last folder, when even that is too long.
+    let last = path.rfind('\\').unwrap_or(0);
+    let characters = path[last..].char_indices().map(|(at, _)| end(last + at));
+    let shorter = folders.chain(characters).find(|text| fits(text));
+    shorter.unwrap_or_default()
+}
+
 /// The width that shows all of the entry.
 pub fn entry_width(ui: &Ui, entry: &Entry<'_>) -> f32 {
     let width = |text: &str, font| {

@@ -69,14 +69,31 @@ fn undo_all(app: &mut TestApp) {
         app.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         app.harness.step();
     }
-    assert_eq!(app.text(), SOURCE);
 }
 
 /// Random edits all over a varied document: what shows never has a sign of bold or a link in
 /// it, and undo takes everything back. `SEED=<number>` tries other edits.
 #[test]
 fn no_sign_shows_after_any_edit() {
-    let mut app = open(SOURCE);
+    edit_all_over(SOURCE);
+}
+
+/// In a file with several kinds of line ends, these stay whole too.
+#[test]
+fn no_line_end_breaks_after_any_edit() {
+    let lines = SOURCE.split_inclusive('\n').enumerate();
+    let mixed = lines.map(|(i, line)| {
+        if i % 3 == 0 {
+            line.to_owned()
+        } else {
+            line.replace('\n', "\r\n")
+        }
+    });
+    edit_all_over(&mixed.collect::<String>());
+}
+
+fn edit_all_over(source: &str) {
+    let mut app = open(source);
     let mut random = Random(std::env::var("SEED").map_or(7, |s| s.parse().unwrap()));
     for step in 0..400 {
         wander(&mut app, &mut random);
@@ -84,14 +101,20 @@ fn no_sign_shows_after_any_edit() {
         let what = random.below(14);
         edit(&mut app, what, &mut random);
         let (shown, after) = (app.shown(), marked(&app));
+        assert!(
+            app.text().split("\r\n").all(|part| !part.contains('\r')),
+            "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}"
+        );
         let is_clean = !shown.contains(['*', '~', '`', '[', ']', '#', '|']);
         assert!(
-            is_clean && is_table_whole(&app.text()),
+            is_clean && is_table_whole(&app.text().replace("\r\n", "\n")),
             "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}\n{shown}"
         );
         if app.text().len() < 150 {
             undo_all(&mut app);
+            assert_eq!(app.text(), source);
         }
     }
     undo_all(&mut app);
+    assert_eq!(app.text(), source);
 }

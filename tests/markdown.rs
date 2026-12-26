@@ -316,3 +316,63 @@ fn markdown_commands_are_only_there_for_markdown() {
     }
     assert!(!offers(&mut app, "Open link"));
 }
+
+#[test]
+fn a_file_that_is_read_only_cannot_be_edited_here_either() {
+    // The file ends in the middle of a character.
+    let source = b"# Plan\n\n- [ ] **task**\n- two\n\n[site](https://a.org) caf\xC3\xA9 caf\xC3";
+    let path = file("damaged.md", source);
+    let mut app = start_with(vec![path]);
+    let before = app.text();
+    assert!(app.app().tab().doc.read_only);
+    assert!(app.shown().starts_with("Plan\n\n☐ task\n• two"), "{}", app.shown());
+    let at = place(&mut app, before.find("**task").unwrap());
+    app.click_at(at - vec2(14.0, 0.0), Modifiers::NONE);
+    app.press_with(Modifiers::COMMAND, Key::Enter);
+    for at in [2, 16, 20] {
+        app.app_mut().tab_mut().doc.select(Selection::new(at, at + 3));
+        for key in [Key::B, Key::Num2, Key::X, Key::V] {
+            app.ctrl(key);
+        }
+        for key in [Key::Enter, Key::Tab, Key::Backspace, Key::Delete] {
+            app.press(key);
+        }
+        app.type_text("new");
+        app.paste("- two\nlines");
+    }
+    assert_eq!(app.text(), before);
+    app.press(Key::F1);
+    app.type_text("markdown");
+    assert!(app.sees("Show Markdown source"));
+    assert!(!app.sees("Insert link"));
+}
+
+#[test]
+fn a_change_by_another_program_keeps_the_place_in_the_formatted_text() {
+    let part = |i: usize| {
+        format!("## Part {i}\n\nSome **bold {i}** text\n\n- [ ] task {i}\n\n| a | b |\n|---|---|\n| {i} | c |\n\n")
+    };
+    let parts: Vec<String> = (0..80).map(part).collect();
+    let path = file("plan.md", parts.concat());
+    let mut app = start_with(vec![path.clone()]);
+    let at = app.text().find("bold 60").unwrap();
+    app.app_mut().tab_mut().doc.select(Selection::caret(at - 1));
+    app.press(Key::ArrowRight);
+    let on_screen = place(&mut app, at);
+    // Another program ticks a box, adds a list near the start, and code at the end.
+    let mut new = parts.clone();
+    new[2] = new[2].replace("[ ]", "[x]");
+    new.insert(1, "- added **one**\n- added two\n\n".into());
+    new.push("```\ncode\n```\n".into());
+    std::fs::write(&path, new.concat()).unwrap();
+    app.wait("the new text", |app| app.text() == new.concat());
+    app.settle();
+    let ime = app.harness.output().platform_output.ime;
+    assert_eq!(ime.expect("the caret is on screen").cursor_rect.center(), on_screen);
+    app.type_text("very ");
+    assert!(app.text().contains("Some **very bold 60** text"));
+    assert!(app.shown().contains("Some very bold 60 text"), "{}", app.shown());
+    app.ctrl(Key::Home);
+    assert!(app.shown().contains("• added one\n• added two"), "{}", app.shown());
+    assert!(app.shown().contains("☑ task 2"), "{}", app.shown());
+}

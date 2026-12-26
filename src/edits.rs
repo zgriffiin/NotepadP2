@@ -25,7 +25,7 @@ pub fn normalize(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Starts a new line with the indentation of this one.
+/// Starts a new line with the indentation of this one, and with a line end of the same kind.
 pub fn new_line(doc: &mut Document) {
     let range = doc.selection().range();
     let text = doc.text();
@@ -35,7 +35,16 @@ pub fn new_line(doc: &mut Document) {
         .take(range.start - line_start)
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
-    insert(doc, &format!("\n{indent}"), Kind::Typing);
+    // Only a text with several kinds of line ends has "\r" in it.
+    let line = text.char_to_line(range.start);
+    // The last line has no end of its own, so the line before it counts.
+    let next = text.line_to_char((line + 1).min(text.len_lines() - 1));
+    let end = if next >= 2 && text.slice(next - 2..next) == "\r\n" {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    insert(doc, &format!("{end}{indent}"), Kind::Typing);
 }
 
 /// Checks the box whose mark is at `at`, or takes the check away. The caret stays.
@@ -63,7 +72,7 @@ pub fn indent(doc: &mut Document) {
     let text = doc.text();
     let starts = lines.map(|line| text.line_to_char(line));
     let edits = starts
-        .filter(|&start| text.get_char(start).is_some_and(|c| c != '\n'))
+        .filter(|&start| text.get_char(start).is_some_and(|c| c != '\n' && c != '\r'))
         .map(|start| Edit::new(start..start, "\t"))
         .collect();
     change_lines(doc, edits);

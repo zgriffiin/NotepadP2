@@ -24,6 +24,11 @@ fn class(c: char) -> Class {
     }
 }
 
+/// True for the characters of a line end.
+fn ends_line(c: char) -> bool {
+    c == '\n' || c == '\r'
+}
+
 /// The start of the next word after `from`.
 pub fn next_word(doc: &Document, from: usize) -> usize {
     let text = doc.text();
@@ -32,13 +37,16 @@ pub fn next_word(doc: &Document, from: usize) -> usize {
         return from;
     };
     let mut at = from;
-    while chars.next_if(|&c| class(c) == class(first) && c != '\n').is_some() {
+    if chars.next_if_eq(&'\r').is_some() {
+        return from + 1 + usize::from(chars.next() == Some('\n'));
+    }
+    while chars.next_if(|&c| class(c) == class(first) && !ends_line(c)).is_some() {
         at += 1;
     }
     if at == from {
         return from + 1;
     }
-    while chars.next_if(|&c| class(c) == Class::Space && c != '\n').is_some() {
+    while chars.next_if(|&c| class(c) == Class::Space && !ends_line(c)).is_some() {
         at += 1;
     }
     at
@@ -55,7 +63,9 @@ pub fn prev_word(doc: &Document, from: usize) -> usize {
     }
     let Some(last) = chars.peek().copied() else { return at };
     if last == '\n' {
-        return if at == from { at - 1 } else { at };
+        chars.next();
+        let end = 1 + usize::from(chars.next() == Some('\r'));
+        return if at == from { at - end } else { at };
     }
     while chars.next_if(|&c| class(c) == class(last)).is_some() {
         at -= 1;

@@ -2,7 +2,7 @@
 //! shortcuts and right-click menus come from here, so a feature is one entry in a list and
 //! needs no button.
 
-use crate::app::App;
+use crate::app::{App, Later};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 
 pub struct Command {
@@ -22,6 +22,19 @@ pub struct Command {
     pub run: fn(&mut App, &Context),
 }
 
+/// Something to do whose name is only known while the app runs, such as opening a recent file.
+/// The commands box lists these after the commands.
+pub struct Extra {
+    pub name: String,
+    /// Tells those with the same name apart, such as the folder of a file.
+    pub detail: String,
+    pub run: Later,
+}
+
+/// All extras that can be used now.
+pub fn extras(app: &App) -> Vec<Extra> {
+    crate::app::recent::extras(app)
+}
 /// The right-click menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
@@ -58,6 +71,7 @@ pub const ALWAYS: fn(&App) -> bool = |_| true;
 pub fn groups() -> impl Iterator<Item = &'static [Command]> {
     [
         crate::app::files::COMMANDS,
+        crate::app::outside::COMMANDS,
         crate::app::tabs::COMMANDS,
         crate::ui_go_to_line::COMMANDS,
         crate::app::arrange::COMMANDS,

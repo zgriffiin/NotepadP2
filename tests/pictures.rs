@@ -65,6 +65,47 @@ fn markdown() {
 
 #[test]
 #[ignore = "makes pictures to look at"]
+fn pictures_of_files() {
+    use common::{folder, start_in};
+    let program = file("setup.exe", [&b"MZ\x90\0\x03"[..], &[0; 400]].concat());
+    let gone = file("minutes.txt", "Minutes of the council meeting\r\n");
+    let export = file("export.txt", b"Caf\xE9 permits\r\n");
+    let plan = file("rollout-plan.txt", "Step 1: training\r\nStep 2: go-live\r\n");
+    let data = folder();
+    let files = vec![program, gone.clone(), export, plan.clone()];
+    let mut app = start_in(Some(data.clone()), files);
+    app.command("Use the light theme");
+    app.type_text("Draft: ");
+    std::fs::write(&plan, "Step 1: training for supervisors\r\n").unwrap();
+    app.wait("the question", |app| app.sees("Load the new version"));
+    app.picture("files-two-versions");
+    app.click("minutes.txt");
+    std::fs::remove_file(&gone).unwrap();
+    app.wait("the notice", |app| app.sees("Save"));
+    app.picture("files-gone");
+    app.click("setup.exe");
+    app.command("Use the dark theme");
+    app.picture("files-not-text-dark");
+    app.click("rollout-plan.txt (unsaved changes)");
+    app.harness.set_size(egui::vec2(560.0, 420.0));
+    app.settle();
+    app.picture("files-two-versions-narrow-dark");
+    app.harness.set_size(common::SIZE);
+    app.command("Use the light theme");
+    app.click("export.txt");
+    app.type_text("Größe 中 ");
+    app.ctrl(Key::S);
+    app.wait("the question", |app| app.sees("Save as UTF-8"));
+    app.picture("files-utf8");
+    drop(app);
+    let mut app = start_in(Some(data), Vec::new());
+    app.press(Key::F1);
+    app.type_text("open");
+    app.picture("files-recent");
+}
+
+#[test]
+#[ignore = "makes pictures to look at"]
 fn structured_text() {
     let permit = "<Permit id=\"42\" type='building'><Number>BLD-2026-0042</Number><!-- as issued --><Status>Issued</Status><Fees><Fee code=\"PLAN\">125.00</Fee><Fee code=\"INSP\">80.00</Fee></Fees><Note>New deck &amp; stairs</Note></Permit>";
     let xml = format!("<?xml version=\"1.0\"?><Permits>{}</Permits>", permit.repeat(40));

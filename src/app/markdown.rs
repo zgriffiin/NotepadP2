@@ -12,11 +12,9 @@ use std::path::{Path, PathBuf};
 /// starts a program.
 const DOCUMENTS: &str = " pdf docx xlsx pptx doc xls ppt png jpg jpeg gif webp bmp svg ";
 
-const FORMATTED: fn(&App) -> bool = |app| app.tab().is_formatted();
-
 /// What the commands that change the formatted text have in common.
 const FORMAT: Command = Command {
-    when: FORMATTED,
+    when: |app| app.tab().is_formatted() && !app.tab().doc.read_only,
     ..BASE
 };
 
@@ -136,8 +134,9 @@ pub const COMMANDS: &[Command] = &[
         name: "Show Markdown source",
         keys: &[key(CTRL_SHIFT, Key::M)],
         words: "signs raw text view",
+        when: |app| app.tab().is_formatted(),
         run: |app, _| app.tab_mut().show_source(true),
-        ..FORMAT
+        ..BASE
     },
     Command {
         name: "Show formatted",

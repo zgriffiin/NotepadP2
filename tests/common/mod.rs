@@ -3,6 +3,7 @@
 #![allow(dead_code)] // Each test file uses some of them.
 
 pub mod marks;
+pub mod process;
 
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
