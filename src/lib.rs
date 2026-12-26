@@ -6,6 +6,7 @@ pub mod doc;
 mod edits;
 mod files;
 mod fsutil;
+pub mod notepad;
 pub mod present;
 pub mod settings;
 pub mod store;

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{file, start_with};
+use common::{file, folder, start_with};
 use egui::Key;
 
 #[test]
@@ -35,4 +35,29 @@ fn pictures() {
     app.command("Use the light theme");
     app.command("Move tabs to the top");
     app.picture("top");
+}
+
+#[test]
+#[ignore = "makes pictures to look at"]
+fn questions_and_messages() {
+    let notepad = folder();
+    let entries = "<File filename=\"new 1\" backupFilePath=\"C:\\backup\\new 1@2026\" />".repeat(33);
+    std::fs::write(notepad.join("session.xml"), format!("{entries}</NotepadPlus>")).unwrap();
+    let path = file("Council meeting follow-up.md", "# Council meeting\n");
+    let data = folder();
+    drop(common::start_in(Some(data.clone()), vec![path.clone()]));
+    std::fs::remove_file(&path).unwrap();
+    for theme in ["light", "dark"] {
+        let mut app = common::start_beside(folder(), notepad.clone());
+        app.command(&format!("Use the {theme} theme"));
+        app.picture(&format!("import-{theme}"));
+    }
+    let path = file("Council meeting follow-up.md", "# Council meeting\n");
+    let mut app = start_with(vec![path]);
+    app.type_text("!");
+    app.ctrl(Key::W);
+    app.picture("save-question");
+    let mut app = common::start_in(Some(data), Vec::new());
+    app.settle();
+    app.picture("file-is-gone");
 }

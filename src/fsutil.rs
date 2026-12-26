@@ -3,6 +3,9 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// How the names of temporary files start.
+pub const TEMP: &str = ".notepadp2-";
+
 /// True when two paths are the same text: Windows file names are not case sensitive, and `/`
 /// and `\` mean the same. It never touches the file system.
 pub fn same_path(a: &Path, b: &Path) -> bool {
@@ -13,13 +16,7 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 /// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
 /// target with it.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (temp, mut file) = create_temp(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error);
-    }
+    let temp = write_temp(path, bytes)?;
     let Err(error) = replace(path, &temp) else {
         return Ok(());
     };
@@ -33,6 +30,28 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Err(error)
 }
 
+/// As `write_atomically`, for a file of the app. A plain rename has no moment without a file at
+/// `path`, also when the app is ended in the middle. It drops the permissions and other data
+/// streams of the file before, which only matter for files of the user.
+pub fn replace_own(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = write_temp(path, bytes)?;
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
+/// Writes a new temporary file in the folder of `path` and flushes it to disk.
+fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let (temp, mut file) = create_temp(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(temp)
+}
+
 /// Creates a temporary file in the folder of `path`. Its name is short and does not depend on
 /// the target's name, so it fits wherever the target fits. Creation is exclusive, so a file
 /// that someone placed at the name is never written through or deleted; the next name is
@@ -41,7 +60,7 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, std::fs::File)> {
     use std::os::windows::fs::OpenOptionsExt;
     let dir = path.parent().unwrap_or(Path::new(""));
     for n in 0..100 {
-        let temp = dir.join(format!(".notepadp2-{}-{n}.tmp", std::process::id()));
+        let temp = dir.join(format!("{TEMP}{}-{n}.tmp", std::process::id()));
         // `replace` moves the old version to the backup name, so that name must be free too.
         if std::fs::symlink_metadata(temp.with_extension("old")).is_ok() {
             continue;

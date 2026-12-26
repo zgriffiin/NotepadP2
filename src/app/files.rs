@@ -4,13 +4,22 @@
 use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::files::{self, Loaded, Stamp};
-use crate::fsutil::same_path;
+use crate::notepad;
 use eframe::egui::{self, Key};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+/// How long the app waits for a save when it closes.
+const LONGEST_SAVE: Duration = Duration::from_secs(10);
 
 enum Done {
     Opened(PathBuf, Result<Loaded, String>),
+    /// The file of a restored tab.
+    Restored(u64, Result<Loaded, String>),
+    /// How many tabs Notepad++ has, and what is in them.
+    NotepadCounted(usize),
+    NotepadRead(Result<Vec<notepad::Tab>, String>),
     /// A save of the tab, of the state its text was in.
     Saved {
         tab: u64,
@@ -33,6 +42,8 @@ pub struct Files {
     results: Receiver<Done>,
     /// How many threads are at work.
     busy: usize,
+    /// How many of them save a file.
+    saving: usize,
     ctx: egui::Context,
 }
 
@@ -47,6 +58,7 @@ impl Files {
             done,
             results,
             busy: 0,
+            saving: 0,
             ctx: ctx.clone(),
         }
     }
@@ -102,9 +114,9 @@ impl App {
     pub fn open(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
             let path = std::path::absolute(&path).unwrap_or(path);
-            let open = |t: &&super::Tab| t.path.as_deref().is_some_and(|p| same_path(p, &path));
-            if let Some(id) = self.tabs.iter().find(open).map(|t| t.id) {
+            if let Some(id) = self.tab_of(&path) {
                 self.activate(id);
+                self.read_again(id);
                 continue;
             }
             self.files.start(move || {
@@ -117,6 +129,9 @@ impl App {
     /// Saves the tab in view, to a new place when `ask` or when it is a note.
     pub fn save(&mut self, ask: bool) {
         let tab = self.tab();
+        if tab.loading.is_some() {
+            return;
+        }
         let path = match &tab.path {
             Some(path) if !ask => Some(path.clone()),
             path => {
@@ -128,6 +143,7 @@ impl App {
         let Some(path) = path else { return };
         let (tab, format) = (self.tab(), self.tab().format);
         let (id, state, text) = (tab.id, tab.doc.state(), tab.doc.text().clone());
+        self.files.saving += 1;
         self.files.start(move || Done::Saved {
             result: files::write(&path, &text.to_string(), format),
             tab: id,
@@ -139,28 +155,69 @@ impl App {
     /// Takes in what the threads finished.
     pub(crate) fn finish_file_work(&mut self) {
         while let Ok(done) = self.files.results.try_recv() {
-            self.files.busy -= 1;
-            match done {
-                Done::Opened(path, Ok(loaded)) => self.opened(path, &loaded),
-                Done::Opened(path, Err(why)) => {
-                    self.tell(format!("Couldn't open {}. {why}", path.display()), true);
-                }
-                Done::Saved {
-                    tab,
-                    state,
-                    path,
-                    result: Ok(stamp),
-                } => {
-                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) {
-                        tab.doc.mark_saved(state);
-                        tab.set_path(path);
-                        tab.disk = stamp;
-                    }
-                }
-                Done::Saved {
-                    path, result: Err(why), ..
-                } => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
+            self.finish(done);
+        }
+    }
+
+    /// Waits for the saves that still run when the app closes.
+    pub(super) fn finish_saves(&mut self) {
+        while self.files.saving > 0
+            && let Ok(done) = self.files.results.recv_timeout(LONGEST_SAVE)
+        {
+            self.finish(done);
+        }
+    }
+
+    /// Reads the file of a restored tab.
+    pub(super) fn read_restored(&mut self, id: u64, path: PathBuf) {
+        self.files.start(move || Done::Restored(id, files::read(&path)));
+    }
+
+    pub(super) fn count_notepad_tabs(&mut self, folder: PathBuf) {
+        self.files.start(move || Done::NotepadCounted(notepad::count(&folder)));
+    }
+
+    pub(super) fn read_notepad(&mut self, folder: PathBuf) {
+        self.files.start(move || Done::NotepadRead(notepad::read(&folder)));
+    }
+
+    fn finish(&mut self, done: Done) {
+        self.files.busy -= 1;
+        match done {
+            Done::Opened(path, Ok(loaded)) => self.opened(path, &loaded),
+            Done::Opened(path, Err(why)) => {
+                self.tell(format!("Couldn't open {}. {why}", path.display()), true);
             }
+            Done::Restored(id, result) => self.restored(id, result),
+            Done::NotepadCounted(count) => self.offer_import(count),
+            Done::NotepadRead(result) => self.imported(result),
+            Done::Saved {
+                tab,
+                state,
+                path,
+                result,
+            } => {
+                self.files.saving -= 1;
+                self.saved(tab, state, path, result);
+            }
+        }
+    }
+
+    fn saved(&mut self, id: u64, state: u64, path: PathBuf, result: Result<Option<Stamp>, String>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let close = std::mem::take(&mut tab.close_when_saved);
+        match result {
+            Ok(stamp) => {
+                tab.doc.mark_saved(state);
+                tab.set_path(path);
+                tab.disk = stamp;
+                if close && !tab.doc.is_modified() {
+                    self.close_now(id);
+                }
+            }
+            Err(why) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
         }
     }
 

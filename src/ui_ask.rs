@@ -1,6 +1,7 @@
-//! Questions in front of the window, such as "Save changes?". They are asked one after another.
+//! Questions in front of the window, such as "Save changes?", which are asked one after another,
+//! and what shows in place of a text that is not there yet.
 
-use crate::app::App;
+use crate::app::{App, Later};
 use crate::theme::{self, Palette};
 use crate::widgets::{Kind, button};
 use eframe::egui::{self, CornerRadius, Frame, Id, Margin, RichText, Stroke};
@@ -17,7 +18,7 @@ pub struct Question {
 
 pub struct Choice {
     label: &'static str,
-    run: Box<dyn FnOnce(&mut App, &egui::Context)>,
+    run: Later,
 }
 
 impl Choice {
@@ -33,6 +34,28 @@ impl App {
     /// Asks a question, after those that are open already.
     pub fn ask(&mut self, question: Question) {
         self.questions.push_back(question);
+    }
+}
+
+/// In place of the text of a restored tab, until its file is read.
+pub fn loading(app: &mut App, ui: &mut egui::Ui, p: &Palette) {
+    let tab = app.tab();
+    let (Some(loading), Some(path)) = (&tab.loading, &tab.path) else {
+        return;
+    };
+    let (id, path) = (tab.id, path.display());
+    let mut again = false;
+    Frame::new().inner_margin(Margin::same(20)).show(ui, |ui| {
+        if let Some(why) = &loading.problem {
+            ui.label(RichText::new(format!("Couldn't open {path}. {why}")).color(p.text));
+            again = button(ui, "Try again", Kind::Secondary).clicked();
+        } else if ui.input(|i| i.time) > 0.5 {
+            // Most files are here sooner, and then this would only flash.
+            ui.label(RichText::new(format!("Opening {path}…")).color(p.text_weak));
+        }
+    });
+    if again {
+        app.later(move |app, _| app.read_again(id));
     }
 }
 

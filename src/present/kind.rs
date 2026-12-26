@@ -1,9 +1,10 @@
 //! What kind of text a file holds, which decides how it is shown.
 
 use super::{Plain, Presenter};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     #[default]
     Plain,

@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use notepadp2::app::App;
+use notepadp2::notepad;
 use notepadp2::store::Store;
 use std::path::PathBuf;
 
@@ -23,6 +24,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "NotepadP2",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc, files, Store::default_folder())))),
+        Box::new(|cc| {
+            let app = App::new(cc, files, Store::default_folder());
+            Ok(Box::new(app.with_notepad(notepad::default_folder())))
+        }),
     )
 }

@@ -2,7 +2,10 @@
 //! modules below, each with its list of commands.
 
 pub mod files;
+pub mod import;
 pub mod look;
+mod saved;
+pub mod session;
 pub mod tabs;
 pub mod text;
 
@@ -13,12 +16,13 @@ use crate::ui_ask::Question;
 use crate::ui_commands::CommandsBox;
 use eframe::egui;
 use files::Files;
+use session::{Closed, Session};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 pub use tabs::Tab;
 
 /// Something the UI asks for, done after the frame is drawn.
-type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
+pub(crate) type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
 
 pub struct App {
     /// Never empty.
@@ -27,15 +31,24 @@ pub struct App {
     pub active: usize,
     pub settings: Settings,
     pub(crate) store: Store,
+    /// After the store, which still writes when the app ends and the session is unlocked.
+    pub(crate) session: Session,
     pub(crate) files: Files,
     pub(crate) commands_box: Option<CommandsBox>,
     pub(crate) questions: VecDeque<Question>,
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
-    pub(crate) closed: Vec<Tab>,
+    pub(crate) closed: Vec<Closed>,
     next_tab: u64,
+    /// Nothing was kept in the data folder before.
+    is_first_start: bool,
+    /// Where Notepad++ keeps its tabs.
+    notepad: Option<PathBuf>,
     later: Vec<Later>,
 }
+
+/// The label of a button and what it does.
+pub type Action = (&'static str, fn(&mut App));
 
 /// A line of text over the foot of the window.
 pub struct Message {
@@ -43,6 +56,8 @@ pub struct Message {
     pub is_problem: bool,
     /// When it goes away, in the time of the UI. A problem stays until it is dismissed.
     pub until: Option<f64>,
+    /// A button for what the message offers. It then stays until the user answers.
+    pub action: Option<Action>,
 }
 
 impl App {
@@ -55,15 +70,18 @@ impl App {
             active: 0,
             settings: store.load(settings::FILE).unwrap_or_default(),
             store,
+            session: Session::default(),
             files: Files::new(&cc.egui_ctx),
             commands_box: None,
             questions: VecDeque::new(),
             message: None,
             closed: Vec::new(),
             next_tab: 1,
+            is_first_start: false,
+            notepad: None,
             later: Vec::new(),
         };
-        app.new_note();
+        app.is_first_start = app.start_session();
         app.apply_theme(&cc.egui_ctx);
         app.open(files);
         app
@@ -101,6 +119,7 @@ impl App {
             text: text.into(),
             is_problem,
             until: None,
+            action: None,
         });
     }
 

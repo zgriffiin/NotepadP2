@@ -27,6 +27,7 @@ impl eframe::App for App {
         if self.questions.is_empty() {
             commands::shortcuts(self, ctx);
         }
+        self.keep_session(ctx);
         let zoom = ctx.input(|i| i.zoom_delta());
         if zoom != 1.0 {
             self.zoom_by(zoom);
@@ -45,6 +46,9 @@ impl eframe::App for App {
                     wrap: self.settings.wrap,
                     blocked: self.dialog_open(),
                 };
+                if self.tab().loading.is_some() {
+                    return ui_ask::loading(self, ui, &p);
+                }
                 let tab = self.tab_mut();
                 tab.view.show(ui, &mut tab.doc, options);
             });
@@ -61,8 +65,11 @@ impl eframe::App for App {
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
+    let width = ctx.content_rect().width();
     let until = *message.until.get_or_insert(now + MESSAGE_TIME);
-    let mut close = !message.is_problem && now >= until;
+    let stays = message.is_problem || message.action.is_some();
+    let mut close = !stays && now >= until;
+    let mut run = None;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
         .show(ctx, |ui| {
@@ -73,14 +80,23 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        // The rest of the row is for the buttons.
+                        ui.set_max_width((width - 300.0).max(200.0));
                         ui.label(RichText::new(&message.text).color(p.text));
+                        if let Some((label, action)) = message.action {
+                            run = button(ui, label, Kind::Primary).clicked().then_some(action);
+                            close |= run.is_some() | button(ui, "Not now", Kind::Secondary).clicked();
+                        }
                         close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });
         });
     if close {
         app.message = None;
-    } else if !message.is_problem {
+    } else if !stays {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
+    }
+    if let Some(action) = run {
+        app.later(move |app, _| action(app));
     }
 }
