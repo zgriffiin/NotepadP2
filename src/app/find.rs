@@ -310,6 +310,8 @@ impl App {
     /// every frame.
     pub(crate) fn find_work(&mut self, ctx: &egui::Context) {
         let is_open = matches!(self.front, Some(Front::Replace(..)));
+        // Another question, such as one about a file, takes the keyboard from the panel as well.
+        self.find.asking |= self.find.has_keyboard && !self.questions.is_empty();
         if self.find.asking && !is_open && (self.front.is_some() || !self.dialog_open()) {
             // The keyboard goes back to where the user was before the question.
             self.find.asking = false;

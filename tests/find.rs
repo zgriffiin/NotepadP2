@@ -141,6 +141,10 @@ fn a_file_with_both_kinds_of_line_ends_keeps_them() {
         ("\\n", "|", "3 of 3", "one|two|three|"),
         ("\\s", "|", "3 of 3", "one|two|three|"),
         ("x*$", ";", "4 of 4", "one;\r\ntwo;\nthree;\r\n;"),
+        ("\\s(\\w)", "$0", "2 of 2", "one\r\ntwo\nthree\r\n"),
+        ("\\n(\\w)", "\\n$1", "2 of 2", "one\r\ntwo\nthree\r\n"),
+        ("\\n|$", ";", "3 of 3", "one;\r\ntwo;three;\r\n"),
+        ("\\r", "", "2 of 2", "one\ntwo\nthree\n"),
     ] {
         let mut app = start_with(vec![file("mixed.txt", "one\r\ntwo\nthree\r\n")]);
         app.ctrl(Key::H);
@@ -159,6 +163,20 @@ fn a_file_with_both_kinds_of_line_ends_keeps_them() {
             app.labels().iter().any(|l| l.starts_with("Replaced "))
         });
         assert_eq!(app.text(), result, "{find}");
+    }
+    // One at a time gives the same as all at once.
+    for (find, with, result) in [("\\s", "|", "one|two|three|"), ("\\r", "", "one\ntwo\nthree\n")] {
+        let mut app = start_with(vec![file("mixed.txt", "one\r\ntwo\nthree\r\n")]);
+        app.ctrl(Key::H);
+        app.type_text(find);
+        app.click("Regular expression");
+        app.wait("a match", |app| app.labels().iter().any(|l| l.starts_with("1 of ")));
+        app.press(Key::Tab);
+        app.type_text(with);
+        for _ in 0..3 {
+            app.press(Key::Enter);
+        }
+        app.wait(find, |app| app.text() == result);
     }
 }
 

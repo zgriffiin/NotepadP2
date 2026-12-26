@@ -92,6 +92,22 @@ fn keys_that_come_before_a_replace_is_done_do_no_harm() {
     }
 }
 
+/// A question of the app takes the keyboard for a moment, and the find field gets it back.
+#[test]
+fn a_question_that_opens_while_the_user_searches_does_no_harm() {
+    let mut app = start_with(vec![file("export.txt", b"Caf\xE9 permit\n")]);
+    app.type_text("\u{4E2D}");
+    let before = app.text();
+    app.harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    app.harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    app.harness.event(egui::Event::Text("per".into()));
+    app.wait("the question", |app| app.sees("Save as UTF-8"));
+    app.press(Key::Escape);
+    app.type_text("permit");
+    assert_eq!(app.text(), before);
+    says(&mut app, "1 of 1");
+}
+
 /// Another program changes the file. What was found or replaced in the version before is dropped.
 #[test]
 fn a_file_that_is_loaded_again_is_searched_again() {

@@ -2,7 +2,7 @@
 //! Results are in characters, as everywhere else; the `regex` crate counts in bytes.
 
 use crate::doc::Edit;
-use regex::{Captures, Regex, RegexBuilder};
+use regex::{Captures, Match, Regex, RegexBuilder};
 use ropey::Rope;
 use ropey::str_utils::{byte_to_char_idx, char_to_byte_idx};
 use std::collections::VecDeque;
@@ -130,7 +130,7 @@ pub fn find(text: &Rope, query: &Query, centre: usize, stop: &AtomicBool) -> Res
     let matcher = query.matcher()?;
     let text = text.to_string();
     let mut chars = Chars::new(&text);
-    let mut last = 0;
+    let mut last = NONE_YET;
     let matches = matcher.find_iter(&text).take_while(|_| goes_on(stop));
     let mut matches = matches.filter_map(|found| whole(&text, found.range(), &mut last));
     let mut before = VecDeque::new();
@@ -157,10 +157,16 @@ pub fn find(text: &Rope, query: &Query, centre: usize, stop: &AtomicBool) -> Res
     Ok(Found { total, first, kept })
 }
 
+/// For `whole`, before the first match.
+const NONE_YET: Range<usize> = Range {
+    start: usize::MAX,
+    end: 0,
+};
+
 /// The range of a match with whole line ends. One of two characters, "\r\n", which a text with
 /// several kinds of line ends has, counts as one, as it does for the caret. `None` for a match
-/// that is in the same line end as the one before, which ended at `last`.
-fn whole(text: &str, found: Range<usize>, last: &mut usize) -> Option<Range<usize>> {
+/// that is in the same line end as `last`, the one before.
+fn whole(text: &str, found: Range<usize>, last: &mut Range<usize>) -> Option<Range<usize>> {
     let bytes = text.as_bytes();
     let inside = |at: usize| at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n');
     if found.is_empty() && inside(found.start) {
@@ -168,10 +174,10 @@ fn whole(text: &str, found: Range<usize>, last: &mut usize) -> Option<Range<usiz
     }
     let start = found.start - usize::from(inside(found.start));
     let end = found.end + usize::from(inside(found.end));
-    if start < *last {
+    if start < last.end || start == last.start {
         return None;
     }
-    *last = end;
+    *last = start..end;
     Some(start..end)
 }
 
@@ -194,7 +200,7 @@ pub fn list(text: &Rope, query: &Query, stop: &AtomicBool) -> Result<(usize, Vec
     let matcher = query.matcher()?;
     let string = text.to_string();
     let mut chars = Chars::new(&string);
-    let mut last = 0;
+    let mut last = NONE_YET;
     let matches = matcher.find_iter(&string).take_while(|_| goes_on(stop));
     let mut matches = matches.filter_map(|found| whole(&string, found.range(), &mut last));
     let hits: Vec<Hit> = matches
@@ -309,9 +315,22 @@ pub fn replace(text: &Rope, query: &Query, with: &str, only: Option<usize>) -> R
         (None, [Part::Text(same)]) => matcher.find_iter(&text).map(|m| (m.range(), same.clone())).collect(),
         (None, _) => matcher.captures_iter(&text).map(filled).collect(),
     };
-    let (mut chars, mut last) = (Chars::new(&text), 0);
-    Ok(changes
-        .into_iter()
-        .filter_map(|(bytes, with)| Some(Edit::new(chars.range(&whole(&text, bytes, &mut last)?), with)))
-        .collect())
+    let (mut chars, mut last) = (Chars::new(&text), NONE_YET);
+    let mut edits = Vec::with_capacity(changes.len());
+    for (found, mut with) in changes {
+        let Some(mut range) = whole(&text, found.clone(), &mut last) else {
+            continue;
+        };
+        if range.start < found.start && with.starts_with('\n') {
+            // The line end stays, so it stays as it was.
+            with.insert(0, '\r');
+        }
+        let goes_on = |next: Match<'_>| next.start() == found.end && !next.is_empty();
+        if range.end > found.end && !matcher.find_at(&text, found.end).is_some_and(goes_on) {
+            // Only the "\r" was found, as by someone who takes those away.
+            range.end = found.end;
+        }
+        edits.push(Edit::new(chars.range(&range), with));
+    }
+    Ok(edits)
 }
