@@ -4,11 +4,13 @@ use crate::app::App;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button};
-use crate::{commands, ui_commands, ui_tabs};
+use crate::{commands, ui_commands, ui_problem, ui_tabs};
 use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
 
 /// How long a message that is not a problem stays, in seconds.
 const MESSAGE_TIME: f64 = 5.0;
+/// The same for one with a button, which takes longer to decide about.
+const OFFER_TIME: f64 = 15.0;
 
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -42,8 +44,11 @@ impl eframe::App for App {
                     wrap: self.settings.wrap,
                     blocked: self.dialog_open(),
                 };
+                let room = ui.available_rect_before_wrap();
                 let tab = self.tab_mut();
                 tab.view.show(ui, &mut tab.doc, options);
+                self.follow_structure(&ctx);
+                ui_problem::problem(self, ui, room, &p);
             });
         ui_commands::commands_box(self, &ctx, &p);
         message(self, &ctx, &p);
@@ -55,10 +60,18 @@ impl eframe::App for App {
 
 /// The message over the foot of the window.
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
+    let active = app.tab().id;
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
-    let until = *message.until.get_or_insert(now + MESSAGE_TIME);
-    let mut close = !message.is_problem && now >= until;
+    let time = if message.action.is_some() {
+        OFFER_TIME
+    } else {
+        MESSAGE_TIME
+    };
+    let until = *message.until.get_or_insert(now + time);
+    let elsewhere = message.tab.is_some_and(|tab| tab != active);
+    let mut close = elsewhere || (!message.is_problem && now >= until);
+    let mut accepted = false;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
         .show(ctx, |ui| {
@@ -70,11 +83,17 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&message.text).color(p.text));
+                        if let Some((label, _)) = &message.action {
+                            accepted = button(ui, label, Kind::Secondary).clicked();
+                        }
                         close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
                     });
                 });
         });
-    if close {
+    if accepted {
+        let action = app.message.take().and_then(|message| message.action);
+        app.later.extend(action.map(|(_, action)| action));
+    } else if close {
         app.message = None;
     } else if !message.is_problem {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));

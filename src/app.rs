@@ -3,6 +3,7 @@
 
 pub mod files;
 pub mod look;
+pub mod structure;
 pub mod tabs;
 pub mod text;
 
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 pub use tabs::Tab;
 
 /// Something the UI asks for, done after the frame is drawn.
-type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
+pub(crate) type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
 
 pub struct App {
     /// Never empty.
@@ -26,12 +27,13 @@ pub struct App {
     pub settings: Settings,
     pub(crate) store: Store,
     pub(crate) files: Files,
+    pub(crate) structure: structure::Work,
     pub(crate) commands_box: Option<CommandsBox>,
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Tab>,
     next_tab: u64,
-    later: Vec<Later>,
+    pub(crate) later: Vec<Later>,
 }
 
 /// A line of text over the foot of the window.
@@ -40,6 +42,10 @@ pub struct Message {
     pub is_problem: bool,
     /// When it goes away, in the time of the UI. A problem stays until it is dismissed.
     pub until: Option<f64>,
+    /// A button beside the text, and what it does.
+    pub action: Option<(&'static str, Later)>,
+    /// The tab it is about, when it means nothing beside another one.
+    pub tab: Option<u64>,
 }
 
 impl App {
@@ -53,6 +59,7 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             store,
             files: Files::new(&cc.egui_ctx),
+            structure: structure::Work::default(),
             commands_box: None,
             message: None,
             closed: Vec::new(),
@@ -97,6 +104,8 @@ impl App {
             text: text.into(),
             is_problem,
             until: None,
+            action: None,
+            tab: None,
         });
     }
 

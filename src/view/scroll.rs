@@ -69,10 +69,10 @@ impl View {
         let mut y = -self.anchor.below;
         while at.start < target.start {
             y += self.laid(cx, at).height;
-            at = self.index.next(at).filter(|_| y <= limit)?;
+            at = self.index.next_shown(at).filter(|_| y <= limit)?;
         }
         while at.start > target.start {
-            at = self.index.prev(at).filter(|_| y >= -limit)?;
+            at = self.index.prev_shown(at).filter(|_| y >= -limit)?;
             y -= self.laid(cx, at).height;
         }
         Some(y)
@@ -87,7 +87,7 @@ impl View {
         let mut next = Some(self.index.at_char(self.anchor.start));
         while let Some(at) = next.filter(|_| left < height / 2.0) {
             left += self.laid(cx, at).height;
-            next = self.index.next(at);
+            next = self.index.next_shown(at);
         }
         if left < height / 2.0 {
             self.anchor.below -= height / 2.0 - left;
@@ -103,7 +103,7 @@ impl View {
         let mut at = self.index.at_char(self.anchor.start);
         let mut below = self.anchor.below;
         while below < 0.0 {
-            let Some(before) = self.index.prev(at) else {
+            let Some(before) = self.index.prev_shown(at) else {
                 below = 0.0;
                 break;
             };
@@ -112,7 +112,7 @@ impl View {
         }
         loop {
             let height = self.laid(cx, at).height;
-            match self.index.next(at) {
+            match self.index.next_shown(at) {
                 Some(next) if below >= height => {
                     below -= height;
                     at = next;

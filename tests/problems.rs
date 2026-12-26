@@ -1,0 +1,192 @@
+//! What the app says when XML or JSON has an error, and how it leads there.
+
+mod common;
+
+use common::open;
+use egui::{Key, Modifiers};
+use notepadp2::view::Layer;
+
+/// XML with an error: the text, what the app says, and what it marks.
+const XML: &[(&str, &str, &str)] = &[
+    (
+        "<a>\n<Status>\n</a>",
+        "The tag <Status> on line 2 is never closed.",
+        "<Status",
+    ),
+    ("<a>\n<b></b>", "The tag <a> on line 1 is never closed.", "<a"),
+    (
+        "<a>\n<Status>\n</Statsu></a>",
+        "The end tag </Statsu> on line 3 does not match the start tag <Status> on line 2.",
+        "</Statsu>",
+    ),
+    ("<a/>\n</b>", "The end tag </b> on line 2 has no start tag.", "</b>"),
+    ("<a>\n<b\n<c/></a>", "The tag <b on line 2 has no closing >.", "<b"),
+    (
+        "<a id=1/>",
+        "The value of the attribute id in <a> on line 1 needs quotes around it.",
+        "id",
+    ),
+    ("<a id/>", "The attribute id in <a> on line 1 has no value.", "id"),
+    (
+        "<a><b id=\"1></b></a>",
+        "The value of the attribute id in <b> on line 1 has no closing quote.",
+        "id",
+    ),
+    (
+        "<a id=\"1 < 2\"/>",
+        "The < in the attribute id in <a> on line 1 must be written as &lt;.",
+        "<",
+    ),
+    (
+        "<a id=\"1\" id=\"2\"/>",
+        "The tag <a> on line 1 has the attribute id twice.",
+        "id",
+    ),
+    (
+        "<a id=\"1\"x=\"2\"/>",
+        "There is no space before the attribute x in <a> on line 1.",
+        "x",
+    ),
+    ("<a>é &\nR&amp;D</a>", "The & on line 1 must be written as &amp;.", "&"),
+    (
+        "<a>&nbsp;</a>",
+        "XML does not know &nbsp; on line 1. Write the character itself.",
+        "&nbsp;",
+    ),
+    ("<a>1 < 2</a>", "The < on line 1 must be written as &lt;.", "<"),
+    ("<a>\n</</a>", "The tag </ on line 2 has no name.", "</"),
+    (
+        "<a>\n<!-- b </a>",
+        "The comment that starts on line 2 is never closed with -->.",
+        "<!--",
+    ),
+    (
+        "<a><!-- b -- c --></a>",
+        "The comment on line 1 has -- inside it, which XML does not allow.",
+        "--",
+    ),
+    ("<a/>\nend", "The text on line 2 is outside the outermost tag.", "end"),
+    (
+        "<a/><b/>",
+        "The tag <b> on line 1 comes after the end of the outermost tag <a>. XML can have only one outermost tag.",
+        "<b",
+    ),
+    (
+        "\n<?xml version=\"1.0\"?><a/>",
+        "The XML declaration on line 2 must be at the very start of the text.",
+        "<?xml version=\"1.0\"?>",
+    ),
+    (
+        "<a>\u{b}</a>",
+        "Line 1 has a hidden control character (code 11), which XML does not allow.",
+        "\u{b}",
+    ),
+];
+
+/// JSON with an error, in the same way.
+const JSON: &[(&str, &str, &str)] = &[
+    ("{\"a\":\n[1, 2}", "The [ on line 2 is never closed.", "["),
+    ("{\"a\": 1", "The { on line 1 is never closed.", "{"),
+    ("[1]]", "The ] on line 1 has no [ before it.", "]"),
+    ("[1\n2]", "There is no comma after the value on line 1.", "1"),
+    ("[1,\n]", "The comma on line 1 has nothing after it. Remove it.", ","),
+    ("[,1]", "The comma on line 1 has nothing before it.", ","),
+    ("{\"a\" 1}", "There is no colon after the name on line 1.", "\"a\""),
+    (
+        "{\"a\", 1}",
+        "There is a comma on line 1 where a colon and a value are missing.",
+        ",",
+    ),
+    ("{\"a\":}", "A value is missing on line 1.", "}"),
+    ("{a: 1}", "The name a on line 1 needs double quotes around it.", "a"),
+    (
+        "['a']",
+        "The text on line 1 needs double quotes around it, not single ones.",
+        "'a'",
+    ),
+    (
+        "[True]",
+        "True on line 1 is not a value. Text needs double quotes around it.",
+        "True",
+    ),
+    ("[01]", "The number 01 on line 1 is not written as JSON allows.", "01"),
+    ("[\"a]", "The text that starts on line 1 has no closing quote.", "\"a]"),
+    (
+        "[\"C:\\Data\"]",
+        "The \\ in the text on line 1 must be written as \\\\.",
+        "\\",
+    ),
+    (
+        "[\"a\tb\"]",
+        "The text on line 1 has a tab or a control character. Write a tab as \\t.",
+        "\t",
+    ),
+    (
+        "[1] // one",
+        "Line 1 has a comment, which JSON does not allow.",
+        "// one",
+    ),
+    ("{}\n{}", "The text on line 2 comes after the end of the data.", "{"),
+];
+
+#[test]
+fn an_error_is_explained_marked_and_reached_and_stops_format() {
+    let named = |name: &'static str| {
+        move |&(text, says, marks): &(&'static str, &'static str, &'static str)| (name, text, says, marks)
+    };
+    let cases = XML.iter().map(named("a.xml")).chain(JSON.iter().map(named("a.json")));
+    for (name, text, says, marks) in cases {
+        let mut app = open(name, text);
+        assert!(app.sees(says), "{text:?}: {:?}", app.labels());
+        let problems = app.app().tab().view.marks(Layer::Problems).to_vec();
+        let range = problems[0].0.clone();
+        let marked: String = text.chars().skip(range.start).take(range.len()).collect();
+        assert_eq!((marked.as_str(), problems.len()), (marks, 1), "{text:?}");
+        app.press(Key::F8);
+        assert_eq!(app.app().tab().doc.selection().head, range.start, "{text:?}");
+        app.ctrl(Key::End);
+        app.press_with(Modifiers::ALT | Modifiers::SHIFT, Key::F);
+        app.checked();
+        assert_eq!(app.text(), text, "text with an error is not formatted");
+        assert!(
+            app.sees(&format!("Couldn't format this text. {says}")),
+            "{:?}",
+            app.labels()
+        );
+    }
+}
+
+#[test]
+fn good_text_has_no_error_and_an_error_goes_away_when_it_is_corrected() {
+    let good = [
+        ("empty.xml", ""),
+        ("names.xml", "<ns:a xmlns:ns='x' data-é=\"ü\"><_b.c/></ns:a >"),
+        ("numbers.json", "[0, -0.5, 1e9, 1.25E-3]"),
+        (
+            "page.html",
+            "<!doctype html><p>One<br>Two<img src=a.png><script>if (a < b && c) {}</script>",
+        ),
+        ("settings.jsonc", "{\"a\": [1, 2,], // two\n}"),
+    ];
+    for (name, content) in good {
+        let app = open(name, content);
+        assert!(
+            app.app().tab().view.marks(Layer::Problems).is_empty(),
+            "{name}: {:?}",
+            app.labels()
+        );
+    }
+    let says = "The tag <a> on line 1 is never closed.";
+    let mut app = open("a.xml", "<a>\n");
+    assert!(app.sees(says));
+    app.ctrl(Key::End);
+    app.type_text("</a>");
+    app.wait("the error to go", |app| !app.sees(says));
+    app.press(Key::Backspace);
+    app.wait("another error", |app| {
+        app.sees("The tag <a on line 2 has no closing >.") || app.sees("The tag </a on line 2 has no closing >.")
+    });
+    app.click(&app.labels().into_iter().find(|l| l.contains("has no closing")).unwrap());
+    app.type_text("|");
+    assert_eq!(app.text(), "<a>\n|</a", "a click on the error goes there");
+}

@@ -6,14 +6,18 @@ mod input;
 mod laid;
 mod motion;
 mod paint;
+mod rows;
 mod scroll;
+mod sections;
 
-use crate::doc::{Change, Document};
+use crate::doc::{Change, Document, Selection};
 use crate::present::{Look, Presenter, Source};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
 use laid::Laid;
+pub use sections::Section;
+use sections::Sections;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -92,6 +96,11 @@ pub struct View {
     reveal: bool,
     /// The marks of each layer, the first drawn first.
     marks: [Marks; LAYERS],
+    sections: Sections,
+    /// Where the signs to collapse sections are on screen.
+    signs: Vec<Rect>,
+    /// The selection that is known to be out of the collapsed sections.
+    shown_selection: Option<Selection>,
     last_input: f64,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
@@ -127,6 +136,9 @@ impl View {
             goal_x: None,
             reveal: false,
             marks: Default::default(),
+            sections: Sections::default(),
+            signs: Vec::new(),
+            shown_selection: None,
             last_input: 0.0,
             laid_now: 0,
             laid_out: 0,
@@ -137,6 +149,8 @@ impl View {
     pub fn present(&mut self, presenter: Box<dyn Presenter>) {
         self.presenter = presenter;
         self.look = None;
+        self.sections.clear();
+        self.hide();
     }
 
     /// Scrolls to the caret in the next frame.
@@ -156,6 +170,11 @@ impl View {
     /// text changes, the marks move with it until they are set again.
     pub fn set_marks(&mut self, layer: Layer, marks: Marks) {
         self.marks[layer as usize] = marks;
+    }
+
+    /// What this layer marks now.
+    pub fn marks(&self, layer: Layer) -> &[(Range<usize>, Mark)] {
+        &self.marks[layer as usize]
     }
 
     fn move_marks(&mut self, change: Change) {
@@ -180,6 +199,9 @@ impl View {
         let (frame, bar) = room.split_left_right_at_x(room.right() - scroll::BAR);
         let (area, look) = self.areas(ui, &p, frame, options);
         self.follow(doc);
+        if let Some(range) = self.presenter.poll(doc, ui.ctx()) {
+            self.index.forget(range.start, range.end);
+        }
         self.apply_look(ui, look.clone());
 
         let id = ui.make_persistent_id("text-area");
@@ -190,6 +212,7 @@ impl View {
             self.keys(ui, doc, &look, area, id);
         }
         self.follow(doc);
+        self.show_selection(doc);
         if before != (doc.version(), doc.selection()) {
             self.last_input = ui.input(|i| i.time);
         }
@@ -208,6 +231,11 @@ impl View {
         self.settle(cx);
         self.place(cx);
         self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
+        let clicked = self.section_signs(cx, frame, &p);
+        if clicked.is_some() {
+            ui.ctx().request_repaint();
+        }
+        self.section_clicked(doc, clicked);
         self.tidy();
         self.describe(ui, doc, &response);
         response.on_hover_cursor(egui::CursorIcon::Text)
@@ -250,6 +278,9 @@ impl View {
                 self.index.follow(*change, doc.text());
                 self.move_marks(*change);
                 self.anchor.start = change.moved(self.anchor.start);
+                if self.sections.follow(*change) {
+                    self.hide();
+                }
                 if let Some(range) = self.presenter.changed(doc, *change) {
                     self.index.forget(range.start, range.end);
                 }
@@ -259,8 +290,13 @@ impl View {
                     self.move_marks(*change);
                     self.anchor.start = change.moved(self.anchor.start);
                     self.presenter.changed(doc, *change);
+                    self.sections.follow(*change);
+                }
+                if changes.is_none() {
+                    self.sections.clear();
                 }
                 self.index = Index::new(doc.text(), self.index.estimate());
+                self.hide();
             }
         }
     }
@@ -320,7 +356,7 @@ impl View {
             let height = laid.height;
             self.placed.push(Placed { at, y, laid });
             y += height;
-            next = self.index.next(at);
+            next = self.index.next_shown(at);
         }
     }
 

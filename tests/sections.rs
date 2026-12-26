@@ -1,0 +1,246 @@
+//! Sections that collapse to their first line.
+
+mod common;
+
+use common::{TestApp, open};
+use egui::{Key, Modifiers};
+
+const XML: &str = "<orders>\n  <order>\n    <id>1</id>\n    <lines>\n      <line/>\n      <line/>\n    </lines>\n  </order>\n  <order>\n    <id>2</id>\n  </order>\n</orders>";
+
+/// Puts the caret at the start of a line, counted from 1, by its position.
+fn to_line(app: &mut TestApp, line: usize) {
+    app.ctrl(Key::Home);
+    for _ in 1..line {
+        app.press(Key::ArrowDown);
+    }
+}
+
+/// Where a line with this text starts in the document.
+fn line_of(app: &TestApp) -> usize {
+    let head = app.app().tab().doc.selection().head;
+    app.app().tab().doc.text().char_to_line(head) + 1
+}
+
+#[test]
+fn sections_collapse_from_the_line_numbers() {
+    let mut app = open("orders.xml", XML);
+    app.click("Collapse line 2");
+    assert_eq!(
+        app.shown(),
+        "<orders>\n  <order>\n  </order>\n  <order>\n    <id>2</id>\n  </order>\n</orders>"
+    );
+    assert!(app.sees("5 hidden lines"));
+    assert_eq!(app.text(), XML, "the text itself stays");
+    app.click("5 hidden lines");
+    assert_eq!(app.shown(), XML);
+
+    // On a second click, the sign beside the line expands it as well.
+    app.click("Collapse line 2");
+    app.click("Expand line 2");
+    assert_eq!(app.shown(), XML);
+}
+
+#[test]
+fn commands_collapse_the_innermost_section_around_the_caret_or_all() {
+    let mut app = open("orders.xml", XML);
+    to_line(&mut app, 5);
+    app.command("Collapse section");
+    assert!(app.sees("2 hidden lines"));
+    assert_eq!(line_of(&app), 4, "the caret moves to the line that stays");
+    app.command("Collapse section");
+    assert!(app.sees("5 hidden lines"));
+    app.command("Expand section");
+    assert!(app.sees("2 hidden lines"), "the section inside stays collapsed");
+
+    app.command("Collapse all sections");
+    assert_eq!(
+        app.shown(),
+        "<orders>\n  <order>\n  </order>\n  <order>\n  </order>\n</orders>"
+    );
+    app.command("Expand all sections");
+    assert_eq!(app.shown(), XML);
+}
+
+#[test]
+fn json_and_html_collapse_too_and_plain_text_does_not() {
+    let mut app = open(
+        "a.json",
+        "{\n  \"list\": [\n    1,\n    2\n  ],\n  \"b\": {\n    \"c\": 1\n  }\n}",
+    );
+    app.click("Collapse line 2");
+    assert_eq!(app.shown(), "{\n  \"list\": [\n  ],\n  \"b\": {\n    \"c\": 1\n  }\n}");
+    let mut app = open("a.html", "<ul>\n<li>One\n<li>Two\n</ul>");
+    app.click("Collapse line 1");
+    assert_eq!(app.shown(), "<ul>\n</ul>");
+    let app = open("a.txt", XML);
+    assert!(!app.labels().iter().any(|label| label.starts_with("Collapse")));
+}
+
+#[test]
+fn the_caret_passes_over_a_collapsed_section() {
+    let none = Modifiers::NONE;
+    let ctrl = Modifiers::COMMAND;
+    // From the first line after the section: the key, and the line it goes to.
+    let from_below = [(none, Key::ArrowUp), (none, Key::ArrowLeft), (ctrl, Key::ArrowLeft)];
+    let from_above = [(none, Key::ArrowDown), (none, Key::ArrowRight), (ctrl, Key::ArrowRight)];
+    let mut app = open("orders.xml", XML);
+    app.click("Collapse line 2");
+    for (modifiers, key) in from_below {
+        to_line(&mut app, 3);
+        assert_eq!(line_of(&app), 8);
+        app.press_with(modifiers, key);
+        assert_eq!(line_of(&app), 2, "{key:?}");
+    }
+    for (modifiers, key) in from_above {
+        to_line(&mut app, 2);
+        app.press(Key::End);
+        app.press_with(modifiers, key);
+        assert_eq!(line_of(&app), 8, "{key:?}");
+    }
+    assert!(app.sees("5 hidden lines"), "moving expands nothing");
+}
+
+#[test]
+fn an_edit_or_undo_inside_a_collapsed_section_expands_it_and_nothing_hidden_is_lost() {
+    // Keys pressed at the start or at the end of a line in view, counted on screen.
+    let mut app = open("orders.xml", XML);
+    app.click("Collapse line 2");
+    to_line(&mut app, 3);
+    app.press(Key::Home);
+    app.press(Key::Home);
+    app.press(Key::Backspace);
+    assert!(!app.sees("5 hidden lines"));
+    assert_eq!(app.text(), XML.replace("</lines>\n  </order>", "</lines>  </order>"));
+    app.ctrl(Key::Z);
+    app.checked();
+
+    app.click("Collapse line 2");
+    to_line(&mut app, 2);
+    app.press(Key::End);
+    app.press(Key::Delete);
+    assert!(!app.sees("5 hidden lines"));
+    assert_eq!(app.text(), XML.replacen("<order>\n", "<order>", 1));
+    app.ctrl(Key::Z);
+    app.checked();
+
+    // Typing on the lines around the section leaves it collapsed.
+    app.click("Collapse line 2");
+    to_line(&mut app, 2);
+    app.press(Key::End);
+    app.type_text("<new/>");
+    app.checked();
+    assert!(app.sees("5 hidden lines"));
+    // A new line there is inside the section, so it has to show.
+    app.press(Key::Enter);
+    app.type_text("<newer/>");
+    app.checked();
+    assert!(app.shown().contains("<new/>\n  <newer/>\n    <id>1</id>"));
+    while app.app().tab().doc.can_undo() {
+        app.ctrl(Key::Z);
+    }
+    app.checked();
+    assert_eq!(app.text(), XML);
+
+    // An edit made before the section was collapsed is undone inside it.
+    to_line(&mut app, 3);
+    app.press(Key::End);
+    app.type_text("<x/>");
+    app.checked();
+    app.click("Collapse line 2");
+    app.ctrl(Key::Z);
+    assert_eq!(app.shown(), XML, "undo shows what it changed");
+}
+
+#[test]
+fn what_selects_hidden_text_expands_it() {
+    let mut app = open("orders.xml", XML);
+    app.command("Collapse all sections");
+    let at = XML.find("<line/>").unwrap();
+    let tab = app.app_mut().tab_mut();
+    // As a search does.
+    tab.doc.select(notepadp2::doc::Selection::new(at, at + 7));
+    tab.view.reveal_caret();
+    app.settle();
+    assert!(app.shown().contains("<line/>"));
+    assert!(app.sees("1 hidden line"), "the other section stays collapsed");
+    // A selection over a collapsed section takes all of it.
+    app.command("Collapse all sections");
+    app.ctrl(Key::A);
+    assert_eq!(app.copy().unwrap().replace("\r\n", "\n"), XML);
+    app.press(Key::Delete);
+    assert_eq!(app.text(), "");
+    app.ctrl(Key::Z);
+    assert_eq!(app.shown(), XML);
+}
+
+/// Random keys, clicks and undo on collapsed sections: what is on screen is always lines of the
+/// document, and the caret is always on one of them.
+#[test]
+fn the_screen_shows_the_document_without_the_hidden_lines() {
+    let orders: String = (0..150)
+        .map(|i| {
+            format!("  <order>\n    <id>{i}</id>\n    <lines>\n      <a/>\n      <b/>\n    </lines>\n  </order>\n")
+        })
+        .collect();
+    let mut app = open("orders.xml", &format!("<orders>\n{orders}</orders>"));
+    let mut seed = 7_u64;
+    let mut random = move |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % below
+    };
+    let moves = [
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::PageUp,
+        Key::PageDown,
+        Key::Home,
+        Key::End,
+        Key::ArrowLeft,
+    ];
+    for step in 0..250 {
+        let shift = if random(4) == 0 {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        };
+        app.harness.key_press_modifiers(shift, moves[random(moves.len())]);
+        app.harness.step();
+        match random(8) {
+            0 => app.press(Key::Enter),
+            1 => app.press(Key::Backspace),
+            2 => app.press(Key::Delete),
+            3 => app.type_text("x"),
+            4 => app.ctrl(Key::Z),
+            5 => app.press_with(Modifiers::ALT, Key::Num0),
+            _ => {
+                let signs = app.labels();
+                let mut signs = signs
+                    .iter()
+                    .filter(|l| l.starts_with("Collapse line") || l.starts_with("Expand line"));
+                if let Some(sign) = signs.nth(random(5)).cloned() {
+                    app.click(&sign);
+                }
+            }
+        }
+        let (text, shown) = (app.text(), app.shown());
+        let mut lines = text.lines().chain(["", ""]);
+        for line in shown.lines() {
+            assert!(
+                lines.any(|l| l == line),
+                "step {step}: {line:?} is out of place in:\n{shown}"
+            );
+        }
+        assert!(
+            shown.lines().count() > 8 || text.lines().count() < 20,
+            "step {step}: almost empty"
+        );
+    }
+    app.command("Expand all sections");
+    while app.app().tab().doc.can_undo() {
+        app.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        app.harness.step();
+    }
+    assert_eq!(app.text(), format!("<orders>\n{orders}</orders>"));
+}

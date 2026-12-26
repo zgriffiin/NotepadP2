@@ -18,6 +18,10 @@ impl View {
         let Some(pos) = response.interact_pointer_pos().or(response.hover_pos()) else {
             return;
         };
+        // While the mouse drags a selection, it can pass over the signs.
+        if self.on_sign(pos) && !response.dragged() {
+            return;
+        }
         let (pressed, shift) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift));
         let pressed = pressed && response.contains_pointer();
         if response.secondary_clicked() {
@@ -146,8 +150,8 @@ impl View {
 
     fn target(&mut self, cx: Cx<'_>, from: usize, key: Key, command: bool) -> Option<usize> {
         Some(match key {
-            Key::ArrowLeft if command => motion::prev_word(cx.doc, from),
-            Key::ArrowRight if command => motion::next_word(cx.doc, from),
+            Key::ArrowLeft if command => self.out_of_hidden(motion::prev_word(cx.doc, from), false),
+            Key::ArrowRight if command => self.out_of_hidden(motion::next_word(cx.doc, from), true),
             Key::ArrowLeft => self.char_before(cx, from),
             Key::ArrowRight => self.char_after(cx, from),
             Key::ArrowUp | Key::ArrowDown if command => return None,
@@ -180,13 +184,18 @@ impl View {
     /// that does that.
     fn delete_key(&mut self, ui: &Ui, doc: &mut Document, look: &Look, area: Rect, key: Key, word: bool) -> bool {
         let Selection { head, .. } = doc.selection();
+        // The character beside the caret may be the last or the first of a collapsed section.
+        match key {
+            Key::Backspace => self.show_position(head.saturating_sub(1)),
+            Key::Delete => self.show_position(head + 1),
+            _ => return false,
+        }
         let cx = Cx { ui, doc, look, area };
         let to = match key {
             Key::Backspace if word => motion::prev_word(doc, head),
             Key::Backspace => self.char_before(cx, head),
             Key::Delete if word => motion::next_word(doc, head),
-            Key::Delete => self.char_after(cx, head),
-            _ => return false,
+            _ => self.char_after(cx, head),
         };
         edits::delete(doc, head.min(to)..head.max(to));
         true

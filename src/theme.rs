@@ -21,6 +21,9 @@ pub mod icon {
     pub const SAVE: &str = "\u{E74E}";
     pub const MORE: &str = "\u{E712}";
     pub const CLOSE: &str = "\u{E711}";
+    /// Beside a section that is collapsed or expanded.
+    pub const COLLAPSED: &str = "\u{E76C}";
+    pub const EXPANDED: &str = "\u{E70D}";
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,6 +42,22 @@ pub struct Palette {
     /// Behind text that a search found, and behind the match it is at.
     pub mark: Color32,
     pub mark_current: Color32,
+    pub code: Code,
+}
+
+/// The colors of code, XML, logs and the like. Each has a contrast of at least 4.5 to 1.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Code {
+    pub comment: Color32,
+    pub string: Color32,
+    /// Numbers, `true` and `null`, and entities.
+    pub value: Color32,
+    /// Words of the language, and attributes.
+    pub word: Color32,
+    /// Tags, and the names of values.
+    pub name: Color32,
+    pub error: Color32,
+    pub warning: Color32,
 }
 
 const LIGHT: Palette = Palette {
@@ -55,6 +74,15 @@ const LIGHT: Palette = Palette {
     danger: Color32::from_rgb(220, 38, 38),
     mark: Color32::from_rgb(255, 236, 153),
     mark_current: Color32::from_rgb(255, 196, 77),
+    code: Code {
+        comment: Color32::from_rgb(92, 112, 92),
+        string: Color32::from_rgb(24, 112, 66),
+        value: Color32::from_rgb(152, 78, 6),
+        word: Color32::from_rgb(120, 66, 158),
+        name: Color32::from_rgb(28, 86, 164),
+        error: Color32::from_rgb(196, 30, 30),
+        warning: Color32::from_rgb(148, 86, 0),
+    },
 };
 
 const DARK: Palette = Palette {
@@ -71,6 +99,15 @@ const DARK: Palette = Palette {
     danger: Color32::from_rgb(239, 68, 68),
     mark: Color32::from_rgb(92, 78, 22),
     mark_current: Color32::from_rgb(150, 105, 20),
+    code: Code {
+        comment: Color32::from_rgb(142, 160, 142),
+        string: Color32::from_rgb(146, 200, 152),
+        value: Color32::from_rgb(226, 172, 118),
+        word: Color32::from_rgb(200, 164, 228),
+        name: Color32::from_rgb(132, 182, 240),
+        error: Color32::from_rgb(248, 128, 124),
+        warning: Color32::from_rgb(232, 184, 88),
+    },
 };
 
 pub fn palette(ui: &egui::Ui) -> Palette {

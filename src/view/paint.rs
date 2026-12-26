@@ -1,6 +1,6 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
-use super::{Cx, Mark, Marks, Placed, View};
+use super::{Cx, Mark, Marks, Placed, View, sections};
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -12,7 +12,8 @@ impl View {
     pub(super) fn number_width(&self, ui: &Ui, size: f32) -> f32 {
         let digits = self.index.lines().to_string().len().max(3);
         let digit = ui.fonts_mut(|f| f.glyph_width(&number_font(size), '0'));
-        digits as f32 * digit + 14.0
+        let signs = if self.presenter.sections() { sections::SIGN } else { 0.0 };
+        digits as f32 * digit + 14.0 + signs
     }
 
     pub(super) fn paint(&self, cx: Cx<'_>, frame: Rect, p: &Palette, focused: bool) {
@@ -67,6 +68,7 @@ impl View {
     }
 
     fn numbers(&self, cx: Cx<'_>, frame: Rect, p: &Palette) {
+        let signs = if self.presenter.sections() { sections::SIGN } else { 0.0 };
         let caret_line = self.index.at_char(cx.doc.selection().head).line;
         for placed in &self.placed {
             if !self.index.starts_line(placed.at) {
@@ -80,7 +82,7 @@ impl View {
                 p.text_weak.gamma_multiply(0.8)
             };
             cx.ui.painter().with_clip_rect(frame).text(
-                pos2(cx.area.left() - 14.0, y),
+                pos2(cx.area.left() - 14.0 - signs, y),
                 Align2::RIGHT_CENTER,
                 placed.at.line + 1,
                 number_font(cx.look.size),
