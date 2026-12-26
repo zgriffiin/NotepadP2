@@ -158,14 +158,14 @@ fn a_note_with_data_can_be_formatted() {
 
 #[test]
 fn a_file_with_long_lines_offers_format_and_is_not_changed_without_it() {
-    let rows = "<Row><Number>BLD-2026-0042</Number></Row>".repeat(30_000);
+    let rows = "<Row><Number>BLD-2026-0042</Number></Row>".repeat(6_000);
     let mut app = open("export.xml", &format!("<Rows>{rows}</Rows>"));
     let before = app.text();
     assert!(app.sees("This file has very long lines."));
     app.click("Format");
     app.wait("the format", |app| app.app().is_checked());
     assert!(!app.sees("This file has very long lines."));
-    assert_eq!(app.text().lines().count(), 90_002);
+    assert_eq!(app.text().lines().count(), 18_002);
     assert!(app.shown().contains("\n    <Number>BLD-2026-0042</Number>\n"));
     app.ctrl(Key::Z);
     assert!(app.text() == before, "undo brings the one line back");

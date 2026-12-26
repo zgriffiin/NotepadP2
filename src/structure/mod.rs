@@ -5,6 +5,7 @@ mod json;
 mod layout;
 mod pairs;
 mod xml;
+mod xml_parts;
 
 use crate::present::Kind;
 use crate::syntax::{Language, State, Token};

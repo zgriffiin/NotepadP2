@@ -1,7 +1,8 @@
 //! Lays out XML and JSON: with each element or value on a line of its own, or without any space
 //! between them. Only white space that means nothing changes. Everything else is copied as it is.
 
-use super::{Problem, Reading, Structure, json, xml};
+use super::xml_parts as xml;
+use super::{Problem, Reading, Structure, json};
 use crate::present::Kind;
 use ropey::Rope;
 use std::ops::Range;

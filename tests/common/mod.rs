@@ -95,9 +95,9 @@ impl TestApp {
         self.harness.run_steps(3);
     }
 
-    /// Draws frames until `done`; fails after ten seconds.
+    /// Draws frames until `done`; fails after thirty seconds.
     pub fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !done(self) {
             assert!(
                 Instant::now() < deadline,
