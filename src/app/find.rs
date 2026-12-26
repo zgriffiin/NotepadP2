@@ -6,7 +6,7 @@ mod status;
 
 use super::App;
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
-use crate::doc::{Edit, Selection};
+use crate::doc::{Made, Selection};
 use crate::search::{self, Found, Hit, Query};
 use crate::view::{Layer, Mark};
 use eframe::egui::{self, Key, Modifiers};
@@ -14,6 +14,7 @@ pub use status::{count, number};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 /// The longest selection that is filled in as the text to find, in characters.
@@ -31,8 +32,8 @@ pub enum Ask {
     /// Replace the match that is selected and go to the next one.
     Replace,
     ReplaceAll,
-    /// The user agreed to replace in all tabs.
-    ReplaceInTabs,
+    /// The user agreed to replace so many matches in so many tabs.
+    ReplaceInTabs(usize, usize),
 }
 
 /// A text at one moment: the tab and the version of its document.
@@ -68,7 +69,15 @@ enum Done {
     Here(Here),
     List(List),
     /// What was asked, and the edits that do it.
-    Replace(Ask, Vec<(Moment, Vec<Edit>)>),
+    Replace(Ask, Vec<(Moment, Made)>),
+}
+
+/// The search or replace that runs on a thread.
+struct Busy {
+    /// Gets `None` from a search that was stopped.
+    results: Receiver<Option<Done>>,
+    since: f64,
+    stop: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -84,7 +93,15 @@ pub struct Find {
     pub confirm: Option<(usize, usize)>,
     /// How much of the window the panel takes, from the foot.
     pub height: f32,
+    /// How much of that the part above the list needs.
+    pub fields_height: f32,
+    /// True while a field has the keyboard and text that was typed since the last replace. Undo
+    /// is then for that field, and not for the document.
+    pub has_undo: bool,
+    pub typed: bool,
+    /// What was asked for `tab` and is not done yet.
     asks: VecDeque<Ask>,
+    tab: u64,
     here: Option<Here>,
     list: List,
     /// The place to keep matches around, when it is not the caret.
@@ -96,22 +113,33 @@ pub struct Find {
     outcome: Option<(Moment, String)>,
     /// The tab whose text has the marks.
     marked: Option<u64>,
-    /// The search or replace that runs on a thread, and when it started.
-    busy: Option<(Receiver<Done>, f64)>,
+    busy: Option<Busy>,
 }
 
 impl Find {
     /// To be called after the user changed what to find.
     pub fn query_changed(&mut self) {
+        self.typed = true;
         self.asks.clear();
         self.outcome = None;
+        self.stop_search();
         // In all tabs, going to a match as the user types would switch tabs under them.
         if !self.all {
             self.asks.push_back(Ask::Nearest);
         }
     }
 
+    /// Ends a search whose results are not wanted anymore. A replace goes on.
+    fn stop_search(&self) {
+        if let Some(busy) = &self.busy {
+            busy.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn ask(&mut self, ask: Ask) {
+        if matches!(ask, Ask::Replace | Ask::ReplaceAll) {
+            self.typed = false;
+        }
         self.outcome = None;
         self.asks.push_back(ask);
     }
@@ -126,13 +154,24 @@ impl Find {
         self.here.as_ref().and_then(|h| h.result.as_ref().ok())
     }
 
-    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
+    /// How many matches there are in how many tabs.
+    fn totals(&self) -> (usize, usize) {
+        (self.listed().map(|tab| tab.total).sum(), self.listed().count())
+    }
+
+    /// Starts work on a thread. It gets the flag that says to stop.
+    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&AtomicBool) -> Option<Done> + Send + 'static) {
         let (done, results) = channel();
-        self.busy = Some((results, ctx.input(|i| i.time)));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.busy = Some(Busy {
+            results,
+            since: ctx.input(|i| i.time),
+            stop: stop.clone(),
+        });
         let ctx = ctx.clone();
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(status::PATIENCE));
         std::thread::spawn(move || {
-            let _ = done.send(work());
+            let _ = done.send(work(&stop));
             ctx.request_repaint();
         });
     }
@@ -187,6 +226,16 @@ impl App {
     fn open_find(&mut self, all: bool, replacing: bool) {
         self.commands_box = None;
         let selected = self.selected_word();
+        self.show_find(all, replacing);
+        let find = &mut self.find;
+        if let Some(text) = selected {
+            find.query.text = if find.query.regex { regex::escape(&text) } else { text };
+            find.outcome = None;
+            find.stop_search();
+        }
+    }
+
+    fn show_find(&mut self, all: bool, replacing: bool) {
         let find = &mut self.find;
         if !find.open {
             // Closing took the marks away, so they are to be made again.
@@ -194,10 +243,8 @@ impl App {
         }
         (find.open, find.all, find.replacing) = (true, all, replacing);
         find.focus = true;
-        if let Some(text) = selected {
-            find.query.text = if find.query.regex { regex::escape(&text) } else { text };
-            find.outcome = None;
-        }
+        find.typed = false;
+        find.asks.clear();
     }
 
     /// The selected text, when it is within one line and the search did not select it.
@@ -222,6 +269,8 @@ impl App {
     /// Closes the panel. The text has the keyboard again.
     pub fn close_find(&mut self, ctx: &egui::Context) {
         self.find.open = false;
+        self.find.has_undo = false;
+        self.find.stop_search();
         self.find.height = 0.0;
         self.find.asks.clear();
         self.find.list = List::default();
@@ -231,7 +280,9 @@ impl App {
 
     fn clear_marks(&mut self) {
         let marked = self.find.marked.take();
-        if let Some(tab) = self.tabs.iter_mut().find(|t| Some(t.id) == marked) {
+        // A closed tab can come back.
+        let mut tabs = self.tabs.iter_mut().chain(&mut self.closed);
+        if let Some(tab) = tabs.find(|t| Some(t.id) == marked) {
             tab.view.set_marks(Layer::Find, Vec::new());
             tab.view.set_marks(Layer::CurrentMatch, Vec::new());
         }
@@ -245,12 +296,21 @@ impl App {
     /// Takes in results, starts the search that is needed, and does what was asked. Called in
     /// every frame.
     pub(crate) fn find_work(&mut self, ctx: &egui::Context) {
-        if let Some(done) = self.find.busy.as_ref().and_then(|(results, _)| results.try_recv().ok()) {
+        if self.find.tab != self.tab().id {
+            // The user went to another tab, for which nothing was asked, and works there now.
+            if !self.dialog_open() {
+                drop_focus(ctx);
+            }
+            self.find.asks.retain(|ask| matches!(ask, Ask::ReplaceInTabs(..)));
+            self.find.tab = self.tab().id;
+        }
+        if let Some(done) = self.find.busy.as_ref().and_then(|busy| busy.results.try_recv().ok()) {
             self.find.busy = None;
             match done {
-                Done::Here(here) => self.take_matches(here),
-                Done::List(list) => self.find.list = list,
-                Done::Replace(ask, edits) => self.make_edits(ask, edits),
+                Some(Done::Here(here)) => self.take_matches(here),
+                Some(Done::List(list)) => self.find.list = list,
+                Some(Done::Replace(ask, edits)) => self.make_edits(ask, edits),
+                None => {}
             }
         }
         if self.find.marked.is_some_and(|tab| tab != self.tab().id) || self.find.query.text.is_empty() {
@@ -258,6 +318,10 @@ impl App {
             self.find.here = None;
         }
         self.search(ctx);
+        if self.find.confirm.is_some() && self.list_is_fresh() {
+            // A text may change behind the question, as when a file finishes opening.
+            self.find.confirm = Some(self.find.totals());
+        }
         self.mark_current();
     }
 
@@ -296,9 +360,9 @@ impl App {
         let (of, query, doc) = (self.moment(), self.find.query.clone(), &self.tab().doc);
         let (text, caret) = (doc.text().clone(), doc.selection().range().start);
         let centre = self.find.centre.take().unwrap_or(caret);
-        self.find.start(ctx, move || {
-            let result = search::find(&text, &query, centre);
-            Done::Here(Here { of, query, result })
+        self.find.start(ctx, move |stop| {
+            let result = search::find(&text, &query, centre, stop);
+            goes_on(stop).then_some(Done::Here(Here { of, query, result }))
         });
     }
 
@@ -319,16 +383,16 @@ impl App {
                 known.ok_or_else(|| (of, tab.doc.text().clone()))
             })
             .collect();
-        self.find.start(ctx, move || {
+        self.find.start(ctx, move |stop| {
             let tabs = tabs.into_iter().map(|tab| {
                 tab.unwrap_or_else(|(of, text)| {
                     // A wrong pattern is told by the search in the tab in view.
-                    let (total, hits) = search::list(&text, &query).unwrap_or_default();
+                    let (total, hits) = search::list(&text, &query, stop).unwrap_or_default();
                     Arc::new(InTab { of, total, hits })
                 })
             });
             let tabs = tabs.collect();
-            Done::List(List { query, tabs })
+            goes_on(stop).then_some(Done::List(List { query, tabs }))
         });
     }
 
@@ -353,18 +417,28 @@ impl App {
 
     fn answer(&mut self, ctx: &egui::Context, ask: Ask) {
         if self.find.found().is_none_or(|found| found.total == 0) && !(self.find.open && self.find.all) {
+            if !self.find.open {
+                // F3 without the panel found nothing, and the panel says why.
+                self.show_find(false, false);
+            }
             return;
         }
         match ask {
             Ask::Replace if self.current().is_some() => self.start_replace(ctx, ask),
             Ask::Replace => self.answer(ctx, Ask::Next),
             Ask::ReplaceAll if self.find.all => {
-                let totals: Vec<usize> = self.find.listed().map(|t| t.total).collect();
-                self.find.confirm = (!totals.is_empty()).then(|| (totals.iter().sum(), totals.len()));
-                drop_focus(ctx);
+                let totals = self.find.totals();
+                if totals.0 > 0 {
+                    self.find.confirm = Some(totals);
+                    drop_focus(ctx);
+                }
             }
-            Ask::ReplaceAll | Ask::ReplaceInTabs => self.start_replace(ctx, ask),
-            Ask::Next | Ask::Previous if self.find.open && self.find.all => self.go_in_list(ask),
+            // The texts changed since the user agreed, so they are asked again.
+            Ask::ReplaceInTabs(matches, tabs) if self.find.totals() != (matches, tabs) => {
+                self.answer(ctx, Ask::ReplaceAll);
+            }
+            Ask::ReplaceAll | Ask::ReplaceInTabs(..) => self.start_replace(ctx, ask),
+            Ask::Next | Ask::Previous if self.find.open && self.find.all => self.go_in_tabs(ask),
             Ask::Nearest | Ask::Next | Ask::Previous | Ask::First | Ask::Last => self.go(ask),
         }
     }
@@ -381,7 +455,9 @@ impl App {
             Ask::Nearest if self.find.went == Some((id, selection)) => self.find.origin,
             _ => range.start,
         };
-        let Some(found) = self.find.found() else { return };
+        let Some(found) = self.find.found().filter(|found| found.total > 0) else {
+            return;
+        };
         let at = found.kept.partition_point(|r| r.start < from);
         let on = found.kept.get(at).is_some_and(|r| *r == range);
         let number = found.first + at;
@@ -405,36 +481,37 @@ impl App {
         }
     }
 
-    /// Goes to the next or previous match of the list, over all tabs.
-    fn go_in_list(&mut self, ask: Ask) {
+    /// Goes to the next or previous match over all tabs: in this tab until its last or first one,
+    /// and then in the next or previous tab that has any.
+    fn go_in_tabs(&mut self, ask: Ask) {
         let selected = self.tab().doc.selection().range();
-        let active = self.tab().id;
-        let mut hits = Vec::new();
-        let mut at = 0;
-        let mut on = false;
-        for tab in &self.find.list.tabs {
-            if tab.tab() == active {
-                let before = tab.hits.partition_point(|h| h.range.start < selected.start);
-                at = hits.len() + before;
-                on = tab.hits.get(before).is_some_and(|h| h.range == selected);
+        if let Some(found) = self.find.found().filter(|found| found.total > 0) {
+            let at = found.kept.partition_point(|r| r.start < selected.start);
+            let on = found.kept.get(at).is_some_and(|r| *r == selected);
+            let number = found.first + at;
+            let is_end = match ask {
+                Ask::Previous => number == 0,
+                _ => number + usize::from(on) == found.total,
+            };
+            if !is_end || !found.covers(selected.start) {
+                return self.go(ask);
             }
-            hits.extend(tab.hits.iter().map(|hit| (tab.tab(), &hit.range)));
         }
-        if hits.is_empty() {
-            return;
+        let (tabs, back) = (self.tabs.len(), ask == Ask::Previous);
+        let beside = |step| (self.active + if back { tabs - step } else { step }) % tabs;
+        let ids = (1..=tabs).map(|step| self.tabs[beside(step)].id);
+        let has_any = |id: &u64| self.find.listed().any(|tab| tab.tab() == *id);
+        if let Some(id) = ids.into_iter().find(has_any) {
+            self.activate(id);
+            self.find.tab = id;
+            self.find.asks.push_front(if back { Ask::Last } else { Ask::First });
         }
-        let to = match ask {
-            Ask::Previous => at + hits.len() - 1,
-            _ => at + usize::from(on),
-        };
-        let (tab, range) = hits[to % hits.len()];
-        let range = range.clone();
-        self.go_to(tab, range);
     }
 
     /// Shows a match and selects it.
     pub fn go_to(&mut self, id: u64, range: Range<usize>) {
         self.activate(id);
+        self.find.tab = id;
         let tab = self.tab_mut();
         tab.doc.select(Selection::new(range.start, range.end));
         tab.view.reveal_caret();
@@ -443,8 +520,12 @@ impl App {
     }
 }
 
+fn goes_on(stop: &AtomicBool) -> bool {
+    !stop.load(Ordering::Relaxed)
+}
+
 /// Takes the keyboard from what has it. The text, or a dialog, takes it next.
-fn drop_focus(ctx: &egui::Context) {
+pub fn drop_focus(ctx: &egui::Context) {
     ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
             m.surrender_focus(id);

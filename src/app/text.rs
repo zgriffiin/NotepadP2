@@ -7,7 +7,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Undo",
         keys: &[key(CTRL, Key::Z)],
-        when: |app| app.tab().doc.can_undo(),
+        when: |app| app.tab().doc.can_undo() && !app.find.has_undo,
         run: |app, _| {
             app.tab_mut().doc.undo();
             app.tab_mut().view.reveal_caret();
@@ -16,7 +16,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Redo",
         keys: &[key(CTRL, Key::Y), key(CTRL_SHIFT, Key::Z)],
-        when: |app| app.tab().doc.can_redo(),
+        when: |app| app.tab().doc.can_redo() && !app.find.has_undo,
         run: |app, _| {
             app.tab_mut().doc.redo();
             app.tab_mut().view.reveal_caret();

@@ -162,6 +162,11 @@ impl View {
         self.marks[layer as usize] = marks;
     }
 
+    /// How many marks a layer has, for the tests.
+    pub fn marked(&self, layer: Layer) -> usize {
+        self.marks[layer as usize].len()
+    }
+
     fn move_marks(&mut self, changes: &[Change]) {
         for marks in &mut self.marks {
             // Only a replace of very many matches is that much. Whoever marks sets them again.

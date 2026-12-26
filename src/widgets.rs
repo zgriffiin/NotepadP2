@@ -40,7 +40,9 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
         };
         ui.painter()
             .rect(rect, CornerRadius::same(7), fill, stroke, StrokeKind::Inside);
-        focus_ring(ui, &resp, rect, &p);
+        // On a filled button the ring needs a gap, or it only makes the button look larger.
+        let gap = if kind == Kind::Primary { 2.0 } else { 0.0 };
+        focus_ring(ui, &resp, rect.expand(gap), &p);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     }
     resp
@@ -74,7 +76,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Respo
     resp.on_hover_text(label)
 }
 
-fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, p: &Palette) {
+pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, p: &Palette) {
     if resp.has_focus() {
         ui.painter().rect_stroke(
             rect,

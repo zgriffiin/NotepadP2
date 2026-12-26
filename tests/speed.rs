@@ -62,7 +62,7 @@ fn very_many_matches_do_not_slow_typing_down() {
     app.ctrl(Key::H);
     app.type_text("e");
     says(&mut app, "1 of 200,000");
-    assert!(app.sees("Only the nearest 100,000 are marked"));
+    assert!(app.sees("Only the 100,000 nearest to the caret are marked"));
     // The last match is far from those that are kept, and so is the first one from there.
     app.press_with(egui::Modifiers::SHIFT, Key::Enter);
     says(&mut app, "200,000 of 200,000");
@@ -143,6 +143,18 @@ fn measure() {
     slowest_until(&mut app, "replace all", &|app| said(app, "Replaced"));
     time("undo", &mut || app.app_mut().tab_mut().doc.undo());
     time("the frame after it", &mut || app.harness.step());
+
+    let text = app.text();
+    for _ in 0..10 {
+        app.ctrl(Key::N);
+        app.paste(&text);
+    }
+    app.ctrl_shift(Key::H);
+    app.type_text("e");
+    slowest_until(&mut app, "find e in 11 tabs", &|app| said(app, " in 11 tabs"));
+    app.click("Replace all");
+    app.press(Key::Enter);
+    slowest_until(&mut app, "replace it in all of them", &|app| said(app, "Replaced"));
 }
 
 fn said(app: &common::TestApp, part: &str) -> bool {

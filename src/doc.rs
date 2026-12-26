@@ -205,17 +205,23 @@ impl Document {
         if edits.is_empty() {
             return self.select(after);
         }
-        debug_assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+        let made = Made::new(std::mem::take(&mut self.text), edits);
+        self.put(made, after, kind);
+    }
+
+    /// As `apply`, for edits that were made in a copy of the text as it is now.
+    pub fn put(&mut self, made: Made, after: Selection, kind: Kind) {
         self.redo.clear();
         let selection_before = self.selection;
-        let inverse = self.replace(&edits);
+        self.text = made.text;
+        self.note(made.changes);
         self.selection = Selection::new(after.anchor.min(self.len()), after.head.min(self.len()));
         let state_before = self.state;
         self.state = self.next_state;
         self.next_state += 1;
         let step = Step {
-            edits,
-            inverse,
+            edits: made.edits,
+            inverse: made.inverse,
             selection_before,
             selection_after: self.selection,
             state_before,
@@ -256,69 +262,113 @@ impl Document {
         }
     }
 
-    /// Makes the edits, and returns the edits that take them back.
-    fn replace(&mut self, edits: &[Edit]) -> Vec<Edit> {
-        let removed = if edits.len() > MANY_EDITS {
-            self.write_anew(edits)
-        } else {
-            self.edit_in_place(edits)
-        };
-        let inserted: Vec<usize> = edits.iter().map(|e| e.text.chars().count()).collect();
-        // Noted last one first, so each is in the positions of the text it changed.
-        for (edit, &inserted) in edits.iter().zip(&inserted).rev() {
-            self.changes.push_back(Change {
-                start: edit.range.start,
-                removed: edit.range.len(),
-                inserted,
-            });
-        }
-        self.version += edits.len() as u64;
-        let too_many = self.changes.len().saturating_sub(CHANGES_KEPT.max(edits.len()));
+    /// Makes the edits of an undo or a redo.
+    fn replace(&mut self, edits: &[Edit]) {
+        let (_, changes) = make(&mut self.text, edits);
+        self.note(changes);
+    }
+
+    fn note(&mut self, changes: Vec<Change>) {
+        self.version += changes.len() as u64;
+        let kept = CHANGES_KEPT.max(changes.len());
+        self.changes.extend(changes);
+        let too_many = self.changes.len().saturating_sub(kept);
         self.changes.drain(..too_many);
+    }
+}
 
-        let (mut added, mut taken) = (0, 0);
-        let mut inverse = Vec::with_capacity(edits.len());
-        for ((edit, inserted), removed) in edits.iter().zip(inserted).zip(removed) {
-            let start = edit.range.start + added - taken;
-            added += inserted;
-            taken += edit.range.len();
-            inverse.push(Edit::new(start..start + inserted, removed));
+/// Edits that are made already, in a copy of the text. A thread can do that for very many.
+pub struct Made {
+    text: Rope,
+    edits: Vec<Edit>,
+    inverse: Vec<Edit>,
+    changes: Vec<Change>,
+}
+
+impl Made {
+    /// The edits are as `Document::apply` wants them.
+    pub fn new(mut text: Rope, edits: Vec<Edit>) -> Self {
+        debug_assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+        let (inverse, changes) = make(&mut text, &edits);
+        Self {
+            text,
+            edits,
+            inverse,
+            changes,
         }
-        inverse
     }
 
-    /// Makes the edits and returns the texts they took away. The last one goes first, so the
-    /// positions of the others stay right.
-    fn edit_in_place(&mut self, edits: &[Edit]) -> Vec<String> {
-        let mut removed = Vec::with_capacity(edits.len());
-        for edit in edits.iter().rev() {
-            removed.push(self.slice(edit.range.clone()));
-            self.text.remove(edit.range.clone());
-            self.text.insert(edit.range.start, &edit.text);
-        }
-        removed.reverse();
-        removed
+    pub fn edits(&self) -> &[Edit] {
+        &self.edits
     }
 
-    /// As `edit_in_place`, for very many edits.
-    fn write_anew(&mut self, edits: &[Edit]) -> Vec<String> {
-        let old = self.text.to_string();
-        let mut new = String::with_capacity(old.len());
-        let mut removed = Vec::with_capacity(edits.len());
-        // How far the old text is copied, in bytes and in characters.
-        let (mut byte, mut char) = (0, 0);
-        for edit in edits {
-            let start = byte + char_to_byte_idx(&old[byte..], edit.range.start - char);
-            let end = start + char_to_byte_idx(&old[start..], edit.range.len());
-            new.push_str(&old[byte..start]);
-            new.push_str(&edit.text);
-            removed.push(old[start..end].to_owned());
-            (byte, char) = (end, edit.range.end);
+    /// Where the position `at` is after the edits.
+    pub fn moved(&self, at: usize) -> usize {
+        match self.edits.partition_point(|e| e.range.end <= at) {
+            0 => at,
+            before => at - self.edits[before - 1].range.end + self.inverse[before - 1].range.end,
         }
-        new.push_str(&old[byte..]);
-        self.text = Rope::from_str(&new);
-        removed
     }
+}
+
+/// Makes the edits in `text`. Returns the edits that take them back, and the changes for views.
+fn make(text: &mut Rope, edits: &[Edit]) -> (Vec<Edit>, Vec<Change>) {
+    let removed = if edits.len() > MANY_EDITS {
+        write_anew(text, edits)
+    } else {
+        edit_in_place(text, edits)
+    };
+    let mut changes = Vec::with_capacity(edits.len());
+    let mut inverse = Vec::with_capacity(edits.len());
+    let (mut added, mut taken) = (0, 0);
+    for (edit, removed) in edits.iter().zip(removed) {
+        let inserted = edit.text.chars().count();
+        changes.push(Change {
+            start: edit.range.start,
+            removed: edit.range.len(),
+            inserted,
+        });
+        let start = edit.range.start + added - taken;
+        added += inserted;
+        taken += edit.range.len();
+        inverse.push(Edit::new(start..start + inserted, removed));
+    }
+    // The last one counts as first, so each is in the positions of the text it changed.
+    changes.reverse();
+    (inverse, changes)
+}
+
+/// Makes the edits and returns the texts they took away. The last one goes first, so the
+/// positions of the others stay right.
+fn edit_in_place(text: &mut Rope, edits: &[Edit]) -> Vec<String> {
+    let mut removed = Vec::with_capacity(edits.len());
+    for edit in edits.iter().rev() {
+        removed.push(text.slice(edit.range.clone()).to_string());
+        text.remove(edit.range.clone());
+        text.insert(edit.range.start, &edit.text);
+    }
+    removed.reverse();
+    removed
+}
+
+/// As `edit_in_place`, for very many edits.
+fn write_anew(text: &mut Rope, edits: &[Edit]) -> Vec<String> {
+    let old = text.to_string();
+    let mut new = String::with_capacity(old.len());
+    let mut removed = Vec::with_capacity(edits.len());
+    // How far the old text is copied, in bytes and in characters.
+    let (mut byte, mut char) = (0, 0);
+    for edit in edits {
+        let start = byte + char_to_byte_idx(&old[byte..], edit.range.start - char);
+        let end = start + char_to_byte_idx(&old[start..], edit.range.len());
+        new.push_str(&old[byte..start]);
+        new.push_str(&edit.text);
+        removed.push(old[start..end].to_owned());
+        (byte, char) = (end, edit.range.end);
+    }
+    new.push_str(&old[byte..]);
+    *text = Rope::from_str(&new);
+    removed
 }
 
 /// Adds `step` to `last` when both are the same run of typing or deleting.

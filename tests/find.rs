@@ -5,6 +5,7 @@ mod common;
 use common::{TestApp, file, start, start_with};
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
+use notepadp2::view::Layer;
 
 /// Waits until the panel says `status`.
 fn says(app: &mut TestApp, status: &str) {
@@ -43,8 +44,11 @@ fn enter_and_f3_go_through_the_matches_and_escape_gives_the_text_the_keyboard() 
         app.press_with(modifiers, key);
         says(&mut app, status);
     }
+    let marked = |app: &TestApp| app.app().tab().view.marked(Layer::Find);
+    assert_eq!(marked(&app), 3);
     app.press(Key::Escape);
     assert!(!app.sees("2 of 3"));
+    assert_eq!(marked(&app), 0);
     assert_eq!(app.copy().as_deref(), Some("Permit"));
     // F3 goes on without the panel, and what is typed goes into the text.
     app.press(Key::F3);
@@ -235,6 +239,155 @@ fn all_tabs_are_listed_with_their_lines_and_the_next_match_is_one_key_away() {
     app.wait("the first match", |app| app.shown().contains("Permit list"));
     app.press(Key::Escape);
     assert!(listed(&app).is_empty());
+}
+
+/// More matches in a tab than the list shows: the keys still go through all of them.
+#[test]
+fn the_next_match_in_all_tabs_leaves_none_out() {
+    let many = file("many.txt", "red\n".repeat(1_500));
+    let mut app = start_with(vec![many]);
+    app.ctrl(Key::N);
+    app.type_text("one red");
+    app.ctrl_shift(Key::F);
+    app.type_text("red");
+    says(&mut app, "1,501 matches in 2 tabs");
+    assert!(app.sees("many.txt: the first 1,000 of 1,500 matches"));
+    let shift = Modifiers::SHIFT;
+    for (modifiers, status) in [
+        (Modifiers::NONE, "1 of 1,501 in 2 tabs"),
+        (shift, "1,501 of 1,501 in 2 tabs"),
+        (shift, "1,500 of 1,501 in 2 tabs"),
+        (shift, "1,499 of 1,501 in 2 tabs"),
+        (Modifiers::NONE, "1,500 of 1,501 in 2 tabs"),
+        (Modifiers::NONE, "1,501 of 1,501 in 2 tabs"),
+    ] {
+        app.press_with(modifiers, Key::Enter);
+        says(&mut app, status);
+    }
+}
+
+/// What is typed or clicked in the panel never changes the text behind it.
+#[test]
+fn the_keyboard_stays_in_the_panel() {
+    let mut app = note("hello red");
+    app.type_text("My ");
+    app.ctrl_shift(Key::H);
+    app.type_text("zzz");
+    says(&mut app, "No matches");
+    app.click("Replace all");
+    app.type_text("y");
+    // Undo is for the field, as long as the user types there.
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "My hello red");
+    app.ctrl(Key::A);
+    app.type_text("red");
+    says(&mut app, "1 match in 1 tab");
+    app.press(Key::Enter);
+    says(&mut app, "1 of 1 in 1 tab");
+    app.click("My hello red: 1 match");
+    app.type_text("Q");
+    assert_eq!(app.text(), "My hello red");
+    app.paste(&"x".repeat(6_000));
+    assert!(app.sees("Couldn't paste. This field takes up to 5,000 characters."));
+    // F3 without the panel says it when there is nothing to go to.
+    app.press(Key::Escape);
+    assert!(!app.sees("Find"));
+    app.press(Key::F3);
+    says(&mut app, "No matches");
+    app.press(Key::Escape);
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "hello red");
+    // A new note takes the keyboard, also while the panel is open.
+    app.ctrl(Key::F);
+    app.ctrl(Key::N);
+    app.type_text("next");
+    assert_eq!(app.text(), "next");
+}
+
+/// A search takes a moment. What was asked for one tab, or for one tab only, is not done to
+/// others when the user goes on before that.
+#[test]
+fn keys_that_come_before_the_search_is_done_do_no_harm() {
+    let mut app = start_with(vec![file("other.txt", "red one")]);
+    app.ctrl(Key::N);
+    app.type_text("red two");
+    app.ctrl(Key::F);
+    app.harness.event(egui::Event::Text("zzz".into()));
+    app.harness.step();
+    app.ctrl_shift(Key::F);
+    says(&mut app, "No matches");
+    app.ctrl(Key::H);
+    app.press(Key::Tab);
+    app.type_text("blue");
+    app.press_with(Modifiers::SHIFT, Key::Tab);
+    app.ctrl(Key::A);
+    app.harness.event(egui::Event::Text("red".into()));
+    app.harness.step();
+    app.harness.get_by_label("Replace all").click();
+    app.harness.step();
+    app.ctrl(Key::Tab);
+    says(&mut app, "1 match");
+    assert_eq!(app.text(), "red one");
+}
+
+#[test]
+fn the_question_counts_a_tab_that_opens_behind_it() {
+    let mut app = note("red red");
+    app.ctrl(Key::W);
+    app.type_text("red");
+    app.ctrl_shift(Key::H);
+    app.type_text("red");
+    app.press(Key::Tab);
+    app.type_text(&"blue ".repeat(100));
+    app.click("Replace all");
+    says(&mut app, "Replace 1 match in 1 tab?");
+    let short = format!("{}…", "blue ".repeat(16));
+    assert!(app.sees(&format!(
+        "Every match of “red”, in capital or small letters, becomes “{short}”."
+    )));
+    app.ctrl_shift(Key::T);
+    says(&mut app, "Replace 3 matches in 2 tabs?");
+    app.press(Key::Enter);
+    says(&mut app, "Replaced 3 matches in 2 tabs");
+}
+
+#[test]
+fn a_tab_that_is_closed_and_opened_again_has_no_marks() {
+    let mut app = note("red red");
+    app.ctrl(Key::F);
+    app.type_text("red");
+    says(&mut app, "1 of 2");
+    app.ctrl(Key::W);
+    app.press(Key::Escape);
+    app.ctrl_shift(Key::T);
+    assert_eq!(app.text(), "red red");
+    assert_eq!(app.app().tab().view.marked(Layer::Find), 0);
+}
+
+#[test]
+fn the_panel_fits_in_the_smallest_window() {
+    for place in ["Move tabs to the right", "Move tabs to the top"] {
+        let mut app = note("one red");
+        if !place.contains("right") {
+            app.command(place);
+        }
+        app.harness.set_size(egui::vec2(480.0, 320.0));
+        app.settle();
+        app.ctrl_shift(Key::H);
+        app.type_text("red");
+        app.press(Key::Enter);
+        app.wait("the match", |app| app.labels().iter().any(|l| l.contains(", line 1")));
+        let text = app.harness.get_by_label("Text").rect();
+        let find = app.harness.get_by_label("Find").rect();
+        let row = listed(&app).remove(0);
+        let row = app.harness.get_by_label(&row).rect();
+        assert!(text.height() > 40.0, "{place}: some text shows");
+        assert!(find.top() > text.bottom(), "{place}: the text does not cover the field");
+        assert!(
+            row.top() > find.bottom() && row.bottom() <= 320.0,
+            "{place}: a line of the list shows"
+        );
+    }
 }
 
 #[test]

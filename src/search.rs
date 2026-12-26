@@ -7,6 +7,7 @@ use ropey::Rope;
 use ropey::str_utils::{byte_to_char_idx, char_to_byte_idx};
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many matches of one tab are kept, to mark them and to go through them. The others are
 /// counted.
@@ -123,12 +124,13 @@ impl Found {
     }
 }
 
-/// Finds all matches, and keeps those nearest to the position `centre`.
-pub fn find(text: &Rope, query: &Query, centre: usize) -> Result<Found, String> {
+/// Finds all matches, and keeps those nearest to the position `centre`. When `stop` is set, it
+/// ends early with a part of them.
+pub fn find(text: &Rope, query: &Query, centre: usize, stop: &AtomicBool) -> Result<Found, String> {
     let matcher = query.matcher()?;
     let text = text.to_string();
     let mut chars = Chars::new(&text);
-    let mut matches = matcher.find_iter(&text);
+    let mut matches = matcher.find_iter(&text).take_while(|_| goes_on(stop));
     let mut before = VecDeque::new();
     let mut after = Vec::new();
     let mut first = 0;
@@ -153,6 +155,10 @@ pub fn find(text: &Rope, query: &Query, centre: usize) -> Result<Found, String> 
     Ok(Found { total, first, kept })
 }
 
+fn goes_on(stop: &AtomicBool) -> bool {
+    !stop.load(Ordering::Relaxed)
+}
+
 /// A match, for the list over all tabs.
 pub struct Hit {
     pub range: Range<usize>,
@@ -163,12 +169,12 @@ pub struct Hit {
     pub mark: Range<usize>,
 }
 
-/// Counts all matches, and lists the first ones.
-pub fn list(text: &Rope, query: &Query) -> Result<(usize, Vec<Hit>), String> {
+/// Counts all matches, and lists the first ones. `stop` is as for `find`.
+pub fn list(text: &Rope, query: &Query, stop: &AtomicBool) -> Result<(usize, Vec<Hit>), String> {
     let matcher = query.matcher()?;
     let string = text.to_string();
     let mut chars = Chars::new(&string);
-    let mut matches = matcher.find_iter(&string);
+    let mut matches = matcher.find_iter(&string).take_while(|_| goes_on(stop));
     let hits: Vec<Hit> = matches
         .by_ref()
         .take(LISTED)

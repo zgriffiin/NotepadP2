@@ -85,4 +85,10 @@ fn find_pictures() {
     app.harness.set_size(egui::vec2(480.0, 420.0));
     app.settle();
     app.picture("find-narrow");
+    app.click("Regular expression");
+    app.ctrl_shift(Key::H);
+    app.type_text("permit");
+    app.press(Key::Enter);
+    app.settle();
+    app.picture("find-in-tabs-narrow");
 }

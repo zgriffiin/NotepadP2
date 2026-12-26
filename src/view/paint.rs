@@ -140,7 +140,11 @@ fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Ra
     let start = placed.at.start;
     let inside = range.start.saturating_sub(start)..range.end - start;
     for rect in placed.laid.rects(&inside) {
-        painter.rect_filled(rect.translate(origin.to_vec2()), 2.0, color);
+        let rect = rect.translate(origin.to_vec2());
+        // Without wrapping, most of a long line is beside the view.
+        if painter.clip_rect().intersects(rect) {
+            painter.rect_filled(rect, 2.0, color);
+        }
     }
 }
 

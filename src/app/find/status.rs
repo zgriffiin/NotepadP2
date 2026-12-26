@@ -5,6 +5,9 @@ use crate::app::App;
 /// A search that takes longer than this says so, in seconds.
 pub(super) const PATIENCE: f64 = 0.3;
 
+/// The most the question before a replace quotes of a text, in characters.
+const QUOTED: usize = 80;
+
 pub struct Status {
     pub text: String,
     pub is_problem: bool,
@@ -26,7 +29,7 @@ impl App {
         if let Some((_, text)) = find.outcome.as_ref().filter(|(of, _)| *of == self.moment()) {
             return say(text.clone());
         }
-        if find.busy.as_ref().is_some_and(|(_, since)| now - since > PATIENCE) {
+        if find.busy.as_ref().is_some_and(|busy| now - busy.since > PATIENCE) {
             return say("Searching…".into());
         }
         let found = match &find.here.as_ref()?.result {
@@ -44,12 +47,12 @@ impl App {
         if find.list.query.text.is_empty() {
             return None;
         }
-        let totals: Vec<usize> = find.listed().map(|t| t.total).collect();
-        let matches = counted(totals.iter().sum(), self.current_in_list());
-        say(if totals.is_empty() {
+        let (total, tabs) = find.totals();
+        let matches = counted(total, self.current_in_tabs());
+        say(if total == 0 {
             matches
         } else {
-            format!("{matches} in {}", count(totals.len(), "tab", "tabs"))
+            format!("{matches} in {}", count(tabs, "tab", "tabs"))
         })
     }
 
@@ -62,9 +65,10 @@ impl App {
     }
 
     /// The number of the match that is selected among those of all tabs, from 0.
-    fn current_in_list(&self) -> Option<usize> {
+    fn current_in_tabs(&self) -> Option<usize> {
+        let current = self.current().filter(|_| self.list_is_fresh())?;
         let before = self.find.listed().take_while(|t| t.tab() != self.tab().id);
-        Some(before.map(|t| t.total).sum::<usize>() + self.chosen_hit()?)
+        Some(before.map(|t| t.total).sum::<usize>() + current)
     }
 
     /// Which of the listed matches of the tab in view is selected.
@@ -92,9 +96,17 @@ impl App {
         let becomes = if with.is_empty() {
             "is deleted".into()
         } else {
-            format!("becomes “{with}”")
+            format!("becomes “{}”", short(with))
         };
-        format!("Every match of “{}”{any_case} {becomes}.", query.text)
+        format!("Every match of “{}”{any_case} {becomes}.", short(&query.text))
+    }
+}
+
+/// The text, or the start of one that is too long for a sentence.
+fn short(text: &str) -> String {
+    match text.char_indices().nth(QUOTED) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
     }
 }
 

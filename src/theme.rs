@@ -52,9 +52,9 @@ const LIGHT: Palette = Palette {
     surface_hover: Color32::from_rgb(238, 240, 243),
     border: Color32::from_rgb(222, 225, 230),
     text: Color32::from_rgb(31, 35, 40),
-    text_weak: Color32::from_rgb(107, 114, 128),
+    text_weak: Color32::from_rgb(100, 107, 121),
     success: Color32::from_rgb(22, 163, 74),
-    danger: Color32::from_rgb(220, 38, 38),
+    danger: Color32::from_rgb(211, 33, 33),
     mark: Color32::from_rgb(255, 236, 153),
     mark_current: Color32::from_rgb(255, 196, 77),
 };
@@ -102,7 +102,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
         color: Color32::from_black_alpha(if dark { 110 } else { 35 }),
     };
     v.selection.bg_fill = p.accent.gamma_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    v.selection.stroke = Stroke::new(1.0, p.text);
     v.hyperlink_color = p.accent;
 
     let w = &mut v.widgets;

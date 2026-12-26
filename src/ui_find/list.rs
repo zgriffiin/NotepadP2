@@ -1,14 +1,17 @@
 //! The list of matches in all tabs, under the fields of the panel.
 
 use crate::app::App;
-use crate::app::find::{InTab, count, number};
+use crate::app::find::{InTab, count, drop_focus, number};
 use crate::search::{Hit, LISTED};
 use crate::theme::{self, Palette};
-use crate::widgets::one_line;
+use crate::widgets::{focus_ring, one_line};
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Id, Rect, Response, RichText, Sense, Ui, WidgetInfo, pos2, vec2,
 };
+
+use std::borrow::Cow;
+use std::ops::Range;
 
 const HIT: f32 = 24.0;
 
@@ -16,6 +19,7 @@ const HIT: f32 = 24.0;
 pub fn list(app: &mut App, ui: &mut Ui, p: &Palette) {
     if app.find.query.text.is_empty() {
         ui.label(RichText::new("Type what to find in all open tabs and notes.").color(p.text_weak));
+        ui.allocate_space(ui.available_size());
         return;
     }
     let tabs: Vec<_> = app.find.listed().cloned().collect();
@@ -56,7 +60,8 @@ pub fn list(app: &mut App, ui: &mut Ui, p: &Palette) {
                         }
                     }
                 }
-                if own.contains(&at_top(ui, top)) {
+                let scrolled_away = top + own.start as f32 * HIT < ui.clip_rect().top() - 1.0;
+                if scrolled_away && own.contains(&at_top(ui, top)) {
                     sticky = Some((tab, title));
                 }
                 first = own.end;
@@ -66,7 +71,10 @@ pub fn list(app: &mut App, ui: &mut Ui, p: &Palette) {
             }
         });
     if let Some((tab, range)) = go {
-        app.later(move |app, _| app.go_to(tab, range));
+        app.later(move |app, ctx| {
+            drop_focus(ctx);
+            app.go_to(tab, range);
+        });
     }
 }
 
@@ -85,7 +93,9 @@ fn sticky_tab_row(ui: &mut Ui, tab: &InTab, title: &str, p: &Palette) {
     rect.min.x = ui.max_rect().left();
     rect.max.x = ui.max_rect().right();
     // It takes the clicks, so none goes to the line it covers.
-    ui.interact(rect, Id::unique("find-sticky"), Sense::click());
+    let response = ui.interact(rect, Id::unique("find-sticky"), Sense::CLICK);
+    let name = format!("{title}: {}", matches_in(tab));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &name));
     paint_tab_row(ui, rect, tab, title, p);
 }
 
@@ -129,6 +139,19 @@ fn paint_tab_row(ui: &Ui, rect: Rect, tab: &InTab, title: &str, p: &Palette) {
     );
 }
 
+/// The line of a match, from closer to the match when only so many characters fit.
+fn near(hit: &Hit, fits: usize) -> (Cow<'_, str>, Range<usize>) {
+    let before = hit.shown[..hit.mark.start].chars().count();
+    let left_out = before.saturating_sub(fits / 3);
+    if left_out == 0 || hit.shown[..hit.mark.end].chars().count() < fits {
+        return (Cow::Borrowed(&hit.shown), hit.mark.clone());
+    }
+    let start = hit.shown.char_indices().nth(left_out).map_or(0, |(at, _)| at);
+    let moved = |at: usize| at - start + "…".len();
+    let shown = format!("…{}", &hit.shown[start..]);
+    (Cow::Owned(shown), moved(hit.mark.start)..moved(hit.mark.end))
+}
+
 fn hit_row(ui: &mut Ui, hit: &Hit, title: &str, chosen: bool, p: &Palette) -> Response {
     const NUMBER: f32 = 56.0;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), HIT), Sense::click());
@@ -148,17 +171,22 @@ fn hit_row(ui: &mut Ui, hit: &Hit, title: &str, chosen: bool, p: &Palette) -> Re
         FontId::monospace(12.0),
         p.text_weak,
     );
+    focus_ring(ui, &response, rect.shrink(3.0), p);
+    let font = FontId::monospace(13.0);
+    let room = rect.width() - NUMBER - 20.0;
+    let fits = room / ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+    let (shown, mark) = near(hit, fits as usize);
     let mut line = LayoutJob::default();
-    let plain = TextFormat::simple(FontId::monospace(13.0), p.text);
+    let plain = TextFormat::simple(font, p.text);
     let marked = TextFormat {
         background: if chosen { p.mark_current } else { p.mark },
         ..plain.clone()
     };
-    line.append(&hit.shown[..hit.mark.start], 0.0, plain.clone());
-    line.append(&hit.shown[hit.mark.clone()], 0.0, marked);
-    line.append(&hit.shown[hit.mark.end..], 0.0, plain);
+    line.append(&shown[..mark.start], 0.0, plain.clone());
+    line.append(&shown[mark.clone()], 0.0, marked);
+    line.append(&shown[mark.end..], 0.0, plain);
     line.wrap = TextWrapping {
-        max_width: rect.width() - NUMBER - 20.0,
+        max_width: room,
         max_rows: 1,
         break_anywhere: true,
         overflow_character: Some('…'),
