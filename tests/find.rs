@@ -165,6 +165,18 @@ fn replace_changes_one_match_and_goes_to_the_next() {
     assert_eq!(app.text(), "red car, reddish bus, reddish bike");
     app.ctrl(Key::Z);
     assert_eq!(app.text(), "red car, reddish bus, red bike");
+    // Enter twice, the second time before the first replace is done, leaves no match out.
+    let mut app = note("red 1, red 2, red 3, red 4");
+    app.ctrl(Key::H);
+    app.type_text("red");
+    says(&mut app, "1 of 4");
+    app.press(Key::Tab);
+    app.type_text("blue");
+    app.harness.key_press(Key::Enter);
+    app.harness.key_press(Key::Enter);
+    app.wait("two replaces", |app| app.text().matches("blue").count() == 2);
+    says(&mut app, "1 of 2");
+    assert_eq!(app.text(), "blue 1, blue 2, red 3, red 4");
 }
 
 #[test]
@@ -323,6 +335,17 @@ fn the_panel_fits_in_the_smallest_window() {
             row.top() > find.bottom() && row.bottom() <= 320.0,
             "{place}: a line of the list shows"
         );
+        // The last option is out of view, and then the field, until they have the keyboard.
+        for _ in 0..12 {
+            if app.focused().as_deref() == Some("Regular expression") {
+                break;
+            }
+            app.press(Key::Tab);
+        }
+        assert_eq!(app.focused().as_deref(), Some("Regular expression"), "{place}");
+        app.wait("the option", |app| app.rect("Regular expression").top() > text.bottom());
+        app.ctrl_shift(Key::H);
+        app.wait("the field", |app| app.rect("Find").top() > text.bottom());
     }
 }
 

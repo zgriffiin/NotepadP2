@@ -39,7 +39,9 @@ impl App {
                 Ask::ReplaceInTabs(..) => Some(Ask::ReplaceAll),
                 _ => edits.iter().any(|((id, _), _)| *id == self.tab().id).then_some(ask),
             };
-            self.find.asks.extend(again.filter(|_| still_wanted));
+            if let Some(again) = again.filter(|_| still_wanted) {
+                self.find.asks.push_front(again);
+            }
             return;
         }
         if !edits.is_empty() {
@@ -58,7 +60,10 @@ impl App {
                 tab.doc.put(made, after, Kind::Whole);
                 if ask == Ask::Replace && id == active {
                     tab.view.reveal_caret();
-                    self.find.asks.extend(self.find.open.then_some(Ask::Next));
+                    if self.find.open {
+                        // Before what was asked since, such as another replace.
+                        self.find.asks.push_front(Ask::Next);
+                    }
                 }
             }
         }

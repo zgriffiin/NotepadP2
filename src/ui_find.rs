@@ -172,6 +172,7 @@ fn fields(app: &mut App, ui: &mut Ui, p: &Palette, names: bool) {
     }
     if std::mem::take(&mut app.find.focus) {
         field.request_focus();
+        field.scroll_to_me(None);
         select_all(ui, id, app.find.query.text.chars().count());
     }
     if app.find.replacing {
@@ -239,6 +240,7 @@ fn field(ui: &mut Ui, p: &Palette, id: Id, name: &str, text: &mut String, is_wro
         info.label = Some(name.into());
         info
     });
+    come_into_view(&response);
     response
 }
 
@@ -286,14 +288,18 @@ fn step_buttons(app: &mut App, ui: &mut Ui) {
         (icon::DOWN, "Next match (Enter)", Ask::Next),
     ];
     for (icon, name, step) in steps {
-        if icon_button(ui, icon, name, true).clicked() {
+        let button = icon_button(ui, icon, name, true);
+        come_into_view(&button);
+        if button.clicked() {
             ask(app, ui, step);
         }
     }
 }
 
 fn close_button(app: &mut App, ui: &mut Ui) {
-    if icon_button(ui, icon::CLOSE, "Close find (Esc)", true).clicked() {
+    let button = icon_button(ui, icon::CLOSE, "Close find (Esc)", true);
+    come_into_view(&button);
+    if button.clicked() {
         app.later(App::close_find);
     }
 }
@@ -303,7 +309,9 @@ fn replace_buttons(app: &mut App, ui: &mut Ui) {
         ui.disable();
     }
     for (name, all) in [("Replace", Ask::Replace), ("Replace all", Ask::ReplaceAll)] {
-        if button(ui, name, Kind::Secondary).clicked() {
+        let button = button(ui, name, Kind::Secondary);
+        come_into_view(&button);
+        if button.clicked() {
             ask(app, ui, all);
         }
     }
@@ -335,14 +343,18 @@ fn options(app: &mut App, ui: &mut Ui) {
     for (on, name, help) in options {
         let text = RichText::new(name).size(12.5);
         let option = ui.add(Checkbox::new(on, text)).on_hover_text(help);
-        if option.gained_focus() {
-            // In a low window they may be out of view.
-            option.scroll_to_me(None);
-        }
         clicked |= option.changed();
+        come_into_view(&option);
     }
     if clicked {
         changed(app, ui);
+    }
+}
+
+/// In a low window, what gains the keyboard may be out of view.
+fn come_into_view(control: &Response) {
+    if control.gained_focus() {
+        control.scroll_to_me(None);
     }
 }
 

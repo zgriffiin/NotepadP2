@@ -39,7 +39,9 @@ impl Sections {
             return;
         };
         let steps = |sections: &[Section]| {
-            if changes.len() * sections.len() <= MOVES {
+            if sections.is_empty() {
+                Vec::new()
+            } else if changes.len() * sections.len() <= MOVES {
                 changes.to_vec()
             } else {
                 vec![whole]
