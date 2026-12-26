@@ -3,6 +3,7 @@
 use super::Markdown;
 use super::blocks::{Container, Kind};
 use super::edit::{Here, make, prefix_of};
+use super::signs;
 use crate::doc::{self, Document, Edit, Selection};
 use std::ops::Range;
 
@@ -118,7 +119,10 @@ impl Markdown {
         let depth = top.containers().len() - 1;
         let outer = &top.containers()[..depth];
         let by = if out {
-            outer.last().filter(|c| !c.is_quote()).map(|c| c.indent())
+            // As far as this item is from the one that it is inside of.
+            let far = self.marker_above(doc, &top).unwrap_or(0);
+            let parent = outer.last().filter(|c| !c.is_quote());
+            parent.map(|c| if far > 0 { far } else { c.indent() })
         } else {
             let before = first.checked_sub(1).map(|l| *self.lines.state(l));
             let before = before.filter(|s| {
@@ -138,14 +142,8 @@ impl Markdown {
             if here.chars.iter().all(|c| c.is_whitespace()) {
                 continue;
             }
-            let base = base_of(&here.chars);
-            let at = here.start + base;
-            if out {
-                let spaces = here.chars[base..].iter().take(by).take_while(|c| **c == ' ').count();
-                edits.push(Edit::new(at..at + spaces, ""));
-            } else {
-                edits.push(Edit::new(at..at, " ".repeat(by)));
-            }
+            let by = isize::try_from(by).unwrap_or(0);
+            edits.push(indented(&here, if out { -by } else { by }));
             if let Some(item) = here.read.item.filter(|_| !out && line == first)
                 && item.marker.len() > 1
             {
@@ -168,6 +166,16 @@ impl Markdown {
         true
     }
 
+    /// How many columns the sign of an item is from the one of the item that it is inside of.
+    fn marker_above(&self, doc: &Document, here: &Here) -> Option<usize> {
+        let depth = here.containers().len() - 1;
+        let column = |here: &Here| Some(signs::column(&here.chars, here.read.item.as_ref()?.marker.start));
+        let above = (0..here.line).rev().map(|line| self.here(doc, line));
+        let mut above = above.take_while(|h| h.read.kind == Kind::Blank || h.containers().len() >= depth);
+        let parent = above.find(|h| h.read.item.is_some() && h.containers().len() == depth)?;
+        column(here)?.checked_sub(column(&parent)?)
+    }
+
     /// The line after the items from `first` to the one with the line `last`, with the lists
     /// inside them.
     pub fn items_end(&self, doc: &Document, first: usize, depth: usize, last: usize) -> usize {
@@ -187,17 +195,18 @@ impl Markdown {
         end
     }
 
-    /// Takes up to `by` spaces from the start of each line.
+    /// Moves lines up to `by` columns to the left.
     pub fn moved_out(&self, doc: &Document, lines: Range<usize>, by: usize) -> Vec<Edit> {
-        let edits = lines.filter(|_| by > 0).filter_map(|line| {
-            let here = self.here(doc, line);
-            let base = base_of(&here.chars);
-            let spaces = here.chars[base..].iter().take(by).take_while(|c| **c == ' ').count();
-            let at = here.start + base;
-            (spaces > 0).then(|| Edit::new(at..at + spaces, ""))
-        });
-        edits.collect()
+        let by = isize::try_from(by).unwrap_or(0);
+        let edits = lines.map(|line| indented(&self.here(doc, line), -by));
+        edits.filter(|e| !e.range.is_empty()).collect()
     }
+}
+
+/// The edit that moves a line this many columns.
+fn indented(here: &Here, by: isize) -> Edit {
+    let (spaces, new) = signs::indented(&here.chars, base_of(&here.chars), by);
+    Edit::new(here.start + spaces.start..here.start + spaces.end, new)
 }
 
 /// How long the signs of the quotes before a line are.

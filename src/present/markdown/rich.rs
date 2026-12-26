@@ -1,9 +1,8 @@
 //! Text with its looks, apart from the signs that make them. Bold, italic and the like change
 //! here, and `write` puts the signs back in places where Markdown accepts them.
 
-use super::inline::{self, Kind, is_sign};
+use super::inline::{self, Addresses, Kind, Span, is_sign};
 use super::para::Para;
-use std::collections::HashMap;
 use std::ops::Range;
 
 /// A look of some text, with what is needed to write it as it was.
@@ -64,7 +63,7 @@ pub struct Beside<'a> {
     pub before: Option<char>,
     pub after: Option<char>,
     /// The addresses of links that are used by name.
-    pub addresses: &'a HashMap<String, String>,
+    pub addresses: &'a Addresses,
 }
 
 /// Text with its signs, and where each character of it is.
@@ -89,26 +88,20 @@ impl Rich {
             if whole.end <= range.start || whole.start >= range.end || span.kind == Kind::Quiet {
                 continue;
             }
-            if span.inside().is_empty() && !span.open.is_empty() {
-                // A picture without a text stays whole.
-                before[whole.start - range.start] = text(whole.clone());
-                hidden[whole.start - range.start..whole.end - range.start].fill(true);
-                continue;
-            }
             for sign in [&span.open, &span.close] {
                 inside(sign).for_each(|i| hidden[i - range.start] = true);
             }
-            let mark = match span.kind {
-                Kind::Strong => Mark::Strong(para.text[span.open.start]),
-                Kind::Emphasis => Mark::Emphasis(para.text[span.open.start]),
-                Kind::Strike => Mark::Strike,
-                Kind::Escaped => {
-                    before[span.inside().start - range.start] = "\\".into();
-                    continue;
-                }
-                Kind::Address(_) if span.open.is_empty() => continue,
-                Kind::Code => Mark::Code(rich.wrap(text(span.open.clone()), text(span.close.clone()))),
-                _ => Mark::Link(rich.wrap(text(span.open.clone()), text(span.close.clone()))),
+            // A picture without a text stays whole, and belongs to the part it starts in.
+            let (place, raw) = match span.kind {
+                Kind::Escaped => (span.inside().start, "\\".into()),
+                _ if span.is_whole() => (whole.start, text(whole)),
+                _ => (range.end, String::new()),
+            };
+            if place >= range.start && !raw.is_empty() {
+                before[place - range.start] = raw;
+            }
+            let Some(mark) = rich.mark_of(para, span, &text) else {
+                continue;
             };
             inside(&span.inside()).for_each(|i| marks[i - range.start].push(mark));
         }
@@ -133,6 +126,21 @@ impl Rich {
             });
         }
         rich
+    }
+
+    /// The look that a span gives to its text.
+    fn mark_of(&mut self, para: &Para, span: &Span, text: &impl Fn(Range<usize>) -> String) -> Option<Mark> {
+        let sign = para.text[span.whole().start];
+        Some(match span.kind {
+            _ if span.is_whole() => return None,
+            Kind::Strong => Mark::Strong(sign),
+            Kind::Emphasis => Mark::Emphasis(sign),
+            Kind::Strike => Mark::Strike,
+            Kind::Escaped | Kind::Quiet => return None,
+            Kind::Address(_) if span.open.is_empty() => return None,
+            Kind::Code => Mark::Code(self.wrap(text(span.open.clone()), text(span.close.clone()))),
+            _ => Mark::Link(self.wrap(text(span.open.clone()), text(span.close.clone()))),
+        })
     }
 
     pub fn wrap(&mut self, open: String, close: String) -> usize {

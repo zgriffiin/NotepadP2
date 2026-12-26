@@ -140,7 +140,7 @@ impl Laid {
     /// The address of the link at the source position `at`.
     pub fn address(&self, at: usize) -> Option<&str> {
         self.targets.iter().find_map(|target| match &target.action {
-            Action::Open(address) if target.range.start <= at && at <= target.range.end => Some(address.as_str()),
+            Action::Open(address) if target.range.start <= at && at <= target.range.end => Some(&**address),
             _ => None,
         })
     }

@@ -17,6 +17,7 @@ use crate::theme::Palette;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Align, Color32, Context, FontId, Key, Modifiers, Painter, Rect};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The sizes and colors to show text with.
 #[derive(Clone)]
@@ -107,7 +108,7 @@ pub struct Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Opens an address, when Ctrl is held.
-    Open(String),
+    Open(Arc<str>),
     /// Checks the box left of the text, or takes the check away, by its place in the piece.
     Check(usize),
 }

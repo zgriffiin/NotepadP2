@@ -4,7 +4,8 @@
 use super::Markdown;
 use super::blocks::{Container, Kind, Line};
 use super::compose::{Change, after_spaces, window};
-use super::lines::text_of;
+use super::inline::Span;
+use super::lines::{LONGEST, is_long, whole_text_of};
 use super::para::Para;
 use super::rich::{Mark, NEW_CODE};
 use super::typing::SIGNS;
@@ -93,18 +94,31 @@ pub fn smallest(doc: &Document, range: Range<usize>, text: &str) -> Option<Edit>
     Some(Edit::new(range.start + first..range.end - last, text))
 }
 
-pub fn make(doc: &mut Document, edits: Vec<Edit>, caret: usize, kind: doc::Kind) {
+pub fn make(doc: &mut Document, mut edits: Vec<Edit>, caret: usize, kind: doc::Kind) {
+    // Two parts of one change can both want to delete the same characters.
+    let mut end = 0;
+    for edit in &mut edits {
+        edit.range.start = edit.range.start.max(end);
+        edit.range.end = edit.range.end.max(edit.range.start);
+        end = edit.range.end;
+    }
     doc.apply(edits, Selection::caret(caret), kind);
 }
 
 impl Markdown {
     pub fn here(&self, doc: &Document, line: usize) -> Here {
         let text = doc.text();
+        let chars = whole_text_of(text, line);
+        let mut read = self.lines.line(text, line);
+        if is_long(text, line) && read.text.end + 2 > LONGEST {
+            // Only the start of the line was read.
+            read.text.end = chars.len();
+        }
         Here {
             line,
             start: text.line_to_char(line),
-            chars: text_of(text, line),
-            read: self.lines.line(text, line),
+            chars,
+            read,
         }
     }
 
@@ -114,6 +128,15 @@ impl Markdown {
 
     pub fn para_at(&self, doc: &Document, pos: usize) -> Option<Para> {
         Para::at(&self.lines, doc, pos)
+    }
+
+    /// True when a line of the range is so long that it is not read to its end. It is edited as
+    /// plain text.
+    pub fn is_beside_long(&self, doc: &Document, range: &Range<usize>) -> bool {
+        let text = doc.text();
+        [range.start, range.end]
+            .iter()
+            .any(|pos| is_long(text, text.char_to_line(*pos)))
     }
 
     pub fn is_blank(&self, line: usize) -> bool {
@@ -156,11 +179,14 @@ impl Markdown {
 
     /// Puts `text` in place of `range`. False when nothing here stands in the way of that.
     pub fn put(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: doc::Kind) -> bool {
+        if self.is_beside_long(doc, &range) {
+            return false;
+        }
         if range.is_empty() {
             return self.insert(doc, range.start, text, kind);
         }
         let first = self.here_at(doc, range.start);
-        let mut range = range;
+        let mut range = self.with_whole_pictures(doc, range);
         if range.end <= first.end() && range.end > first.text_start() {
             // The signs before a heading or an item are not part of its text.
             range.start = range.start.max(first.text_start());
@@ -193,6 +219,21 @@ impl Markdown {
             return true;
         }
         self.put_across(doc, range, text, kind)
+    }
+
+    /// A picture without a text shows the name of its file, which goes as a whole.
+    fn with_whole_pictures(&self, doc: &Document, range: Range<usize>) -> Range<usize> {
+        let whole = |pos: usize| {
+            let para = self.para_at(doc, pos)?;
+            let holds = |s: &&Span| {
+                let place = para.at[s.whole().start]..para.at[s.whole().end];
+                s.is_whole() && place.start < pos && pos < place.end
+            };
+            let span = para.spans.iter().find(holds)?;
+            Some(para.at[span.whole().start]..para.at[span.whole().end])
+        };
+        let start = whole(range.start).map_or(range.start, |r| r.start);
+        start..whole(range.end).map_or(range.end, |r| r.end)
     }
 
     /// Makes the change and `more` after it, and puts text at the caret.

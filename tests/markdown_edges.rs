@@ -1,0 +1,78 @@
+//! Editing Markdown in rare places: wide indentation, unfinished blocks and very long lines.
+
+mod common;
+
+use common::marks::*;
+use egui::{Key, Modifiers};
+
+/// Lists made elsewhere are often indented with tabs or four spaces.
+#[test]
+fn items_with_wide_indentation_move_in_and_out() {
+    check(&[
+        ("- a\n\t- b‸", &[SHIFT_TAB], "- a\n- b‸", "• a\n• b"),
+        (
+            "- a\n    - b‸\n        - c",
+            &[SHIFT_TAB],
+            "- a\n- b‸\n    - c",
+            "• a\n• b\n• c",
+        ),
+        (
+            "1. a\n\t1. b\n\t2. ‸",
+            &[ENTER],
+            "1. a\n\t1. b\n2. ‸",
+            "1. a\n1. b\n2. ",
+        ),
+        ("- a\n\t- b\n\t- c‸", &[TAB], "- a\n\t- b\n\t  - c‸", "• a\n• b\n• c"),
+        ("- ‸a\n\t- b\n\t- c", &[BACK], "‸a\n\n  - b\n  - c", "a\n\n• b\n• c"),
+    ]);
+}
+
+/// Unfinished blocks beside code, empty blocks, and pictures without a description.
+#[test]
+fn edits_beside_unfinished_blocks_leave_the_rest_as_it_is() {
+    check(&[
+        ("><x>«\n    »*tail one", &[BACK], "><x>‸*tail one", "<x>*tail one"),
+        ("```sql‸\n```\nafter", &[Run("Code")], "‸\nafter", "\nafter"),
+        ("![](a/b‸.png) c", &[BACK], "‸ c", "c"),
+        ("![](a/b.png)‸ c", &[Type("x")], "![](a/b.png)x‸ c", "b.pngx c"),
+        (
+            "- «x\n- z»q",
+            &[Paste("one"), With(Modifiers::COMMAND, Key::Z)],
+            "- «x\n- z»q",
+            "• x\n• zq",
+        ),
+    ]);
+}
+
+#[test]
+fn a_very_long_line_keeps_all_of_its_text() {
+    let long = "long ".repeat(5_000) + "TAIL";
+    let cases: [(&str, &[Do], &str); 6] = [
+        (
+            "«one\n\nLONG\n\nthree»",
+            &[Run("Bulleted list")],
+            "- one\n- LONG\n- three",
+        ),
+        ("first\n\n‸one\nLONG\nlast", &[BACK], "firstone\nLONG\nlast"),
+        ("first\n«\none»\nLONG\nlast", &[Type("x")], "first\n\nx\n\nLONG\nlast"),
+        ("# LONG‸ more", &[Type("XYZ")], "# LONGXYZ more"),
+        ("# LONG‸ more", &[BACK], "# SHORT more"),
+        (
+            "| a | b |\n|--|--|\n| LONG‸ | c |",
+            &[Type("x")],
+            "| a | b |\n|--|--|\n| LONGx | c |",
+        ),
+    ];
+    for (before, steps, after) in cases {
+        let fill = |text: &str| text.replace("LONG", &long).replace("SHORT", &long[..long.len() - 1]);
+        let mut app = open(&fill(before));
+        for step in steps {
+            act(&mut app, *step);
+        }
+        assert!(
+            app.text() == fill(after),
+            "{before:?} {:?}",
+            app.text().replace(&long, "LONG")
+        );
+    }
+}

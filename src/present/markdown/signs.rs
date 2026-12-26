@@ -2,6 +2,7 @@
 
 use super::blocks::{Ahead, Container, HtmlEnd};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Walks over a line, and counts columns so that a tab is as wide as it looks.
 pub struct Cursor<'a> {
@@ -112,6 +113,44 @@ pub fn marker(cursor: &Cursor<'_>) -> Option<Marker> {
         },
         range: start..start + digits + 1,
     })
+}
+
+/// The spaces and tabs of a line from `base` on, and others that are `by` columns wider or
+/// narrower. Tabs stay tabs.
+pub fn indented(line: &[char], base: usize, by: isize) -> (Range<usize>, String) {
+    let mut cursor = Cursor::new(line);
+    while cursor.at < base {
+        cursor.step();
+    }
+    let start = cursor.col;
+    cursor.skip_spaces();
+    let spaces = base..cursor.at;
+    let to = start + (cursor.col - start).saturating_add_signed(by);
+    if !line[spaces.clone()].contains(&'\t') {
+        let gone = (cursor.col - start).saturating_sub(to - start);
+        return if by > 0 {
+            (base..base, " ".repeat(by.unsigned_abs()))
+        } else {
+            (base..base + gone, String::new())
+        };
+    }
+    let (mut col, mut text) = (start, String::new());
+    while col < to {
+        let next = col + 4 - col % 4;
+        let is_tab = next <= to;
+        text.push(if is_tab { '\t' } else { ' ' });
+        col = if is_tab { next } else { col + 1 };
+    }
+    (spaces, text)
+}
+
+/// The column of a character of a line.
+pub fn column(line: &[char], at: usize) -> usize {
+    let mut cursor = Cursor::new(line);
+    while cursor.at < at {
+        cursor.step();
+    }
+    cursor.col
 }
 
 /// A line of three or more `-`, `*` or `_`.
@@ -250,7 +289,7 @@ pub fn html_ends(end: HtmlEnd, text: &[char]) -> bool {
 }
 
 /// `[name]: address`, but not a footnote.
-pub fn definition(text: &[char]) -> Option<(String, String)> {
+pub fn definition(text: &[char]) -> Option<(String, Arc<str>)> {
     if text.first() != Some(&'[') || text.get(1) == Some(&'^') {
         return None;
     }
@@ -261,7 +300,7 @@ pub fn definition(text: &[char]) -> Option<(String, String)> {
     let rest: String = text[close + 2..].iter().collect();
     let url = rest.split_whitespace().next()?;
     let url = url.trim_start_matches('<').trim_end_matches('>');
-    Some((name_of(&text[1..close]), url.to_owned()))
+    Some((name_of(&text[1..close]), url.into()))
 }
 
 /// The name of a link, in the form in which names are compared.

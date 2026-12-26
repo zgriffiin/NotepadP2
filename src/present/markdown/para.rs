@@ -3,13 +3,15 @@
 
 use super::blocks::Kind;
 use super::inline::{self, Span};
-use super::lines::{LONGEST, Lines, text_of};
+use super::lines::{Lines, is_long, text_of};
 use super::signs;
 use crate::doc::Document;
 use std::ops::Range;
 
 /// A paragraph with more lines than this is shown line by line.
 const MOST_LINES: usize = 300;
+/// The same for one with more characters.
+const MOST_CHARS: usize = 100_000;
 
 #[derive(Clone, Default)]
 pub struct Para {
@@ -39,7 +41,9 @@ impl Para {
     pub fn of_paragraph(lines: &Lines, doc: &Document, line: usize) -> Self {
         let text = doc.text();
         let block = lines.block(line);
-        let block = if block.len() > MOST_LINES {
+        let chars = text.line_to_char(block.end) - text.line_to_char(block.start);
+        let is_large = block.len() > MOST_LINES || chars > MOST_CHARS;
+        let block = if is_large || block.clone().any(|line| is_long(text, line)) {
             line..line + 1
         } else {
             block
@@ -67,7 +71,8 @@ impl Para {
         let line = text.char_to_line(pos);
         let start = text.line_to_char(line);
         match lines.kind(line) {
-            Kind::Paragraph if text.line(line).len_chars() < LONGEST => Some(Self::of_paragraph(lines, doc, line)),
+            _ if is_long(text, line) => None,
+            Kind::Paragraph => Some(Self::of_paragraph(lines, doc, line)),
             Kind::Heading(_) => {
                 let chars = text_of(text, line);
                 Some(Self::new(lines, &chars, lines.line(text, line).text, start))

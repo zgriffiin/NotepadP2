@@ -4,6 +4,7 @@ use super::Markdown;
 use super::blocks::Kind;
 use super::edit::{Here, prefix_of, smallest};
 use super::items::base_of;
+use super::signs;
 use crate::doc::{self, Document, Selection};
 use std::ops::Range;
 
@@ -144,12 +145,10 @@ impl Restyled {
         if by == 0 || (is_blank && by > 0) {
             return self.lines.push(line);
         }
-        let start: String = chars[..base].iter().collect();
-        let spaces = chars[base..].iter().take_while(|c| **c == ' ').count();
-        let gone = usize::try_from(-by).unwrap_or(0).min(spaces);
-        let added = " ".repeat(usize::try_from(by).unwrap_or(0));
-        let rest: String = chars[base + gone..].iter().collect();
-        self.lines.push(start + &added + &rest);
+        let (spaces, new) = signs::indented(&chars, base, by);
+        let start: String = chars[..spaces.start].iter().collect();
+        let rest: String = chars[spaces.end..].iter().collect();
+        self.lines.push(start + &new + &rest);
     }
 
     fn sign(&mut self) -> String {

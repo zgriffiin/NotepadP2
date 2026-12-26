@@ -92,12 +92,18 @@ impl Presenter for Markdown {
             return false;
         }
         self.sync(doc);
-        self.press(doc, key, modifiers)
+        let steps = doc.steps();
+        let done = self.press(doc, key, modifiers);
+        doc.join_steps(steps);
+        done
     }
 
     fn replace(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: Kind) -> bool {
         self.sync(doc);
-        self.put(doc, range, text, kind)
+        let steps = doc.steps();
+        let done = self.put(doc, range, text, kind);
+        doc.join_steps(steps);
+        done
     }
 
     fn copied(&mut self, doc: &Document, range: Range<usize>) -> Option<String> {
@@ -107,7 +113,9 @@ impl Presenter for Markdown {
 
     fn format(&mut self, doc: &mut Document, format: Format) {
         self.sync(doc);
+        let steps = doc.steps();
         self.change(doc, format);
+        doc.join_steps(steps);
     }
 
     fn is_on(&self, doc: &Document, format: &Format) -> bool {

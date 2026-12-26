@@ -11,6 +11,7 @@ use super::rich::{Mark, Rich};
 use crate::doc::{self, Document, Edit, Selection};
 use crate::present::Link;
 use std::ops::Range;
+use std::sync::Arc;
 
 impl Markdown {
     /// The link around the selection, and its place.
@@ -27,7 +28,7 @@ impl Markdown {
     }
 
     /// The address of the link at the caret.
-    pub fn address_here(&self, doc: &Document) -> Option<String> {
+    pub fn address_here(&self, doc: &Document) -> Option<Arc<str>> {
         match self.link_around(doc)?.0.kind {
             inline::Kind::Link(address) | inline::Kind::Address(address) => Some(address),
             _ => None,
@@ -41,7 +42,7 @@ impl Markdown {
         if let Some((span, para)) = self.link_around(doc) {
             return Some(Link {
                 text: self.shown(doc, para.at[span.open.end]..para.at[span.close.start]),
-                address: self.address_here(doc)?,
+                address: self.address_here(doc)?.to_string(),
             });
         }
         let is_closed = |para: Para| {

@@ -1,6 +1,7 @@
 //! The text area: shows a document and edits it. Only the pieces of text in view are laid out,
 //! so the size of the document does not matter for how fast it scrolls and types.
 
+mod hover;
 mod index;
 mod input;
 mod laid;
@@ -11,7 +12,7 @@ mod scroll;
 mod sections;
 
 use crate::doc::{Change, Document, Selection};
-use crate::present::{Action, Format, Link, Look, Presenter, Source};
+use crate::present::{Format, Link, Look, Presenter, Source};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
@@ -109,7 +110,7 @@ pub struct View {
     numbered: bool,
     last_input: f64,
     /// The address of a link that was clicked.
-    asked: Option<String>,
+    asked: Option<Arc<str>>,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
     laid_out: usize,
@@ -216,7 +217,7 @@ impl View {
     }
 
     /// The address of the link that was clicked since the last call.
-    pub fn take_asked(&mut self) -> Option<String> {
+    pub fn take_asked(&mut self) -> Option<Arc<str>> {
         self.asked.take()
     }
 
@@ -307,25 +308,6 @@ impl View {
         self.tidy();
         self.describe(ui, doc, &response);
         self.hover(ui, area, response)
-    }
-
-    /// Shows what a click under the pointer does.
-    fn hover(&self, ui: &Ui, area: Rect, response: Response) -> Response {
-        let action = response.hover_pos().and_then(|pos| self.action_on(area, pos));
-        let is_command = ui.input(|i| i.modifiers.command);
-        match action {
-            Some((_, Action::Check(_))) => response.on_hover_cursor(egui::CursorIcon::PointingHand),
-            Some((_, Action::Open(address))) => {
-                let cursor = if is_command {
-                    egui::CursorIcon::PointingHand
-                } else {
-                    egui::CursorIcon::Text
-                };
-                let hint = format!("{address}\nCtrl+click to open");
-                response.on_hover_cursor(cursor).on_hover_text_at_pointer(hint)
-            }
-            None => response.on_hover_cursor(egui::CursorIcon::Text),
-        }
     }
 
     /// The room for the text, beside the line numbers, and how it is to look there.

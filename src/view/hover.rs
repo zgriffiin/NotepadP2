@@ -1,0 +1,41 @@
+//! What shows while the pointer is over the text.
+
+use super::View;
+use crate::present::Action;
+use eframe::egui::{self, Rect, Response, Ui};
+
+impl View {
+    /// Shows what a click under the pointer does.
+    pub(super) fn hover(&self, ui: &Ui, area: Rect, response: Response) -> Response {
+        let action = response.hover_pos().and_then(|pos| self.action_on(area, pos));
+        let is_command = ui.input(|i| i.modifiers.command);
+        match action {
+            Some((_, Action::Check(_))) => response.on_hover_cursor(egui::CursorIcon::PointingHand),
+            Some((_, Action::Open(address))) => {
+                let cursor = if is_command {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::Text
+                };
+                let hint = format!("{}\nCtrl+click to open", readable(address));
+                response.on_hover_cursor(cursor).on_hover_text_at_pointer(hint)
+            }
+            None => response.on_hover_cursor(egui::CursorIcon::Text),
+        }
+    }
+}
+
+/// The start of an address, with a sign for each character that does not show.
+fn readable(address: &str) -> String {
+    let is_seen = |c: char| {
+        !c.is_control()
+            && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let start: String = address
+        .chars()
+        .take(300)
+        .map(|c| if is_seen(c) { c } else { '\u{FFFD}' })
+        .collect();
+    let is_cut = address.chars().nth(300).is_some();
+    start + if is_cut { "…" } else { "" }
+}

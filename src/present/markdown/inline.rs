@@ -3,9 +3,16 @@
 use super::signs::{name_of, trim};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// A paragraph with more signs than this shows them as they are, so it never takes long.
-const MOST_SIGNS: usize = 4000;
+const MOST_SIGNS: usize = 8000;
+/// How long the name of a link can be, and how many brackets an address can have in each other.
+const LONGEST_NAME: usize = 999;
+const DEEPEST: usize = 32;
+
+/// The addresses of links that are used by name.
+pub type Addresses = HashMap<String, Arc<str>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -13,10 +20,10 @@ pub enum Kind {
     Emphasis,
     Strike,
     Code,
-    Link(String),
-    Image(String),
+    Link(Arc<str>),
+    Image(Arc<str>),
     /// An address in the text itself, which has no text of its own.
-    Address(String),
+    Address(Arc<str>),
     /// A sign after a backslash, which counts as text.
     Escaped,
     /// HTML and footnotes, which show as they are.
@@ -34,6 +41,11 @@ pub struct Span {
 impl Span {
     pub fn inside(&self) -> Range<usize> {
         self.open.end..self.close.start
+    }
+
+    /// True for a picture or a link without a text, of which no part can change.
+    pub fn is_whole(&self) -> bool {
+        self.inside().is_empty() && !self.open.is_empty()
     }
 
     pub fn whole(&self) -> Range<usize> {
@@ -61,11 +73,15 @@ struct Bracket {
 
 struct Finder<'a> {
     text: &'a [char],
-    addresses: &'a HashMap<String, String>,
+    addresses: &'a Addresses,
     at: usize,
     spans: Vec<Span>,
     runs: Vec<Run>,
     brackets: Vec<Bracket>,
+    /// How many signs were looked at.
+    signs: usize,
+    /// Signs that do not come any more, so they are not looked for again and again.
+    missing: Vec<&'static str>,
 }
 
 pub fn is_sign(c: char) -> bool {
@@ -74,7 +90,7 @@ pub fn is_sign(c: char) -> bool {
 
 /// The spans in the text of a paragraph, in the order in which they start. A span that holds
 /// another one comes before it.
-pub fn spans(text: &[char], addresses: &HashMap<String, String>) -> Vec<Span> {
+pub fn spans(text: &[char], addresses: &Addresses) -> Vec<Span> {
     let mut finder = Finder {
         text,
         addresses,
@@ -82,10 +98,12 @@ pub fn spans(text: &[char], addresses: &HashMap<String, String>) -> Vec<Span> {
         spans: Vec::new(),
         runs: Vec::new(),
         brackets: Vec::new(),
+        signs: 0,
+        missing: Vec::new(),
     };
     while finder.at < text.len() {
         finder.step();
-        if finder.runs.len() + finder.brackets.len() > MOST_SIGNS {
+        if finder.signs > MOST_SIGNS {
             return Vec::new();
         }
     }
@@ -98,6 +116,7 @@ pub fn spans(text: &[char], addresses: &HashMap<String, String>) -> Vec<Span> {
 impl Finder<'_> {
     fn step(&mut self) {
         let at = self.at;
+        self.signs += usize::from("\\`<*_~[]".contains(self.text[at]));
         let end = match self.text[at] {
             '\\' => self.escape(),
             '`' => self.code(),
@@ -110,6 +129,19 @@ impl Finder<'_> {
             _ => None,
         };
         self.at = end.unwrap_or(at + 1);
+    }
+
+    /// How far it is from `from` to the next `sign`.
+    fn find(&mut self, from: usize, sign: &'static str) -> Option<usize> {
+        if self.missing.contains(&sign) {
+            return None;
+        }
+        let chars: Vec<char> = sign.chars().collect();
+        let found = self.text.get(from..)?.windows(chars.len()).position(|w| w == chars);
+        if found.is_none() {
+            self.missing.push(sign);
+        }
+        found
     }
 
     fn add(&mut self, kind: Kind, open: Range<usize>, close: Range<usize>) -> Option<usize> {
@@ -156,7 +188,7 @@ impl Finder<'_> {
         let inside = &self.text[self.at + 1..];
         let first = *inside.first()?;
         if inside.starts_with(&['!', '-', '-']) {
-            let len = inside.windows(3).position(|w| w == ['-', '-', '>'])?;
+            let len = self.find(self.at + 1, "-->")?;
             let end = self.at + 1 + len + 3;
             return self.add(Kind::Quiet, self.at..self.at, end..end);
         }
@@ -168,7 +200,7 @@ impl Finder<'_> {
         let text: String = inside[..len].iter().collect();
         let spaced = text.contains(char::is_whitespace);
         if !spaced && let Some(url) = address(&text) {
-            return self.add(Kind::Address(url), self.at..self.at + 1, end - 1..end);
+            return self.add(Kind::Address(url.into()), self.at..self.at + 1, end - 1..end);
         }
         let is_tag = first.is_ascii_alphabetic() || matches!(first, '/' | '!' | '?');
         is_tag.then(|| self.add(Kind::Quiet, self.at..self.at, end..end))?
@@ -271,7 +303,7 @@ impl Finder<'_> {
     }
 
     /// `(address "title")` after the `]` here.
-    fn target(&self) -> Option<(String, usize)> {
+    fn target(&mut self) -> Option<(Arc<str>, usize)> {
         let text = self.text;
         let space = |mut at: usize| {
             while text.get(at).is_some_and(|c| c.is_whitespace()) {
@@ -286,24 +318,31 @@ impl Finder<'_> {
         let (url, end) = url(text, start)?;
         let mut at = space(end);
         if let Some(quote @ ('"' | '\'' | '(')) = text.get(at).filter(|_| at > end) {
-            let last = if *quote == '(' { ')' } else { *quote };
-            let len = text[at + 1..].iter().position(|c| *c == last)?;
+            let last = match quote {
+                '(' => ")",
+                '"' => "\"",
+                _ => "'",
+            };
+            let len = self.find(at + 1, last)?;
             at = space(at + len + 2);
         }
-        (text.get(at) == Some(&')')).then_some((url, at + 1))
+        (text.get(at) == Some(&')')).then(|| (url.into(), at + 1))
     }
 
     /// `[name]` after the `]` here, or the text itself as the name.
-    fn named(&self, text: Range<usize>) -> Option<(String, usize)> {
+    fn named(&mut self, text: Range<usize>) -> Option<(Arc<str>, usize)> {
         let after = self.at + 1;
         let mut name = text;
         let mut end = after;
         if self.text.get(after) == Some(&'[') {
-            let len = self.text[after..].iter().position(|c| *c == ']')?;
+            let len = self.find(after, "]")?;
             end = after + len + 1;
             if len > 1 {
                 name = after + 1..after + len;
             }
+        }
+        if name.len() > LONGEST_NAME {
+            return None;
         }
         let url = self.addresses.get(&name_of(&self.text[name]))?;
         Some((url.clone(), end))
@@ -322,13 +361,17 @@ impl Finder<'_> {
             .iter()
             .position(|c| c.is_whitespace() || matches!(c, '<' | '`' | '|'));
         let mut end = len.unwrap_or(rest.len());
-        while let Some(last) = rest[..end].last() {
-            let closes = |open: char, close: char| {
-                let count = |sign: char| rest[..end].iter().filter(|c| **c == sign).count();
-                *last == close && count(close) > count(open)
-            };
-            let extra = ".,;:!?'\"*_~".contains(*last) || closes('(', ')') || closes('[', ']');
-            if !extra {
+        // A closing bracket without an opening one is not part of the address.
+        let count = |sign: char| rest[..end].iter().filter(|c| **c == sign).count();
+        let mut spare = [
+            (')', count(')').saturating_sub(count('('))),
+            (']', count(']').saturating_sub(count('['))),
+        ];
+        while let Some(&last) = rest[..end].last() {
+            let bracket = spare.iter_mut().find(|(sign, count)| *sign == last && *count > 0);
+            if let Some((_, count)) = bracket {
+                *count -= 1;
+            } else if !".,;:!?'\"*_~".contains(last) {
                 break;
             }
             end -= 1;
@@ -337,7 +380,7 @@ impl Finder<'_> {
             return None;
         }
         let url: String = rest[..end].iter().collect();
-        self.add(Kind::Address(url), at..at, at + end..at + end)
+        self.add(Kind::Address(url.into()), at..at, at + end..at + end)
     }
 }
 
@@ -360,6 +403,7 @@ fn url(text: &[char], start: usize) -> Option<(String, usize)> {
     let mut url = String::new();
     while let Some(&c) = text.get(at) {
         match c {
+            '(' if open == DEEPEST => return None,
             '(' => open += 1,
             ')' if open == 0 => break,
             ')' => open -= 1,

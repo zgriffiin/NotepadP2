@@ -231,8 +231,14 @@ impl App {
             if !path.exists() {
                 return Err(format!("Couldn't open {}. There is no such file.", path.display()));
             }
+            if path.is_dir() {
+                // Without the sign at its end, Windows would rather start a program that has the
+                // name of the folder, such as `Handbook.bat` beside `Handbook`.
+                show(path.join("").as_os_str());
+                return Ok(None);
+            }
             let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-            if path.is_dir() || DOCUMENTS.contains(&format!(" {extension} ")) {
+            if DOCUMENTS.contains(&format!(" {extension} ")) {
                 show(path.as_os_str());
                 return Ok(None);
             }

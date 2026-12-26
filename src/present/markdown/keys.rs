@@ -10,7 +10,7 @@ use eframe::egui::{Key, Modifiers};
 
 impl Markdown {
     pub fn press(&mut self, doc: &mut Document, key: Key, modifiers: Modifiers) -> bool {
-        if modifiers.command || modifiers.alt {
+        if modifiers.command || modifiers.alt || self.is_beside_long(doc, &doc.selection().range()) {
             return false;
         }
         match key {

@@ -2,11 +2,12 @@
 //! from there to where nothing is different any more.
 
 use super::blocks::{self, Ahead, Kind, Leaf, Line, State};
+use super::inline::Addresses;
 use super::signs;
 use crate::doc::{Change, Document};
 use eframe::egui::Context;
 use ropey::Rope;
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -34,20 +35,46 @@ pub struct Lines {
     /// The version of the document this is right for.
     version: Option<u64>,
     /// The addresses of links that are used by name.
-    addresses: HashMap<String, String>,
+    addresses: Addresses,
     /// The lines that look different since `take_dirty`.
     dirty: Option<Range<usize>>,
     /// True while only the first lines of a large text are read.
     is_start: bool,
     /// The lines that a thread is reading, with the version of the text they are for.
     coming: Option<Receiver<(u64, Self)>>,
+    /// What is known of the lines further on in this version of the text.
+    seen: RefCell<Seen>,
 }
 
-/// The text of a line, without its line end.
+/// What was found when looking ahead, so that no part of the text is looked at again and again.
+#[derive(Default)]
+struct Seen {
+    /// Fences that do not end: the sign, the line from where, and the length from which on.
+    open: Vec<(char, usize, usize)>,
+    /// The lines that were searched for the end of a comment, which is in the last one of them
+    /// when it was `found`.
+    comment: Range<usize>,
+    found: bool,
+}
+
+/// The text of a line, without its line end. Of a very long one, only the start.
 pub fn text_of(text: &Rope, line: usize) -> Vec<char> {
-    let mut chars: Vec<char> = text.line(line).chars().take(LONGEST).collect();
-    while matches!(chars.last(), Some('\n' | '\r')) {
-        chars.pop();
+    without_end(text.line(line).chars().take(LONGEST).collect())
+}
+
+/// All of the text of a line, for edits.
+pub fn whole_text_of(text: &Rope, line: usize) -> Vec<char> {
+    without_end(text.line(line).chars().collect())
+}
+
+pub fn is_long(text: &Rope, line: usize) -> bool {
+    text.line(line).len_chars() >= LONGEST
+}
+
+fn without_end(mut chars: Vec<char>) -> Vec<char> {
+    // Any other "\r" is a part of the text, as it is for the caret.
+    if chars.pop_if(|c| *c == '\n').is_some() {
+        chars.pop_if(|c| *c == '\r');
     }
     chars
 }
@@ -55,6 +82,7 @@ pub fn text_of(text: &Rope, line: usize) -> Vec<char> {
 struct After<'a> {
     text: &'a Rope,
     line: usize,
+    seen: &'a RefCell<Seen>,
 }
 
 impl After<'_> {
@@ -73,21 +101,42 @@ impl Ahead for After<'_> {
     }
 
     fn closes(&self, sign: char, len: usize) -> bool {
-        self.lines().any(|line| {
+        let mut seen = self.seen.borrow_mut();
+        let is_known = |(s, line, l): &(char, usize, usize)| *s == sign && *line <= self.line && *l <= len;
+        if seen.open.iter().any(is_known) {
+            return false;
+        }
+        let closes = self.lines().any(|line| {
             let mut chars = line.chars().skip_while(|c| c.is_whitespace() || *c == '>').peekable();
             if chars.peek() != Some(&sign) {
                 return false;
             }
             let rest: Vec<char> = chars.collect();
             signs::fence(&rest).is_some_and(|(s, l, alone)| s == sign && alone && l >= len)
-        })
+        });
+        if !closes {
+            seen.open.retain(|(s, ..)| *s != sign);
+            seen.open.push((sign, self.line, len));
+        }
+        closes
     }
 
     fn comment_ends(&self) -> bool {
-        let here = self.text.line(self.line);
-        std::iter::once(here)
-            .chain(self.lines().take(SOON))
-            .any(|line| line.to_string().contains("-->"))
+        let mut seen = self.seen.borrow_mut();
+        let last = (self.line + SOON).min(self.text.len_lines() - 1);
+        if !(seen.comment.start..=seen.comment.end).contains(&self.line) {
+            seen.comment = self.line..self.line;
+            seen.found = false;
+        } else if seen.found && seen.comment.end > self.line {
+            return seen.comment.end - 1 <= last;
+        }
+        let from = seen.comment.end;
+        let ends = |line: &ropey::RopeSlice<'_>| line.chars().take(LONGEST).collect::<String>().contains("-->");
+        let mut lines = self.text.lines_at(from).take((last + 1).saturating_sub(from));
+        let place = lines.position(|line| ends(&line));
+        seen.found = place.is_some();
+        seen.comment.end = place.map_or((last + 1).max(from), |place| from + place + 1);
+        seen.found
     }
 }
 
@@ -148,6 +197,7 @@ impl Lines {
     }
 
     fn read_all(&mut self, text: &Rope) {
+        self.seen = RefCell::default();
         self.known = vec![Known::default(); text.len_lines()];
         self.read(text, 0, text.len_lines());
         self.find_addresses(text);
@@ -182,6 +232,7 @@ impl Lines {
     }
 
     fn follow(&mut self, text: &Rope, change: Change) {
+        self.seen = RefCell::default();
         let first = text.char_to_line(change.start);
         let last = text.char_to_line(change.start + change.inserted);
         let old_last = last + self.known.len() - text.len_lines();
@@ -190,9 +241,8 @@ impl Lines {
             .splice(first..=old_last, vec![Known::default(); last + 1 - first]);
         let old: Vec<Kind> = old.map(|k| k.kind).collect();
         let from = self.read_from(text, first..last + 1, &old);
-        let to = self.read(text, from, last + 1);
-        let new = &self.known[first..=last];
-        if old.contains(&Kind::Definition) || new.iter().any(|k| k.kind == Kind::Definition) {
+        let (to, is_other) = self.read(text, from, last + 1);
+        if is_other || old.contains(&Kind::Definition) {
             let before = std::mem::take(&mut self.addresses);
             self.find_addresses(text);
             if before != self.addresses {
@@ -233,24 +283,27 @@ impl Lines {
     }
 
     /// Reads the lines from `from` to at least `to`, and on until nothing changes. Returns the
-    /// line after the last one that was read.
-    fn read(&mut self, text: &Rope, from: usize, to: usize) -> usize {
+    /// line after the last one that was read, and whether an address of a link may be different.
+    fn read(&mut self, text: &Rope, from: usize, to: usize) -> (usize, bool) {
+        let mut is_other = false;
         for line in from..self.known.len() {
-            let read = Self::line_after(self.before(text, line), text, line);
+            let read = self.line_after(self.before(text, line), text, line);
             let known = Known {
                 kind: read.kind,
                 after: read.after,
                 continues: read.continues,
             };
-            if line >= to && self.known[line] == known {
-                return line + 1;
+            let old = std::mem::replace(&mut self.known[line], known);
+            if line >= to && old == known {
+                return (line + 1, is_other);
             }
-            self.known[line] = known;
+            is_other |= (old.kind == Kind::Definition) != (known.kind == Kind::Definition);
+            is_other |= line < to && known.kind == Kind::Definition;
         }
-        self.known.len()
+        (self.known.len(), is_other)
     }
 
-    fn line_after(before: State, text: &Rope, line: usize) -> Line {
+    fn line_after(&self, before: State, text: &Rope, line: usize) -> Line {
         let chars = text_of(text, line);
         if line == 0 && before.leaf == Leaf::Front {
             return Line {
@@ -261,7 +314,15 @@ impl Lines {
                 text: 0..chars.len(),
             };
         }
-        blocks::read(&before, &chars, &After { text, line })
+        blocks::read(
+            &before,
+            &chars,
+            &After {
+                text,
+                line,
+                seen: &self.seen,
+            },
+        )
     }
 
     fn before(&self, text: &Rope, line: usize) -> State {
@@ -292,7 +353,7 @@ impl Lines {
         self.version == Some(doc.version())
     }
 
-    pub fn addresses(&self) -> &HashMap<String, String> {
+    pub fn addresses(&self) -> &Addresses {
         &self.addresses
     }
 
@@ -319,7 +380,7 @@ impl Lines {
 
     /// Everything about a line.
     pub fn line(&self, text: &Rope, line: usize) -> Line {
-        Self::line_after(self.before(text, line), text, line)
+        self.line_after(self.before(text, line), text, line)
     }
 
     /// The lines of the paragraph, the table or the code that `line` is part of.
@@ -328,7 +389,8 @@ impl Lines {
             Some(known) => match known.kind {
                 Kind::Paragraph => known.continues,
                 Kind::Underline(_) | Kind::TableRule | Kind::TableRow | Kind::FenceClose | Kind::Front => true,
-                Kind::Code => line > 0 && self.known[line - 1].after.leaf != Leaf::None,
+                // Indented code has no lines that open or close it.
+                Kind::Code => known.after.leaf != Leaf::None,
                 Kind::FrontEdge => line > 0,
                 _ => false,
             },

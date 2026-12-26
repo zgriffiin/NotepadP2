@@ -137,6 +137,15 @@ impl Markdown {
         if first.read.kind != Kind::FenceOpen || last.read.kind != Kind::FenceClose {
             return false;
         }
+        if block.len() == 2 {
+            make(
+                doc,
+                vec![Edit::new(first.start..last.end(), "")],
+                first.start,
+                doc::Kind::Whole,
+            );
+            return true;
+        }
         let edits = vec![
             Edit::new(first.start..first.end() + 1, ""),
             Edit::new(last.start - 1..last.end(), ""),

@@ -227,6 +227,8 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
     std::fs::write(folder.join("other page.md"), "# Other").unwrap();
     std::fs::write(folder.join("plan.pdf"), "").unwrap();
     std::fs::write(folder.join("run.bat"), "echo hello").unwrap();
+    std::fs::create_dir(folder.join("Handbook")).unwrap();
+    std::fs::write(folder.join("Handbook.bat"), "echo hello").unwrap();
     let opened = |app: &mut TestApp| {
         app.wait("the link to be followed", |app| !app.app().is_busy());
         std::mem::take(&mut *OPENED.lock().unwrap())
@@ -238,7 +240,10 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
         "Couldn't open {}. There is no such file.",
         folder.join("no.md").display()
     );
-    let cases: [(&str, &[&str], &str); 11] = [
+    // With the sign at its end, Windows does not take it for `Handbook.bat`.
+    let handbook = folder.join("Handbook").display().to_string() + "\\";
+    let cases: [(&str, &[&str], &str); 12] = [
+        ("Handbook", &[&handbook], ""),
         ("https://example.org/a?b=c", &["https://example.org/a?b=c"], ""),
         ("mailto:clerk@example.org", &["mailto:clerk@example.org"], ""),
         ("plan.pdf#page=2", &[&pdf], ""),
