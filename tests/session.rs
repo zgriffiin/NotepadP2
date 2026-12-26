@@ -368,3 +368,39 @@ fn two_windows_do_not_harm_each_other() {
     app.ctrl_shift(Key::T);
     assert_eq!(app.shown(), "Closed there");
 }
+
+#[test]
+fn a_file_that_changed_while_the_app_was_closed_is_not_overwritten() {
+    let data = folder();
+    let (changed, gone) = (file("plan.md", "old"), file("gone.md", "old"));
+    let mut app = start_in(Some(data.clone()), vec![changed.clone(), gone.clone()]);
+    app.type_text("!");
+    app.click("plan.md");
+    app.type_text("!");
+    drop(app);
+    std::fs::write(&changed, "from another program").unwrap();
+    std::fs::remove_file(&gone).unwrap();
+
+    let mut app = start_on(&data);
+    assert_eq!(app.shown(), "!old");
+    app.ctrl(Key::S);
+    app.wait("the question", |app| app.sees("Keep my version"));
+    assert_eq!(std::fs::read_to_string(&changed).unwrap(), "from another program");
+    // The question is asked again when the app closes before the answer.
+    drop(app);
+    let mut app = start_on(&data);
+    app.wait("the question", |app| app.sees("Load the new version"));
+    assert_eq!(app.shown(), "!old");
+    app.click("Load the new version");
+    app.wait("the new version", |app| app.text() == "from another program");
+
+    app.click("gone.md (unsaved changes)");
+    let is_told = |app: &TestApp| app.labels().iter().any(|l| l.contains("was deleted, moved or renamed"));
+    app.wait("the notice", is_told);
+    drop(app);
+    let mut app = start_on(&data);
+    app.wait("the notice after another start", is_told);
+    app.ctrl(Key::S);
+    app.wait("the save", |app| !app.app().is_busy());
+    assert_eq!(std::fs::read_to_string(&gone).unwrap(), "!old");
+}

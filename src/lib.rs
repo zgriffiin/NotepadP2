@@ -2,10 +2,13 @@
 
 pub mod app;
 pub mod commands;
+mod diff;
 pub mod doc;
 mod edits;
+mod encoding;
 mod files;
 mod fsutil;
+pub mod instance;
 pub mod notepad;
 pub mod present;
 pub mod settings;
@@ -14,6 +17,7 @@ pub mod theme;
 mod ui;
 mod ui_ask;
 mod ui_commands;
+mod ui_notice;
 mod ui_tabs;
 pub mod view;
 pub mod widgets;

@@ -1,7 +1,8 @@
 //! Reads the open tabs of Notepad++: its list of tabs in `session.xml`, and the text it has not
 //! saved in the folder `backup`. Nothing there is ever written, or opened for writing.
 
-use crate::files::{self, Loaded, Stamp};
+use crate::encoding::{Encoding, LineEnds};
+use crate::files::{self, Base, Opened, Stamp};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,7 +15,7 @@ pub struct Tab {
     pub name: String,
     /// The name of the file in `backup` with its unsaved text.
     pub unsaved: Option<String>,
-    pub loaded: Result<Loaded, String>,
+    pub opened: Result<Opened, String>,
     pub pinned: bool,
     pub in_view: bool,
     /// Where the selection starts, and the caret, in characters.
@@ -155,17 +156,14 @@ fn read_tab(folder: &Path, tab: &Attributes, in_view: bool) -> Tab {
     let path = Some(PathBuf::from(name)).filter(|path| path.is_absolute());
     let unsaved = Path::new(text(tab, "backupFilePath")).file_name();
     let unsaved = unsaved.map(|name| name.to_string_lossy().into_owned());
-    let loaded = match (&unsaved, &path) {
-        (Some(unsaved), _) => files::read(&folder.join("backup").join(unsaved)).map(|loaded| Loaded {
-            stamp: path.as_deref().and_then(|path| base(path, tab)),
-            ..loaded
-        }),
-        (None, Some(path)) => files::read(path),
+    let opened = match (&unsaved, &path) {
+        (Some(unsaved), _) => read_unsaved(&folder.join("backup").join(unsaved), path.as_deref(), tab),
+        (None, Some(path)) => files::open(path),
         (None, None) => Err("It has no text.".into()),
     };
     let at = |name| {
-        let loaded = loaded.as_ref().ok();
-        loaded.map_or(0, |l| characters(l, number(tab, name)))
+        let opened = opened.as_ref().ok();
+        opened.map_or(0, |o| characters(&o.loaded.base, number(tab, name)))
     };
     Tab {
         anchor: at("startPos"),
@@ -174,32 +172,49 @@ fn read_tab(folder: &Path, tab: &Attributes, in_view: bool) -> Tab {
         name: name.to_owned(),
         path,
         unsaved,
-        loaded,
+        opened,
         pinned: text(tab, "tabPinned") == "yes",
         in_view,
     }
 }
 
+fn read_unsaved(backup: &Path, path: Option<&Path>, tab: &Attributes) -> Result<Opened, String> {
+    let mut opened = files::open(backup)?;
+    if opened.loaded.base.problem.is_some() {
+        return Err("It is not a text.".into());
+    }
+    if let Some(path) = path {
+        opened.loaded.stamp = version(path, tab);
+    }
+    Ok(opened)
+}
+
 /// The version of the file that Notepad++ read, before the changes that are not saved. It only
 /// knows its time, so the size is that of the file now, and 0 when the time is another one.
-fn base(path: &Path, tab: &Attributes) -> Option<Stamp> {
+fn version(path: &Path, tab: &Attributes) -> Stamp {
     let half = |name| number(tab, name) as u32;
     let modified =
         u64::from(half("originalFileLastModifTimestampHigh")) << 32 | u64::from(half("originalFileLastModifTimestamp"));
-    let now = Stamp::of(path).filter(|now| now.modified == modified);
-    Some(now.unwrap_or(Stamp { modified, size: 0 }))
+    let now = Stamp::read(path).ok().flatten();
+    now.filter(|now| now.modified == modified)
+        .unwrap_or(Stamp { modified, size: 0 })
 }
 
 /// How many characters of the text the first `bytes` bytes are. Notepad++ counts in the bytes
-/// of UTF-8, with both signs of a line end.
-fn characters(loaded: &Loaded, bytes: i64) -> usize {
-    let line_end = if loaded.format.crlf { 2 } else { 1 };
+/// of UTF-8, or in characters in a text of an older encoding, with both signs of a line end.
+fn characters(base: &Base, bytes: i64) -> usize {
+    let line_end = if base.format.ends == LineEnds::CrLf { 2 } else { 1 };
+    let wide = base.format.encoding != Encoding::Windows1252;
     let mut left = usize::try_from(bytes).unwrap_or(0);
     let fits = |c: &char| {
-        let size = if *c == '\n' { line_end } else { c.len_utf8() };
+        let size = match c {
+            '\n' => line_end,
+            c if wide => c.len_utf8(),
+            _ => 1,
+        };
         let fits = left >= size;
         left = left.saturating_sub(size);
         fits
     };
-    loaded.text.chars().take_while(fits).count()
+    base.text.chars().take_while(fits).count()
 }

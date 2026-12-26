@@ -1,5 +1,6 @@
 //! Writing files so that a failure never damages the file that is already there.
 
+use std::fs::Metadata;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,11 +15,11 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
-/// target with it.
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = write_temp(path, bytes)?;
+/// target with it. Returns the size and time of what was written.
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<Metadata> {
+    let (temp, written) = write_temp(path, bytes)?;
     let Err(error) = replace(path, &temp) else {
-        return Ok(());
+        return Ok(written);
     };
     if !path.exists() {
         // A failed replace may have moved the target away; the temporary file may be the only
@@ -34,22 +35,27 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// `path`, also when the app is ended in the middle. It drops the permissions and other data
 /// streams of the file before, which only matter for files of the user.
 pub fn replace_own(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = write_temp(path, bytes)?;
+    let (temp, _) = write_temp(path, bytes)?;
     std::fs::rename(&temp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })
 }
 
 /// Writes a new temporary file in the folder of `path` and flushes it to disk.
-fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Metadata)> {
     let (temp, mut file) = create_temp(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| file.metadata());
     drop(file);
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error);
+    match written {
+        Ok(written) => Ok((temp, written)),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(error)
+        }
     }
-    Ok(temp)
 }
 
 /// Creates a temporary file in the folder of `path`. Its name is short and does not depend on

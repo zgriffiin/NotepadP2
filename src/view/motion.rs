@@ -23,6 +23,11 @@ fn class(c: char) -> Class {
     }
 }
 
+/// True for the characters of a line end.
+fn ends_line(c: char) -> bool {
+    c == '\n' || c == '\r'
+}
+
 /// The start of the next word after `from`.
 pub fn next_word(doc: &Document, from: usize) -> usize {
     let text = doc.text();
@@ -31,13 +36,16 @@ pub fn next_word(doc: &Document, from: usize) -> usize {
         return from;
     };
     let mut at = from;
-    while chars.next_if(|&c| class(c) == class(first) && c != '\n').is_some() {
+    if chars.next_if_eq(&'\r').is_some() {
+        return from + 1 + usize::from(chars.next() == Some('\n'));
+    }
+    while chars.next_if(|&c| class(c) == class(first) && !ends_line(c)).is_some() {
         at += 1;
     }
     if at == from {
         return from + 1;
     }
-    while chars.next_if(|&c| class(c) == Class::Space && c != '\n').is_some() {
+    while chars.next_if(|&c| class(c) == Class::Space && !ends_line(c)).is_some() {
         at += 1;
     }
     at
@@ -54,7 +62,9 @@ pub fn prev_word(doc: &Document, from: usize) -> usize {
     }
     let Some(last) = chars.peek().copied() else { return at };
     if last == '\n' {
-        return if at == from { at - 1 } else { at };
+        chars.next();
+        let end = 1 + usize::from(chars.next() == Some('\r'));
+        return if at == from { at - end } else { at };
     }
     while chars.next_if(|&c| class(c) == class(last)).is_some() {
         at -= 1;
@@ -65,15 +75,18 @@ pub fn prev_word(doc: &Document, from: usize) -> usize {
 /// The word, or the run of spaces or signs, around `at`.
 pub fn word_around(doc: &Document, at: usize) -> std::ops::Range<usize> {
     let text = doc.text();
-    let after = text.get_char(at).filter(|&c| c != '\n');
-    let before = at.checked_sub(1).and_then(|b| text.get_char(b)).filter(|&c| c != '\n');
+    let after = text.get_char(at).filter(|&c| !ends_line(c));
+    let before = at
+        .checked_sub(1)
+        .and_then(|b| text.get_char(b))
+        .filter(|&c| !ends_line(c));
     // At the end of a word, the word counts and not what follows it.
     let ends_word = before.map(class) == Some(Class::Word);
     let beside = if ends_word { before } else { after.or(before) };
     let Some(kind) = beside.map(class) else {
         return at..at;
     };
-    let same = |c: &char| class(*c) == kind && *c != '\n';
+    let same = |c: &char| class(*c) == kind && !ends_line(*c);
     let mut back = text.chars_at(at);
     back.reverse();
     at - back.take_while(same).count()..at + text.chars_at(at).take_while(same).count()

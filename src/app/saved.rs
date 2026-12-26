@@ -6,7 +6,8 @@
 //!   used again, so a text that `session.json` does not know is always one that was written
 //!   after it, and belongs to that tab.
 
-use crate::files::{Format, Stamp};
+use crate::encoding::Format;
+use crate::files::Stamp;
 use crate::fsutil::TEMP;
 use crate::present::Kind;
 use crate::store::Store;

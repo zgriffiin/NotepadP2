@@ -1,14 +1,16 @@
 //! Keeps the tabs and all text that is not in a file, so they are there again after closing, a
 //! crash or a restart. What is on disk, and in which order it is written, is in `saved.rs`.
 
+use super::files::Done;
 use super::saved::{self, ClosedRecord, Found, Record, Saved, Slot};
 use super::{App, Tab};
 use crate::doc::{Document, Selection};
-use crate::files::Loaded;
+use crate::files::{self, Opened};
 use crate::view::{Anchor, View};
 use eframe::egui;
 use ropey::Rope;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Text is kept when nothing changed for this long,
@@ -115,6 +117,11 @@ impl App {
             what: What::Record(c.tab),
         };
         self.closed = closed.into_iter().map(record).collect();
+        // A file that was gone may still be gone, which looks the same as before.
+        let gone = self.tabs.iter().filter(|t| t.path.is_some() && t.disk.is_none());
+        for id in gone.map(|t| t.id).collect::<Vec<_>>() {
+            self.look_at(id);
+        }
     }
 
     /// Makes the tab again. The text of a file without unsaved changes comes later, because
@@ -159,17 +166,16 @@ impl App {
     }
 
     /// Takes in the file of a restored tab.
-    pub(super) fn restored(&mut self, id: u64, result: Result<Loaded, String>) {
+    pub(super) fn restored(&mut self, id: u64, result: Result<Box<Opened>, String>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
         match result {
-            Ok(loaded) => {
+            Ok(opened) => {
                 let Some(loading) = tab.loading.take() else { return };
-                tab.doc = Document::new(&loaded.text);
-                tab.view = View::new(&tab.doc, tab.kind.presenter());
-                tab.format = loaded.format;
-                tab.disk = loaded.stamp;
+                tab.doc = Document::from_rope(opened.loaded.base.text.clone());
+                tab.view = View::with(opened.prepared, &tab.doc, tab.kind.presenter());
+                tab.adopt(opened.loaded);
                 tab.show_place(&loading.record);
             }
             Err(why) => {
@@ -178,6 +184,10 @@ impl App {
                 }
             }
         }
+    }
+
+    fn read_restored(&mut self, id: u64, path: PathBuf) {
+        self.read(move || Done::Restored(id, files::open(&path).map(Box::new)));
     }
 
     /// Reads the file of a restored tab once more, after that failed.

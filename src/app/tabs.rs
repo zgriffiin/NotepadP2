@@ -1,11 +1,13 @@
 //! Tabs: each holds a note or a file.
 
 use super::App;
+use super::outside::Outside;
 use super::saved::Origin;
 use super::session::{Kept, Loading};
 use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
-use crate::files::{Format, Stamp};
+use crate::encoding::Format;
+use crate::files::Stamp;
 use crate::fsutil::same_path;
 use crate::present::Kind;
 use crate::ui_ask::{Choice, Question};
@@ -28,6 +30,7 @@ pub struct Tab {
     pub format: Format,
     /// The version of the file that the text comes from.
     pub disk: Option<Stamp>,
+    pub outside: Outside,
     pub pinned: bool,
     /// The name of a note that is not named by its first line.
     pub name: Option<String>,
@@ -52,6 +55,7 @@ impl Tab {
             kind: Kind::Plain,
             format: Format::default(),
             disk: None,
+            outside: Outside::default(),
             pinned: false,
             name: None,
             origin: None,

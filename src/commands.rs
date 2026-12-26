@@ -1,7 +1,7 @@
 //! Everything the app can do, by name. The commands box lists them all, and the keyboard
 //! shortcuts come from here, so a feature is one entry in a list and needs no button.
 
-use crate::app::App;
+use crate::app::{App, Later};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 
 pub struct Command {
@@ -12,6 +12,20 @@ pub struct Command {
     /// True when it can be used now. Other commands are not listed.
     pub when: fn(&App) -> bool,
     pub run: fn(&mut App, &Context),
+}
+
+/// Something to do whose name is only known while the app runs, such as opening a recent file.
+/// The commands box lists these after the commands.
+pub struct Entry {
+    pub name: String,
+    /// Tells entries with the same name apart, such as the folder of a file.
+    pub detail: String,
+    pub run: Later,
+}
+
+/// All entries that can be used now.
+pub fn entries(app: &App) -> Vec<Entry> {
+    crate::app::recent::entries(app)
 }
 
 pub const CTRL: Modifiers = Modifiers::COMMAND;
@@ -28,6 +42,7 @@ pub const ALWAYS: fn(&App) -> bool = |_| true;
 pub fn all() -> impl Iterator<Item = &'static Command> {
     [
         crate::app::files::COMMANDS,
+        crate::app::outside::COMMANDS,
         crate::app::tabs::COMMANDS,
         crate::app::import::COMMANDS,
         crate::app::text::COMMANDS,

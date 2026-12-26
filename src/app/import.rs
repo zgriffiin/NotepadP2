@@ -1,12 +1,14 @@
 //! "Import tabs from Notepad++". Reading is done in `notepad.rs`, on a thread.
 
+use super::files::Done;
 use super::saved::Origin;
 use super::{App, Message, Tab};
 use crate::commands::Command;
+use crate::doc::Document;
 use crate::doc::{Edit, Kind as EditKind, Selection};
-use crate::files::Loaded;
+use crate::files::Opened;
 use crate::notepad;
-use crate::view::Anchor;
+use crate::view::{Anchor, View};
 use ropey::Rope;
 use std::path::PathBuf;
 
@@ -28,7 +30,8 @@ impl App {
         if let Some(folder) = &folder
             && self.is_first_start
         {
-            self.count_notepad_tabs(folder.clone());
+            let folder = folder.clone();
+            self.read(move || Done::NotepadCounted(notepad::count(&folder)));
         }
         self.notepad = folder;
         self
@@ -49,7 +52,7 @@ impl App {
 
     pub fn import(&mut self) {
         if let Some(folder) = self.notepad.clone() {
-            self.read_notepad(folder);
+            self.read(move || Done::NotepadRead(notepad::read(&folder)));
         }
     }
 
@@ -63,10 +66,10 @@ impl App {
         let (mut count, mut failed, mut in_view) = (0, Vec::new(), None);
         for mut tab in tabs {
             let is_in_view = tab.in_view;
-            let loaded = std::mem::replace(&mut tab.loaded, Err(String::new()));
-            match loaded {
-                Ok(loaded) => {
-                    if let Some(id) = self.take_in(tab, &loaded) {
+            let opened = std::mem::replace(&mut tab.opened, Err(String::new()));
+            match opened {
+                Ok(opened) => {
+                    if let Some(id) = self.take_in(tab, opened) {
                         count += 1;
                         in_view = in_view.or(is_in_view.then_some(id));
                     }
@@ -87,10 +90,12 @@ impl App {
 
     /// Opens a tab of Notepad++ here, or brings a tab that was imported before up to date.
     /// Returns its id, or `None` when nothing is new.
-    fn take_in(&mut self, from: notepad::Tab, loaded: &Loaded) -> Option<u64> {
+    fn take_in(&mut self, from: notepad::Tab, opened: Opened) -> Option<u64> {
+        let Opened { loaded, prepared } = opened;
+        let text = &loaded.base.text;
         let origin = from.unsaved.as_ref().map(|name| Origin {
             name: name.clone(),
-            text: hash(loaded.text.chars()),
+            text: hash(text.chars()),
         });
         let same = |t: &Tab| {
             origin
@@ -110,18 +115,20 @@ impl App {
             let tab = &mut self.tabs[index];
             if tab.is_untouched() {
                 let selection = tab.doc.selection();
-                let edit = Edit::new(0..tab.doc.len(), loaded.text.as_str());
+                let edit = Edit::new(0..tab.doc.len(), text.to_string());
                 tab.doc.apply(vec![edit], selection, EditKind::Whole);
                 tab.origin = origin;
                 if tab.path.is_some() {
-                    tab.disk = loaded.stamp;
+                    tab.disk = Some(loaded.stamp);
                 }
                 return Some(tab.id);
             }
         }
         // It changed there and here. Both are kept, the one from there as a note.
         let path = from.path.clone().filter(|_| there.is_none());
-        let mut tab = self.make_tab(&loaded.text);
+        let mut tab = self.make_tab("");
+        tab.doc = Document::from_rope(text.clone());
+        tab.view = View::with(prepared, &tab.doc, tab.kind.presenter());
         tab.name = match &from.path {
             Some(path) => path
                 .file_name()
@@ -131,13 +138,15 @@ impl App {
         if let Some(path) = path {
             tab.set_path(path);
             tab.name = None;
-            tab.disk = loaded.stamp;
-            if origin.is_some() {
-                tab.doc.mark_modified();
-            }
+            tab.disk = Some(loaded.stamp);
+        }
+        tab.format = loaded.base.format;
+        if origin.is_some() {
+            tab.doc.mark_modified();
+        } else {
+            tab.adopt(loaded);
         }
         tab.origin = origin;
-        tab.format = loaded.format;
         tab.pinned = from.pinned;
         tab.doc.select(Selection::new(from.anchor, from.head));
         let line = from.line.min(tab.doc.text().len_lines() - 1);

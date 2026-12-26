@@ -43,8 +43,11 @@ impl Change {
     pub fn moved(&self, at: usize) -> usize {
         if at <= self.start {
             at
+        } else if at < self.start + self.removed {
+            // Inside what was replaced: as far into what came in its place.
+            self.start + (at - self.start).min(self.inserted)
         } else {
-            at.saturating_sub(self.removed).max(self.start) + self.inserted
+            at - self.removed + self.inserted
         }
     }
 }
@@ -105,13 +108,19 @@ pub struct Document {
     saved_state: u64,
     version: u64,
     changes: VecDeque<Change>,
+    /// The text cannot be edited, because a save could not write it back as it was.
+    pub read_only: bool,
 }
 
 impl Document {
     /// A document whose text counts as saved.
     pub fn new(text: &str) -> Self {
+        Self::from_rope(Rope::from_str(text))
+    }
+
+    pub fn from_rope(text: Rope) -> Self {
         Self {
-            text: Rope::from_str(text),
+            text,
             selection: Selection::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -120,6 +129,7 @@ impl Document {
             saved_state: 0,
             version: 0,
             changes: VecDeque::new(),
+            read_only: false,
         }
     }
 
@@ -144,14 +154,22 @@ impl Document {
     }
 
     pub fn select(&mut self, selection: Selection) {
-        let end = self.len();
-        self.selection = Selection::new(selection.anchor.min(end), selection.head.min(end));
+        self.selection = Selection::new(self.stop(selection.anchor), self.stop(selection.head));
         // Text typed after the caret moved is a new undo step.
         if let Some(step) = self.undo.last_mut()
             && step.selection_after != self.selection
         {
             step.kind = Kind::Whole;
         }
+    }
+
+    /// A place for the caret at or before `at`: within the text, and not inside a line end of
+    /// two characters, which a text with several kinds of line ends has.
+    fn stop(&self, at: usize) -> usize {
+        let at = at.min(self.len());
+        let char = |at: usize| self.text.get_char(at);
+        let inside = at > 0 && char(at) == Some('\n') && char(at - 1) == Some('\r');
+        at - usize::from(inside)
     }
 
     pub fn is_modified(&self) -> bool {
@@ -187,6 +205,9 @@ impl Document {
     /// Makes `edits` as one undo step, then selects `after`. The edits are in the positions of
     /// the text before any of them, in ascending order, and do not overlap.
     pub fn apply(&mut self, edits: Vec<Edit>, after: Selection, kind: Kind) {
+        if self.read_only {
+            return;
+        }
         if edits.is_empty() {
             return self.select(after);
         }
@@ -215,12 +236,39 @@ impl Document {
         }
     }
 
+    /// Follows a change that another program made to the file, after which the text counts as
+    /// saved. The same text stays selected, and undo brings the old text back. Text added at
+    /// the end, as to a log, is not a step to undo.
+    pub fn follow_file(&mut self, edits: Vec<Edit>) {
+        let end = self.len();
+        if let [edit] = edits.as_slice()
+            && edit.range == (end..end)
+        {
+            self.replace(&edits);
+        } else if !edits.is_empty() {
+            let mut after = self.selection;
+            for edit in edits.iter().rev() {
+                let change = Change {
+                    start: edit.range.start,
+                    removed: edit.range.len(),
+                    inserted: edit.text.chars().count(),
+                };
+                after = Selection::new(change.moved(after.anchor), change.moved(after.head));
+            }
+            let read_only = std::mem::take(&mut self.read_only);
+            self.apply(edits, after, Kind::Whole);
+            self.read_only = read_only;
+            self.select(self.selection);
+        }
+        self.saved_state = self.state;
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.read_only && !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.read_only && !self.redo.is_empty()
     }
 
     pub fn undo(&mut self) {

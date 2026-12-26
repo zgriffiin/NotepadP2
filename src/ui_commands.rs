@@ -2,8 +2,9 @@
 //! command that can be used now, with its shortcut.
 
 use crate::app::App;
-use crate::commands::{self, ALWAYS, CTRL_SHIFT, Command, key};
+use crate::commands::{self, ALWAYS, CTRL_SHIFT, Command, Entry, key};
 use crate::theme::{self, Palette};
+use crate::widgets::one_line;
 use eframe::egui::{
     self, Align2, CornerRadius, FontId, Frame, Id, Key, Margin, Modifiers, RichText, Sense, TextEdit, Ui, WidgetInfo,
     pos2, vec2,
@@ -31,14 +32,46 @@ pub const COMMANDS: &[Command] = &[Command {
     },
 }];
 
-/// The commands that fit what was typed: each word is somewhere in the name.
-fn found(app: &App, typed: &str) -> Vec<&'static Command> {
+/// A row of the box.
+enum Row {
+    Command(&'static Command),
+    Entry(Entry),
+}
+
+impl Row {
+    fn name(&self) -> &str {
+        match self {
+            Self::Command(command) => command.name,
+            Self::Entry(entry) => &entry.name,
+        }
+    }
+
+    /// What tells an entry apart from others with its name.
+    fn detail(&self) -> &str {
+        match self {
+            Self::Command(_) => "",
+            Self::Entry(entry) => &entry.detail,
+        }
+    }
+
+    fn run(self, app: &mut App, ctx: &egui::Context) {
+        match self {
+            Self::Command(command) => (command.run)(app, ctx),
+            Self::Entry(entry) => (entry.run)(app, ctx),
+        }
+    }
+}
+
+/// The rows that fit what was typed: each word is somewhere in the name or the detail.
+fn found(app: &App, typed: &str) -> Vec<Row> {
     let typed = typed.to_lowercase();
     commands::all()
         .filter(|c| (c.when)(app) && c.name != COMMANDS[0].name)
-        .filter(|c| {
-            let name = c.name.to_lowercase();
-            typed.split_whitespace().all(|word| name.contains(word))
+        .map(Row::Command)
+        .chain(commands::entries(app).into_iter().map(Row::Entry))
+        .filter(|row| {
+            let text = format!("{} {}", row.name(), row.detail()).to_lowercase();
+            typed.split_whitespace().all(|word| text.contains(word))
         })
         .collect()
 }
@@ -60,14 +93,14 @@ pub fn commands_box(app: &mut App, ctx: &egui::Context, p: &Palette) {
         )
         .show(ctx, |ui| run = contents(app, ui, &mut state, p));
     match run {
-        Some(command) => app.later(move |app, ctx| (command.run)(app, ctx)),
+        Some(row) => app.later(move |app, ctx| row.run(app, ctx)),
         None if modal.should_close() => {}
         None => app.commands_box = Some(state),
     }
 }
 
-/// Draws the box. Returns the command that was chosen.
-fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Option<&'static Command> {
+/// Draws the box. Returns the row that was chosen.
+fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Option<Row> {
     ui.set_width(WIDTH);
     // Taken before the text field sees them.
     let (down, up, enter) = ui.input_mut(|i| {
@@ -89,41 +122,45 @@ fn contents(app: &App, ui: &mut Ui, state: &mut CommandsBox, p: &Palette) -> Opt
     if field.changed() {
         state.chosen = 0;
     }
-    let commands = found(app, &state.typed);
-    if commands.is_empty() {
+    let mut rows = found(app, &state.typed);
+    if rows.is_empty() {
         ui.add_space(6.0);
         ui.label(RichText::new("No command has those words. Try others.").color(p.text_weak));
         return None;
     }
-    let last = commands.len() - 1;
+    let last = rows.len() - 1;
     state.chosen = match (down, up) {
         (true, _) => (state.chosen + 1).min(last),
         (_, true) => state.chosen.saturating_sub(1),
         _ => state.chosen.min(last),
     };
-    let mut run = enter.then(|| commands[state.chosen]);
+    let mut run = enter.then_some(state.chosen);
     ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical()
         .max_height(ROW * ROWS)
         .min_scrolled_height(ROW * ROWS)
         .show(ui, |ui| {
-            for (index, command) in commands.iter().enumerate() {
+            for (index, entry) in rows.iter().enumerate() {
                 let chosen = index == state.chosen;
-                let response = row(ui, command, chosen, p);
+                let response = row(ui, entry, chosen, p);
                 if chosen && (down || up) {
                     response.scroll_to_me(None);
                 }
                 if response.clicked() {
-                    run = Some(command);
+                    run = Some(index);
                 }
             }
         });
-    run
+    run.map(|index| rows.swap_remove(index))
 }
 
-fn row(ui: &mut Ui, command: &Command, chosen: bool, p: &Palette) -> egui::Response {
+fn row(ui: &mut Ui, row: &Row, chosen: bool, p: &Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, chosen, command.name));
+    let label = match row.detail() {
+        "" => row.name().to_owned(),
+        detail => format!("{} ({detail})", row.name()),
+    };
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, chosen, &label));
     let fill = match (chosen, response.hovered()) {
         (true, _) => p.accent_soft,
         (false, true) => p.surface_hover,
@@ -132,22 +169,26 @@ fn row(ui: &mut Ui, command: &Command, chosen: bool, p: &Palette) -> egui::Respo
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(6), fill);
     let font = FontId::proportional(14.0);
-    painter.text(
-        pos2(rect.left() + 10.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        command.name,
-        font,
+    let room = rect.width() - 20.0;
+    let name = one_line(ui, row.name(), font, p.text, room);
+    let aside = match row {
+        Row::Command(command) => command.keys.first().map(|keys| ui.ctx().format_shortcut(keys)),
+        Row::Entry(entry) => Some(entry.detail.clone()),
+    };
+    if let Some(aside) = aside {
+        let room = (room - name.size().x - 16.0).max(0.0);
+        let aside = one_line(ui, &aside, FontId::proportional(12.0), p.text_weak, room);
+        let at = pos2(
+            rect.right() - 10.0 - aside.size().x,
+            rect.center().y - aside.size().y / 2.0,
+        );
+        painter.galley(at, aside, p.text_weak);
+    }
+    painter.galley(
+        pos2(rect.left() + 10.0, rect.center().y - name.size().y / 2.0),
+        name,
         p.text,
     );
-    if let Some(keys) = command.keys.first() {
-        painter.text(
-            pos2(rect.right() - 10.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            ui.ctx().format_shortcut(keys),
-            FontId::proportional(12.0),
-            p.text_weak,
-        );
-    }
     response
 }
 
