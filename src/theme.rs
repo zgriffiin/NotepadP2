@@ -21,6 +21,8 @@ pub mod icon {
     pub const SAVE: &str = "\u{E74E}";
     pub const MORE: &str = "\u{E712}";
     pub const CLOSE: &str = "\u{E711}";
+    pub const UP: &str = "\u{E70E}";
+    pub const DOWN: &str = "\u{E70D}";
 }
 
 #[derive(Clone, Copy, PartialEq)]

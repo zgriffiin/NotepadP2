@@ -1,0 +1,264 @@
+//! Find and replace, in one tab and in all of them.
+
+mod common;
+
+use common::{TestApp, file, start, start_with};
+use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
+
+/// Waits until the panel says `status`.
+fn says(app: &mut TestApp, status: &str) {
+    app.wait(status, |app| app.sees(status));
+}
+
+/// The app with a note that holds `text`, with the caret at its start.
+fn note(text: &str) -> TestApp {
+    let mut app = start();
+    app.paste(text);
+    app.ctrl(Key::Home);
+    app
+}
+
+/// The names of the lines in the list over all tabs.
+fn listed(app: &TestApp) -> Vec<String> {
+    let labels = app.labels().into_iter();
+    labels.filter(|label| label.contains(", line ")).collect()
+}
+
+#[test]
+fn enter_and_f3_go_through_the_matches_and_escape_gives_the_text_the_keyboard() {
+    let mut app = note("The permit is late.\nA Permit, two PERMITS.\nDone");
+    app.ctrl(Key::F);
+    app.type_text("permit");
+    says(&mut app, "1 of 3");
+    let shift = Modifiers::SHIFT;
+    let steps = [
+        (Modifiers::NONE, Key::Enter, "2 of 3"),
+        (Modifiers::NONE, Key::F3, "3 of 3"),
+        (Modifiers::NONE, Key::Enter, "1 of 3"),
+        (shift, Key::Enter, "3 of 3"),
+        (shift, Key::F3, "2 of 3"),
+    ];
+    for (modifiers, key, status) in steps {
+        app.press_with(modifiers, key);
+        says(&mut app, status);
+    }
+    app.press(Key::Escape);
+    assert!(!app.sees("2 of 3"));
+    assert_eq!(app.copy().as_deref(), Some("Permit"));
+    // F3 goes on without the panel, and what is typed goes into the text.
+    app.press(Key::F3);
+    app.wait("the next match", |app| app.app().tab().doc.selection().anchor > 30);
+    assert!(!app.sees("Find"));
+    app.type_text("licence");
+    assert_eq!(app.text(), "The permit is late.\nA Permit, two licenceS.\nDone");
+}
+
+#[test]
+fn the_selected_word_is_filled_in_and_the_count_follows_the_text() {
+    let mut app = note("beta alpha beta");
+    app.press_with(Modifiers::COMMAND | Modifiers::SHIFT, Key::ArrowRight);
+    app.press_with(Modifiers::SHIFT, Key::ArrowLeft);
+    app.ctrl(Key::F);
+    says(&mut app, "1 of 2");
+    assert_eq!(app.harness.get_by_label("Find").value().as_deref(), Some("beta"));
+    // The filled-in text is selected, so typing puts something else in its place.
+    app.type_text("alp");
+    says(&mut app, "1 of 1");
+    app.type_text("x");
+    says(&mut app, "No matches");
+    app.press(Key::Backspace);
+    says(&mut app, "1 of 1");
+    // Text typed at the caret counts at once.
+    let text = app.harness.get_by_label("Text").rect().min;
+    app.click_at(text + egui::vec2(500.0, 16.0), Modifiers::NONE);
+    app.type_text(" alp alp");
+    says(&mut app, "3 matches");
+    app.ctrl(Key::Z);
+    says(&mut app, "1 match");
+}
+
+/// Every case is replaced, which shows exactly what was found.
+#[test]
+fn what_matches() {
+    const CASE: &str = "Match case";
+    const WORDS: &str = "Whole words";
+    const REGEX: &str = "Regular expression";
+    type Case = (
+        &'static [&'static str],
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    let cases: &[Case] = &[
+        // Options, the text, what to find, what to put there, and the result.
+        (&[], "Permit permit PERMITS", "permit", "x", "x x xS"),
+        (&[CASE], "Permit permit PERMITS", "permit", "x", "Permit x PERMITS"),
+        (&[], "É é e", "é", "x", "x x e"),
+        (&[], "a.b axb $1", "a.b", "$1", "$1 axb $1"),
+        (&[], r"C:\new", r"\n", "/n", "C:/new"),
+        (&[], "aaaaa", "aa", "b", "bba"),
+        (&[], "👷 中文 中文", "中文", "👷", "👷 👷 👷"),
+        (
+            &[WORDS],
+            "cat café caf cat_ cats cat",
+            "cat",
+            "x",
+            "x café caf cat_ cats x",
+        ),
+        (&[WORDS], "caf café écaf", "caf", "x", "x café écaf"),
+        (&[WORDS], "été étés l'été", "été", "x", "x étés l'x"),
+        (&[WORDS], "a-draft -draft -drafts", "-draft", "x", "ax x -drafts"),
+        (&[WORDS, CASE], "Cat cat cats", "cat", "x", "Cat x cats"),
+        (&[REGEX], "12 and 345", r"(\d)(\d+)", "$2$1", "21 and 453"),
+        (&[REGEX], "a b", r"(\w)", "$1$1$10$2", "aaa0$2 bbb0$2"),
+        (&[REGEX], "one\ntwo\n\nthree", "^", "> ", "> one\n> two\n> \n> three"),
+        (&[REGEX], "one\ntwo\n\nthree", "$", ";", "one;\ntwo;\n;\nthree;"),
+        (&[REGEX], "axb", "x*", "-", "-a-b-"),
+        (&[REGEX], "a\n\n\nb", r"\n+", "\\n", "a\nb"),
+        (&[REGEX], "a.*b\na b", "a.*b", "x", "x\nx"),
+        (&[REGEX], "a,b", ",", r"\t\\", "a\t\\b"),
+        (&[REGEX, WORDS], "cat cats concat", "cat|dog", "x", "x cats concat"),
+        (&[REGEX, CASE], "Ab ab", "[a-z]+", "x", "Ax x"),
+    ];
+    for &(options, text, find, with, expected) in cases {
+        let mut app = note(text);
+        app.ctrl(Key::H);
+        app.type_text(find);
+        for option in options {
+            app.click(option);
+        }
+        // The keyboard is in the find field again after the clicks. Tab goes to the other one.
+        app.press(Key::Tab);
+        app.type_text(with);
+        app.click("Replace all");
+        app.wait(&format!("{find} in {text}"), |app| {
+            app.labels().iter().any(|label| label.starts_with("Replaced "))
+        });
+        assert_eq!(app.text(), expected, "{find} in {text} with {options:?}");
+        app.ctrl(Key::Z);
+        assert_eq!(app.text(), text, "undo takes back all of it");
+    }
+}
+
+#[test]
+fn a_file_with_both_kinds_of_line_ends_keeps_them() {
+    let mut app = start_with(vec![file("mixed.txt", "one\r\ntwo\nthree\r\n")]);
+    app.ctrl(Key::H);
+    app.type_text("e$");
+    app.click("Regular expression");
+    says(&mut app, "1 of 2");
+    app.press(Key::Tab);
+    app.type_text("E");
+    app.click("Replace all");
+    says(&mut app, "Replaced 2 matches");
+    assert_eq!(app.text(), "onE\r\ntwo\nthreE\r\n");
+}
+
+#[test]
+fn replace_changes_one_match_and_goes_to_the_next() {
+    let mut app = note("red car, red bus, red bike");
+    app.ctrl(Key::H);
+    app.type_text("red");
+    says(&mut app, "1 of 3");
+    app.press(Key::Enter);
+    says(&mut app, "2 of 3");
+    app.press(Key::Tab);
+    app.type_text("reddish");
+    app.press(Key::Enter);
+    says(&mut app, "3 of 3");
+    assert_eq!(app.text(), "red car, reddish bus, red bike");
+    app.click("Replace");
+    says(&mut app, "1 of 3");
+    assert_eq!(app.text(), "red car, reddish bus, reddish bike");
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "red car, reddish bus, red bike");
+}
+
+#[test]
+fn a_wrong_pattern_says_what_is_wrong_and_changes_nothing() {
+    let mut app = note("a (b)");
+    app.ctrl(Key::H);
+    app.type_text("(b");
+    says(&mut app, "1 of 1");
+    app.click("Regular expression");
+    says(&mut app, "Pattern error: unclosed group");
+    app.click("Replace all");
+    app.press(Key::Enter);
+    assert_eq!(app.text(), "a (b)");
+    app.type_text(")");
+    says(&mut app, "1 of 1");
+    // The part that may repeat is far too large, which is told as well.
+    app.ctrl(Key::A);
+    app.type_text(r"(\w{900}){900}");
+    says(&mut app, "Pattern error: it is too large");
+}
+
+/// Two files and a note with the word "permit" in two of them.
+fn three_tabs() -> TestApp {
+    let mut app = start_with(vec![
+        file("notes.md", "# Permit list\n\nNo others"),
+        file("empty.log", "nothing here"),
+    ]);
+    app.ctrl(Key::N);
+    app.paste(&format!("Call\n\tthe permit office about {}permit", "a ".repeat(60)));
+    app
+}
+
+#[test]
+fn all_tabs_are_listed_with_their_lines_and_the_next_match_is_one_key_away() {
+    let mut app = three_tabs();
+    app.ctrl_shift(Key::F);
+    app.type_text("permit");
+    says(&mut app, "3 matches in 2 tabs");
+    let lines = listed(&app);
+    assert_eq!(lines[0], "notes.md, line 1: # Permit list");
+    assert!(lines[1].starts_with("Call, line 2: the permit office"), "{lines:?}");
+    assert!(lines[2].starts_with("Call, line 2: …") && lines[2].ends_with("a permit"));
+    assert!(app.sees("notes.md: 1 match") && app.sees("Call: 2 matches"));
+    app.click("notes.md, line 1: # Permit list");
+    assert!(app.shown().contains("Permit list"));
+    assert_eq!(app.copy().as_deref(), Some("Permit"));
+    app.press(Key::F3);
+    app.press(Key::F3);
+    app.wait("the last match", |app| {
+        let tab = app.app().tab();
+        tab.title() == "Call" && tab.doc.selection().head == tab.doc.len()
+    });
+    app.type_text("licence");
+    assert!(app.text().ends_with("a licence"));
+    says(&mut app, "2 matches in 2 tabs");
+    // From the field, Enter does the same as F3.
+    app.ctrl_shift(Key::F);
+    app.press(Key::Enter);
+    app.wait("the first match", |app| app.shown().contains("Permit list"));
+    app.press(Key::Escape);
+    assert!(listed(&app).is_empty());
+}
+
+#[test]
+fn replace_in_all_tabs_asks_first_and_each_tab_has_its_undo() {
+    let mut app = three_tabs();
+    let before = app.text();
+    app.ctrl_shift(Key::H);
+    app.type_text("permit");
+    app.press(Key::Tab);
+    app.type_text("licence");
+    app.click("Replace all");
+    says(&mut app, "Replace 3 matches in 2 tabs?");
+    app.press(Key::Escape);
+    assert!(!app.sees("Replace 3 matches in 2 tabs?"));
+    assert_eq!(app.text(), before);
+    app.click("Replace all");
+    says(&mut app, "Replace 3 matches in 2 tabs?");
+    app.press(Key::Enter);
+    says(&mut app, "Replaced 3 matches in 2 tabs");
+    assert!(app.text().contains("the licence office"));
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), before);
+    app.click("notes.md (unsaved changes)");
+    assert_eq!(app.text(), "# licence list\n\nNo others");
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "# Permit list\n\nNo others");
+}

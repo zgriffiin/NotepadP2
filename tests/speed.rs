@@ -45,6 +45,47 @@ fn a_large_file_costs_only_what_is_on_screen() {
     }
 }
 
+/// The many matches of a short text are all counted and replaced, but only those near the caret
+/// are marked, and the text and the search field stay as fast as without them.
+#[test]
+fn very_many_matches_do_not_slow_typing_down() {
+    let element = "<Number>BLD-2026</Number><Note>a permit</Note>";
+    let mut app = start_with(vec![file("one-line.xml", element.repeat(40_000))]);
+    let says = |app: &mut common::TestApp, status: &str| app.wait(status, |app| app.sees(status));
+    let cheap = |app: &mut common::TestApp, what: &str| {
+        for _ in 0..3 {
+            app.harness.step();
+            let laid_out = app.app().tab().view.laid_out();
+            assert!(laid_out <= PIECES, "{what}: laid out {laid_out} pieces in one frame");
+        }
+    };
+    app.ctrl(Key::H);
+    app.type_text("e");
+    says(&mut app, "1 of 200,000");
+    assert!(app.sees("Only the nearest 100,000 are marked"));
+    // The last match is far from those that are kept, and so is the first one from there.
+    app.press_with(egui::Modifiers::SHIFT, Key::Enter);
+    says(&mut app, "200,000 of 200,000");
+    app.press(Key::Enter);
+    says(&mut app, "1 of 200,000");
+    app.harness.event(egui::Event::Text("r".into()));
+    cheap(&mut app, "typing in the field");
+    says(&mut app, "1 of 120,000");
+    // A match across the place where the long line is cut into pieces.
+    app.press(Key::Tab);
+    app.type_text("ER");
+    app.click("Replace all");
+    says(&mut app, "Replaced 120,000 matches");
+    let changed = element.replace("er", "ER");
+    assert!(app.text() == changed.repeat(40_000));
+    app.press(Key::Escape);
+    app.harness.event(egui::Event::Text("x".into()));
+    cheap(&mut app, "typing in the text");
+    app.ctrl(Key::Z);
+    app.ctrl(Key::Z);
+    assert!(app.text() == element.repeat(40_000));
+}
+
 /// Times the real file work on this PC. Give the release build a file:
 /// `MEASURE=<file> cargo test --release --test speed -- --ignored --nocapture`
 #[test]
@@ -78,4 +119,46 @@ fn measure() {
             app.harness.step();
         });
     }
+    let find = |app: &mut common::TestApp, text: &str| {
+        app.ctrl(Key::H);
+        app.harness.event(egui::Event::Text(text.into()));
+        app.harness.step();
+        slowest_until(app, &format!("find {text}"), &|app| said(app, " of "));
+    };
+    app.ctrl(Key::Home);
+    find(&mut app, "e");
+    for _ in 0..3 {
+        time("type a character in the text, with matches marked", &mut || {
+            app.app_mut().tab_mut().doc.apply(
+                vec![notepadp2::doc::Edit::new(0..0, "x")],
+                notepadp2::doc::Selection::caret(1),
+                notepadp2::doc::Kind::Typing,
+            );
+            app.harness.step();
+        });
+    }
+    app.press(Key::Tab);
+    app.type_text("ee");
+    app.click("Replace all");
+    slowest_until(&mut app, "replace all", &|app| said(app, "Replaced"));
+    time("undo", &mut || app.app_mut().tab_mut().doc.undo());
+    time("the frame after it", &mut || app.harness.step());
+}
+
+fn said(app: &common::TestApp, part: &str) -> bool {
+    app.labels().iter().any(|label| label.contains(part))
+}
+
+/// Draws frames until `done`, and prints how long that took and how long the slowest frame was.
+fn slowest_until(app: &mut common::TestApp, what: &str, done: &dyn Fn(&common::TestApp) -> bool) {
+    let start = std::time::Instant::now();
+    let mut slowest = std::time::Duration::ZERO;
+    let mut last = true;
+    while last {
+        let frame = std::time::Instant::now();
+        app.harness.step();
+        slowest = slowest.max(frame.elapsed());
+        last = !done(app);
+    }
+    println!("{what}: {:?}, slowest frame {slowest:?}", start.elapsed());
 }

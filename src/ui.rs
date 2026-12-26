@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button};
-use crate::{commands, ui_commands, ui_tabs};
+use crate::{commands, ui_commands, ui_find, ui_tabs};
 use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
 
 /// How long a message that is not a problem stays, in seconds.
@@ -24,6 +24,7 @@ impl eframe::App for App {
         self.open(dropped);
         self.finish_file_work();
         commands::shortcuts(self, ctx);
+        self.find_work(ctx);
         let zoom = ctx.input(|i| i.zoom_delta());
         if zoom != 1.0 {
             self.zoom_by(zoom);
@@ -34,6 +35,7 @@ impl eframe::App for App {
         let p = theme::palette(ui);
         let ctx = ui.ctx().clone();
         ui_tabs::tabs(self, ui, &p);
+        ui_find::panel(self, ui, &p);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface))
             .show(ui, |ui| {
@@ -46,6 +48,7 @@ impl eframe::App for App {
                 tab.view.show(ui, &mut tab.doc, options);
             });
         ui_commands::commands_box(self, &ctx, &p);
+        ui_find::confirm(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
         let title = format!("{} – NotepadP2", self.tab().title());
@@ -57,10 +60,11 @@ impl eframe::App for App {
 fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
+    let above = -20.0 - app.find.height;
     let until = *message.until.get_or_insert(now + MESSAGE_TIME);
     let mut close = !message.is_problem && now >= until;
     egui::Area::new(Id::unique("message"))
-        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, above))
         .show(ctx, |ui| {
             Frame::new()
                 .fill(p.surface)

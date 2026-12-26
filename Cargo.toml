@@ -15,6 +15,8 @@ egui = { version = "0.37", default-features = false }
 egui_system_font_provider = "0.37"
 # The type of eframe's window handle, to limit the window size (src/window_limit.rs).
 raw-window-handle = { version = "=0.6.2", default-features = false }
+# Searching. It cannot hang on a pattern, however it is written (src/search.rs).
+regex = "=1.13.2"
 rfd = { version = "0.18", default-features = false }
 # The text of a document. Without its extra line-break features, only "\n" ends a line, which
 # is what the view and the file code expect.

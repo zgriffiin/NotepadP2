@@ -2,6 +2,7 @@
 //! modules below, each with its list of commands.
 
 pub mod files;
+pub mod find;
 pub mod look;
 pub mod tabs;
 pub mod text;
@@ -12,6 +13,7 @@ use crate::theme;
 use crate::ui_commands::CommandsBox;
 use eframe::egui;
 use files::Files;
+use find::Find;
 use std::path::PathBuf;
 pub use tabs::Tab;
 
@@ -26,6 +28,7 @@ pub struct App {
     pub settings: Settings,
     pub(crate) store: Store,
     pub(crate) files: Files,
+    pub(crate) find: Find,
     pub(crate) commands_box: Option<CommandsBox>,
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
@@ -53,6 +56,7 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             store,
             files: Files::new(&cc.egui_ctx),
+            find: Find::default(),
             commands_box: None,
             message: None,
             closed: Vec::new(),
@@ -102,6 +106,6 @@ impl App {
 
     /// True while something in front of the text has the keyboard.
     pub fn dialog_open(&self) -> bool {
-        self.commands_box.is_some()
+        self.commands_box.is_some() || self.find.confirm.is_some()
     }
 }
