@@ -282,6 +282,11 @@ impl Document {
             }
             self.forget_old_steps();
         }
+        if self.read_only {
+            // What could not be read as text must not come back as text that can be saved.
+            self.undo.clear();
+            self.redo.clear();
+        }
         self.format = format;
         self.saved_state = self.state;
     }
@@ -306,21 +311,26 @@ impl Document {
     }
 
     pub fn undo(&mut self) {
-        if let Some(step) = self.undo.pop() {
+        if let Some(mut step) = self.undo.pop() {
             self.replace(&step.inverse);
             self.selection = step.selection_before;
             self.state = step.state_before;
-            self.format = step.formats.map_or(self.format, |(before, _)| before);
+            if let Some((before, after)) = &mut step.formats {
+                // It may have changed since, without a change of the text.
+                *after = std::mem::replace(&mut self.format, *before);
+            }
             self.redo.push(step);
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(step) = self.redo.pop() {
+        if let Some(mut step) = self.redo.pop() {
             self.replace(&step.edits);
             self.selection = step.selection_after;
             self.state = step.state_after;
-            self.format = step.formats.map_or(self.format, |(_, after)| after);
+            if let Some((before, after)) = &mut step.formats {
+                *before = std::mem::replace(&mut self.format, *after);
+            }
             self.undo.push(step);
         }
     }

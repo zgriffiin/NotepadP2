@@ -2,7 +2,7 @@
 
 use super::App;
 use super::outside::Outside;
-use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
+use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
 use crate::files::Stamp;
 use crate::present::Kind;
@@ -63,8 +63,9 @@ impl Tab {
             let name = path.file_name().unwrap_or(path.as_os_str());
             return name.to_string_lossy().into_owned();
         }
-        let mut lines = self.doc.text().lines().take(50);
-        let line = lines.find_map(|line| {
+        // `lines()` would read a very long line to its end.
+        let text = self.doc.text();
+        let line = (0..text.len_lines().min(50)).map(|i| text.line(i)).find_map(|line| {
             let start: String = line.chars().take(TITLE * 2).collect();
             let start = start.trim_start_matches(|c: char| c.is_whitespace() || "#*->".contains(c));
             let title: String = start.trim_end().chars().take(TITLE).collect();
@@ -85,30 +86,28 @@ pub const COMMANDS: &[Command] = &[
         keys: &[key(CTRL, Key::N)],
         when: ALWAYS,
         run: |app, _| app.new_note(),
-    },
-    Command {
-        name: "Close tab",
-        keys: &[key(CTRL, Key::W)],
-        when: ALWAYS,
-        run: |app, _| app.close_tab(app.tab().id),
+        ..BASE
     },
     Command {
         name: "Reopen closed tab",
         keys: &[key(CTRL_SHIFT, Key::T)],
         when: |app| !app.closed.is_empty(),
         run: |app, _| app.reopen_tab(),
+        ..BASE
     },
     Command {
         name: "Next tab",
         keys: &[key(CTRL, Key::Tab)],
         when: |app| app.tabs.len() > 1,
         run: |app, _| app.active = (app.active + 1) % app.tabs.len(),
+        ..BASE
     },
     Command {
         name: "Previous tab",
         keys: &[key(CTRL_SHIFT, Key::Tab)],
         when: |app| app.tabs.len() > 1,
         run: |app, _| app.active = (app.active + app.tabs.len() - 1) % app.tabs.len(),
+        ..BASE
     },
 ];
 
@@ -125,10 +124,10 @@ impl App {
         self.add_tab(tab);
     }
 
-    /// Adds a tab at the end and shows it.
+    /// Adds a tab at the end, or after the other pinned tabs when it is pinned, and shows it.
     pub fn add_tab(&mut self, tab: Tab) {
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
+        self.active = if tab.pinned { self.pinned() } else { self.tabs.len() };
+        self.tabs.insert(self.active, tab);
     }
 
     pub fn activate(&mut self, id: u64) {

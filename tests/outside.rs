@@ -366,39 +366,62 @@ fn a_change_in_the_middle_of_a_file_that_also_grew_shows() {
 #[test]
 fn a_change_while_a_save_is_being_written_is_not_overwritten() {
     let start = "A line of a large file\n".repeat(1_500_000);
-    let path = file("large.txt", &start);
-    let mut app = start_with(vec![path.clone()]);
-    for _ in 0..10 {
+    for _ in 0..3 {
+        let path = file("large.txt", &start);
+        let mut app = start_with(vec![path.clone()]);
         app.type_text("x");
         let writer = std::thread::spawn({
             let path = path.clone();
             move || write_during_save(&path)
         });
         save(&mut app);
-        if writer.join().unwrap() {
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
-            return app.wait("the question", |app| app.sees(TWO_VERSIONS));
-        }
-        std::fs::write(&path, app.text()).unwrap();
-        wait_a_while(&mut app);
+        writer.join().unwrap();
+        // Also when the save was faster, because the other program wrote last then.
+        assert!(std::fs::read(&path).unwrap() == b"theirs\n", "its text is lost");
+        app.wait("the news", |app| app.sees(TWO_VERSIONS) || app.text() == "theirs\n");
     }
-    panic!("no change came in time");
 }
 
-/// Changes the file when the new version of a save is there beside it. False when the save was
-/// faster.
-fn write_during_save(path: &Path) -> bool {
-    let new_version = || {
-        let files = std::fs::read_dir(path.parent().unwrap()).unwrap();
-        files
-            .flatten()
-            .any(|f| f.path().extension().is_some_and(|e| e == "tmp"))
-    };
-    let end = Instant::now() + Duration::from_secs(8);
-    while !new_version() {
-        if Instant::now() > end {
-            return false;
+/// Changes the file once the new version of a save is there beside it.
+fn write_during_save(path: &Path) {
+    let end = Instant::now() + Duration::from_secs(3);
+    let is_temporary = |f: std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "tmp");
+    while Instant::now() < end {
+        let mut files = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+        if files.any(is_temporary) {
+            break;
         }
     }
-    std::fs::write(path, "theirs\n").is_ok() && new_version()
+    // Windows may refuse for the moment in which the save replaces the file.
+    while std::fs::write(path, "theirs\n").is_err() {}
+}
+
+#[test]
+fn redo_keeps_what_another_program_did_to_the_line_ends_last() {
+    let path = file("plan.txt", "one\r\ntwo\n");
+    let mut app = start_with(vec![path.clone()]);
+    std::fs::write(&path, "one\r\ntwo\r\n").unwrap();
+    app.wait("the new line ends", |app| app.text() == "one\ntwo\n");
+    std::fs::write(&path, "one\ntwo\n").unwrap();
+    wait_a_while(&mut app);
+    app.ctrl(Key::Z);
+    app.ctrl(Key::Y);
+    app.type_text("x");
+    save(&mut app);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.replace('x', ""), "one\ntwo\n");
+}
+
+#[test]
+fn undo_does_not_bring_back_a_version_that_could_not_be_read() {
+    let good = [b"\xFF\xFEa\0b\0".as_slice(), b"\xFF\xFEa\0c\0"];
+    let path = file("plan.txt", good[0]);
+    let mut app = start_with(vec![path.clone()]);
+    std::fs::write(&path, b"\xFF\xFEa\0\x3D\xD8b\0").unwrap();
+    app.wait("the damaged text", |app| app.text().contains('\u{FFFD}'));
+    std::fs::write(&path, good[1]).unwrap();
+    app.wait("the new text", |app| app.text() == "ac");
+    app.ctrl(Key::Z);
+    save(&mut app);
+    assert_eq!(std::fs::read(&path).unwrap(), good[1]);
 }

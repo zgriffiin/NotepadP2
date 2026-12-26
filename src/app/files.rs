@@ -2,7 +2,7 @@
 //! at the start of a frame.
 
 use super::{App, Tab};
-use crate::commands::{ALWAYS, CTRL, CTRL_SHIFT, Command, key};
+use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::diff;
 use crate::doc::{Document, Edit};
 use crate::encoding::{Encoding, Format};
@@ -125,20 +125,20 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "Open file…",
         keys: &[key(CTRL, Key::O)],
-        when: ALWAYS,
         run: |app, _| app.ask_open(),
+        ..BASE
     },
     Command {
         name: "Save",
         keys: &[key(CTRL, Key::S)],
-        when: ALWAYS,
         run: |app, _| app.save(false),
+        ..BASE
     },
     Command {
         name: "Save as…",
         keys: &[key(CTRL_SHIFT, Key::S)],
-        when: ALWAYS,
         run: |app, _| app.save(true),
+        ..BASE
     },
 ];
 
@@ -176,7 +176,8 @@ impl App {
                 for path in new {
                     let result = files::open(&path).map(Box::new).map_err(|why| NotOpened {
                         why,
-                        gone: matches!(Stamp::read(&path), Ok(None)),
+                        // Without its folder, the drive may only be away.
+                        gone: matches!(Stamp::read(&path), Ok(None)) && path.parent().is_some_and(Path::exists),
                     });
                     reply.send(Done::Opened(path, result));
                 }
@@ -281,7 +282,11 @@ impl App {
         let Saved { tab: id, path, .. } = saved;
         let next = self.files.saving.remove(&id).unwrap_or(Next::Nothing);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return self.saved_after_close(&path, saved.result.is_ok());
+            return match (next, saved.result) {
+                (Next::Nothing, Ok(_)) => {}
+                (Next::To(path), _) => self.closed_before_save(&path),
+                _ => self.closed_before_save(&path),
+            };
         };
         match saved.result {
             Ok(loaded) => {
@@ -296,6 +301,7 @@ impl App {
                     self.save_tab(id, path, false);
                 }
             }
+            Err(NotSaved::Failed(why)) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
             Err(_) if matches!(next, Next::To(..)) => {}
             Err(NotSaved::Changed) => {
                 if tab.doc.is_modified() {
@@ -305,33 +311,32 @@ impl App {
                 self.look_at(id);
             }
             Err(NotSaved::NoSuchCharacter(char)) => self.ask_for_utf8(id, path, saved.chosen, char),
-            Err(NotSaved::Failed(why)) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
         }
         if let Next::To(path) = next {
             self.save_tab(id, path, true);
         }
     }
 
-    /// A save ended after its tab was closed.
-    fn saved_after_close(&mut self, path: &Path, saved: bool) {
-        if !saved {
-            let text = format!(
-                "{} wasn't saved. Its tab was closed: press Ctrl+Shift+T to reopen it, then save it again.",
-                path.display()
-            );
-            self.tell(text, true);
-        }
+    /// The tab was closed while its save ran, and not all of it was saved.
+    fn closed_before_save(&mut self, path: &Path) {
+        let text = format!(
+            "{} wasn't saved, and its tab was closed. Use “Reopen closed tab” (Ctrl+Shift+T), then save it again.",
+            path.display()
+        );
+        self.tell(text, true);
     }
 
     /// The text has a character that the encoding of the file does not have.
     fn ask_for_utf8(&mut self, id: u64, path: PathBuf, chosen: bool, char: char) {
         // A character that does not show is named by its number.
-        let char =
-            if char.is_control() || char.is_whitespace() || "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}".contains(char) {
-                format!("U+{:04X}", u32::from(char))
-            } else {
-                format!("“{char}”")
-            };
+        let char = if char.is_control()
+            || char.is_whitespace()
+            || matches!(char, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+        {
+            format!("U+{:04X}", u32::from(char))
+        } else {
+            format!("“{char}”")
+        };
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
         self.ask(Question {
             title: format!("Save {name} as UTF-8?"),

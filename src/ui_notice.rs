@@ -6,9 +6,9 @@ use crate::app::outside::Differs;
 use crate::commands::Command;
 use crate::encoding::Problem;
 use crate::theme::Palette;
-use crate::widgets::{Kind, button};
+use crate::widgets::{Kind, button, says_itself};
 use crate::{app, commands};
-use eframe::egui::{self, Frame, Label, Margin, RichText, Ui};
+use eframe::egui::{Frame, Label, Margin, RichText, Ui};
 
 pub fn notice(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some((text, choices)) = message(app) else { return };
@@ -20,9 +20,7 @@ pub fn notice(app: &mut App, ui: &mut Ui, p: &Palette) {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 let label = ui.add(Label::new(RichText::new(text).color(p.text)).wrap());
-                // A screen reader says it without going there.
-                ui.ctx()
-                    .accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                says_itself(&label);
                 for (label, command) in choices {
                     if button(ui, label, Kind::Secondary).clicked() {
                         chosen = Some(command);

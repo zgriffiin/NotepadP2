@@ -4,7 +4,7 @@
 
 use super::files::{Done, Reply};
 use super::{App, Tab};
-use crate::commands::Command;
+use crate::commands::{BASE, Command};
 use crate::doc::Edit;
 use crate::files::{self, Base, Loaded, News, Stamp};
 use eframe::egui;
@@ -43,15 +43,15 @@ pub enum Differs {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "Load the new version",
-        keys: &[],
         when: |app| matches!(&app.tab().outside.news, Some(Differs::Changed(new)) if new.base.problem.is_none()),
         run: |app, _| app.load_new_version(app.tab().id),
+        ..BASE
     },
     Command {
         name: "Keep my version",
-        keys: &[],
         when: |app| matches!(app.tab().outside.news, Some(Differs::Changed(_))),
         run: |app, _| app.keep_my_version(),
+        ..BASE
     },
 ];
 
@@ -158,6 +158,9 @@ impl App {
                 } else if in_tab && tab.doc.state() == state {
                     tab.doc.mark_saved(state);
                     tab.adopt(*loaded);
+                } else if tab.doc.state() != state && tab.doc.text().len_bytes() == loaded.base.text.len_bytes() {
+                    // It may be what was typed since the look began.
+                    self.look_at(id);
                 } else {
                     tab.outside.news = Some(Differs::Changed(loaded));
                 }

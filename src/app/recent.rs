@@ -1,7 +1,7 @@
 //! The files that were open lately, in the commands box.
 
 use super::App;
-use crate::commands::Entry;
+use crate::commands::Extra;
 use crate::fsutil::same_path;
 use std::path::{Path, PathBuf};
 
@@ -27,8 +27,8 @@ impl App {
     }
 }
 
-/// An entry for each recent file that is not open now, the latest first.
-pub fn entries(app: &App) -> Vec<Entry> {
+/// One for each recent file that is not open now, the latest first.
+pub fn extras(app: &App) -> Vec<Extra> {
     let is_open = |path: &Path| {
         let paths = app.tabs.iter().filter_map(|t| t.path.as_deref());
         paths.into_iter().any(|p| same_path(p, path))
@@ -38,7 +38,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
         .filter(|path| !is_open(path))
         .map(|path| {
             let path = path.clone();
-            Entry {
+            Extra {
                 name: format!(
                     "Open recent: {}",
                     path.file_name().unwrap_or_default().to_string_lossy()
