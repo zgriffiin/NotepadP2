@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{folder, start, start_in};
+use common::{TestApp, file, folder, start, start_in, start_with, start_with_many_tabs};
 use egui::Key;
 use egui_kittest::kittest::Queryable;
 
@@ -45,7 +45,7 @@ fn the_tabs_move_to_the_top_and_stay_there() {
     let place = |app: &common::TestApp| app.harness.get_by_label("New note (Ctrl+N)").rect().min;
     let mut app = start_in(Some(data.clone()), Vec::new());
     assert!(place(&app).x > 800.0, "the bar starts on the right");
-    app.command("Move tabs to the top");
+    app.command("Show tabs at the top");
     let text = app.harness.get_by_label("Text").rect();
     assert!(
         text.top() > 30.0 && text.width() > 1000.0,
@@ -54,4 +54,63 @@ fn the_tabs_move_to_the_top_and_stay_there() {
     drop(app);
     let app = start_in(Some(data), Vec::new());
     assert!(app.harness.get_by_label("Text").rect().width() > 1000.0);
+}
+
+#[test]
+fn closing_several_files_with_unsaved_changes_asks_for_each() {
+    let open = || {
+        let paths = ["a.txt", "b.txt", "c.txt", "clean.txt"].map(|name| file(name, "old"));
+        let mut app = start_with(paths.to_vec());
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            app.click(name);
+            app.type_text("!");
+        }
+        app.ctrl(Key::N);
+        app.type_text("Note");
+        app.command("Close other tabs");
+        assert_eq!(app.tabs(), ["a.txt", "b.txt", "c.txt", "Note"], "nothing to ask");
+        (app, paths)
+    };
+    // The answers for c.txt, b.txt and a.txt, the tabs after that, and the files.
+    let cases: [(&[&str], &[&str], [&str; 3]); 3] = [
+        (&["Don't save", "Save", "Save"], &["Note"], ["!old", "!old", "old"]),
+        (
+            &["Save", "Don't save", "Cancel"],
+            &["a.txt", "Note"],
+            ["old", "old", "!old"],
+        ),
+        (&["Cancel"], &["a.txt", "b.txt", "c.txt", "Note"], ["old", "old", "old"]),
+    ];
+    for (answers, tabs, content) in cases {
+        let (mut app, paths) = open();
+        for (answer, name) in answers.iter().zip(["c.txt", "b.txt", "a.txt"]) {
+            assert!(app.sees(&format!("Save changes to {name}?")), "{answers:?}");
+            assert_eq!(app.app().tab().title(), name, "the file is in view behind the question");
+            app.click(answer);
+        }
+        app.wait("the saves", |app| !app.app().is_busy());
+        assert!(!app.sees("Don't save"), "Cancel also ends the questions after it");
+        assert_eq!(app.tabs(), tabs, "{answers:?}");
+        for (path, content) in paths.iter().zip(content) {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), content, "{answers:?}");
+        }
+    }
+}
+
+#[test]
+fn pinned_tabs_and_their_order_come_back() {
+    let data = folder();
+    let mut app = start_with_many_tabs(Some(data.clone()));
+    app.ctrl_shift(Key::PageDown);
+    app.command("Pin tab");
+    app.ctrl_shift(Key::PageUp);
+    let state = |app: &TestApp| {
+        let tabs = app.app().tabs.iter();
+        let tabs: Vec<_> = tabs.map(|t| (t.id, t.title(), t.pinned)).collect();
+        (tabs, app.app().active, app.shown())
+    };
+    let before = state(&app);
+    assert_eq!(app.app().pinned(), 4);
+    drop(app);
+    assert_eq!(state(&start_in(Some(data), Vec::new())), before);
 }

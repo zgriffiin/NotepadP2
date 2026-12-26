@@ -4,7 +4,7 @@ use super::files::Done;
 use super::outside::Outside;
 use super::saved::Origin;
 use super::{App, Message, Tab};
-use crate::commands::Command;
+use crate::commands::{BASE, Command};
 use crate::doc::Document;
 use crate::doc::{Edit, Selection};
 use crate::files::Opened;
@@ -18,9 +18,9 @@ const NAMES: usize = 3;
 
 pub const COMMANDS: &[Command] = &[Command {
     name: "Import tabs from Notepad++",
-    keys: &[],
     when: |app| app.notepad.is_some(),
     run: |app, _| app.import(),
+    ..BASE
 }];
 
 impl App {

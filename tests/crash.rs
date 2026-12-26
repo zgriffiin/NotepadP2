@@ -19,6 +19,10 @@ fn type_until_ended(data: &Path) {
         app.type_text("A note beside it");
         app.ctrl(Key::N);
     }
+    // The run before may have ended between a number and its line end.
+    if !app.text().is_empty() && !app.text().ends_with('\n') {
+        app.press(Key::Enter);
+    }
     let first = app.text().lines().count();
     for number in first.. {
         app.type_text(&number.to_string());

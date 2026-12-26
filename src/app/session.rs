@@ -102,7 +102,8 @@ impl App {
             let text = self.text_reader(&record).map(|read| read());
             restored.extend(self.restore(record, text).map(|tab| (place, tab)));
         }
-        restored.sort_by_key(|(place, _)| *place);
+        // Pinned tabs come first, also those of another window that ended.
+        restored.sort_by_key(|(place, tab)| (!tab.pinned, *place));
         if found.is_damaged {
             let text = "The list of open tabs was damaged. All notes and unsaved changes are restored. If a file is \
                         missing from the tabs, open it again.";

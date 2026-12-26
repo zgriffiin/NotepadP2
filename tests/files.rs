@@ -311,7 +311,7 @@ fn a_save_that_fails_after_its_tab_was_closed_is_reported() {
     app.ctrl(Key::W);
     app.wait("the problem", |app| app.sees("Dismiss"));
     protect(&path, false);
-    let told = |l: &String| l.contains("plan.txt wasn't saved") && l.contains("Ctrl+Shift+T");
+    let told = |l: &String| l.contains("plan.txt wasn't saved") && l.contains("Reopen closed tab");
     assert!(app.labels().iter().any(told));
 }
 
@@ -342,4 +342,31 @@ fn a_file_that_another_program_locks_stays_a_recent_file() {
     app.press(Key::Enter);
     app.wait("the file", |app| !app.app().is_busy());
     assert_eq!(app.shown(), "select 1");
+}
+
+#[test]
+fn a_save_that_still_waits_when_its_tab_is_closed_is_reported() {
+    thread_local!(static CHOSEN: std::cell::RefCell<PathBuf> = std::cell::RefCell::default());
+    let (path, other) = (file("plan.txt", "one"), folder().join("copy.txt"));
+    CHOSEN.set(other);
+    let mut app = start_with(vec![path]);
+    app.app_mut().set_dialogs(Dialogs {
+        open: Vec::new,
+        save: |_| Some(CHOSEN.with_borrow(PathBuf::clone)),
+    });
+    app.app_mut().save(false);
+    app.app_mut().save(true);
+    let id = app.app().tab().id;
+    app.app_mut().close_tab(id);
+    app.wait("the problem", |app| app.sees("Dismiss"));
+    assert!(app.labels().iter().any(|l| l.contains("copy.txt wasn't saved")));
+}
+
+#[test]
+fn files_opened_together_have_their_tabs_in_the_order_given() {
+    let large = "A line of a large file\n".repeat(200_000);
+    let names = ["large.txt", "b.txt", "a.txt", "c.txt"];
+    let paths = names.map(|name| file(name, if name == "large.txt" { &large } else { name }));
+    let app = start_with(paths.to_vec());
+    assert_eq!(app.tabs(), names);
 }

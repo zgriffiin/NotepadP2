@@ -31,7 +31,7 @@ fn all_tabs_come_back_as_they_were() {
     app.type_text("My ");
     note(&mut app, "Council follow-up 👷\n");
     app.app_mut().tab_mut().set_kind(Kind::Markdown);
-    app.app_mut().tab_mut().pinned = true;
+    app.command("Pin tab");
     app.ctrl(Key::N);
     note(&mut app, "Budget\n\nabc");
     app.press(Key::ArrowLeft);

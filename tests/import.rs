@@ -106,6 +106,19 @@ fn the_tabs_of_notepad_plus_plus_come_over_once() {
 }
 
 #[test]
+fn the_offer_fits_a_narrow_window() {
+    let notepad = notepad_folder();
+    write_session(&notepad, &[entry(&notepad, "new 1", Some("Text"), "")], 0);
+    let mut app = start_beside(folder(), notepad);
+    app.harness.set_size(egui::vec2(480.0, 320.0));
+    app.settle();
+    let offer = app.labels().into_iter().find(|l| l.starts_with("Import 1 open tab"));
+    let (text, first, second) = (app.rect(&offer.unwrap()), app.rect("Import tabs"), app.rect("Not now"));
+    assert!(text.left() > 0.0 && text.right() <= first.left());
+    assert!(first.right() <= second.left() && second.right() < 480.0);
+}
+
+#[test]
 fn a_second_import_brings_nothing_twice() {
     let notepad = notepad_folder();
     let path = file("plan.md", "text");

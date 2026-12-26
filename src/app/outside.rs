@@ -4,7 +4,7 @@
 
 use super::files::{Done, Reply};
 use super::{App, Tab};
-use crate::commands::Command;
+use crate::commands::{BASE, Command};
 use crate::doc::Edit;
 use crate::files::{self, Base, Loaded, News, Stamp};
 use eframe::egui;
@@ -43,15 +43,15 @@ pub enum Differs {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "Load the new version",
-        keys: &[],
         when: |app| matches!(&app.tab().outside.news, Some(Differs::Changed(new)) if new.base.problem.is_none()),
         run: |app, _| app.load_new_version(app.tab().id),
+        ..BASE
     },
     Command {
         name: "Keep my version",
-        keys: &[],
         when: |app| matches!(app.tab().outside.news, Some(Differs::Changed(_))),
         run: |app, _| app.keep_my_version(),
+        ..BASE
     },
 ];
 
@@ -159,6 +159,9 @@ impl App {
                 } else if in_tab && tab.doc.state() == state {
                     tab.doc.mark_saved(state);
                     tab.adopt(*loaded);
+                } else if tab.doc.state() != state && tab.doc.text().len_bytes() == loaded.base.text.len_bytes() {
+                    // It may be what was typed since the look began.
+                    self.look_at(id);
                 } else {
                     tab.outside.news = Some(Differs::Changed(loaded));
                 }
@@ -180,15 +183,11 @@ impl App {
     pub(super) fn replace_version(&mut self, id: u64, state: u64, loaded: Loaded, edits: Vec<Edit>) {
         // After typing in the meantime the edits do not fit, and the question is still there.
         let tab = self.tabs.iter_mut().find(|t| t.id == id && t.doc.state() == state);
-        let Some(tab) = tab else { return };
-        let Some(Differs::Changed(new)) = &tab.outside.news else {
-            return;
-        };
-        if new.stamp == loaded.stamp {
-            return tab.follow(edits, loaded);
+        if let Some(tab) = tab.filter(|t| matches!(t.outside.news, Some(Differs::Changed(_)))) {
+            // When an even newer version came meanwhile, the next look brings the tab from this
+            // one to that.
+            tab.follow(edits, loaded);
         }
-        // An even newer version came since the user chose to load it.
-        self.load_new_version(id);
     }
 
     fn keep_my_version(&mut self) {

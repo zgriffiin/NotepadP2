@@ -38,7 +38,10 @@ pub fn put(path: &Path, temp: &Path, expected: impl Fn(&Metadata) -> bool) -> io
     let backup = temp.with_extension("old");
     let Err(error) = replace(path, temp, &backup) else {
         // There is no backup when nothing was replaced.
-        if std::fs::metadata(&backup).is_ok_and(|old| !expected(&old)) {
+        let Ok(old) = std::fs::metadata(&backup) else {
+            return Ok(true);
+        };
+        if !expected(&old) {
             std::fs::rename(&backup, path).map_err(|error| {
                 let message = format!("{error} The version of another program is in {}", backup.display());
                 io::Error::new(error.kind(), message)
