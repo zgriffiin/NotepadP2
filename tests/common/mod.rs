@@ -1,0 +1,219 @@
+//! Helpers for the end-to-end tests. They run the whole app without a window, press keys and
+//! click as a user does, and read what is on screen through the accessibility tree.
+#![allow(dead_code)] // Each test file uses some of them.
+
+use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use notepadp2::app::App;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// The size of the window in the tests.
+pub const SIZE: Vec2 = Vec2::new(1100.0, 720.0);
+
+/// A folder that is deleted when the test ends. Each test runs on a thread of its own.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+thread_local! {
+    static FOLDERS: RefCell<Vec<Cleanup>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new, empty folder for one test.
+pub fn folder() -> PathBuf {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let name = format!(
+        "notepadp2-test-{}-{}",
+        std::process::id(),
+        MADE.fetch_add(1, Ordering::Relaxed)
+    );
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    FOLDERS.with(|folders| folders.borrow_mut().push(Cleanup(folder.clone())));
+    folder
+}
+
+/// Writes a file in a new folder and returns its path.
+pub fn file(name: &str, content: impl AsRef<[u8]>) -> PathBuf {
+    let path = folder().join(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+/// The app with one empty note, which keeps nothing.
+pub fn start() -> TestApp {
+    start_in(None, Vec::new())
+}
+
+/// The app with `files` open, once they are.
+pub fn start_with(files: Vec<PathBuf>) -> TestApp {
+    start_in(None, files)
+}
+
+/// The app with its data in `data`. Drop it, and start another with the same folder, to test
+/// what it keeps.
+pub fn start_in(data: Option<PathBuf>, files: Vec<PathBuf>) -> TestApp {
+    let harness = Harness::builder()
+        .with_size(SIZE)
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| App::new(cc, files, data));
+    let mut app = TestApp { harness };
+    app.wait("the files to open", |app| !app.app().is_busy());
+    app
+}
+
+pub struct TestApp {
+    pub harness: Harness<'static, App>,
+}
+
+impl TestApp {
+    pub fn app(&self) -> &App {
+        self.harness.state()
+    }
+
+    pub fn app_mut(&mut self) -> &mut App {
+        self.harness.state_mut()
+    }
+
+    /// Draws a few frames, so what was asked for is done.
+    pub fn settle(&mut self) {
+        self.harness.run_steps(3);
+    }
+
+    /// Draws frames until `done`; fails after ten seconds.
+    pub fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}; on screen: {:?}",
+                self.labels()
+            );
+            self.harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.settle();
+    }
+
+    /// The whole text of the tab in view, as it would be saved.
+    pub fn text(&self) -> String {
+        self.app().tab().doc.text().to_string()
+    }
+
+    /// The text that is on screen, as a screen reader gets it.
+    pub fn shown(&self) -> String {
+        self.harness.get_by_label("Text").value().unwrap_or_default()
+    }
+
+    /// The titles of the tabs, in order.
+    pub fn tabs(&self) -> Vec<String> {
+        self.app().tabs.iter().map(|t| t.title()).collect()
+    }
+
+    /// The names of the buttons and fields on screen, and the texts beside them.
+    pub fn labels(&self) -> Vec<String> {
+        let nodes = self.harness.root().children_recursive();
+        nodes.filter_map(|n| n.accesskit_node().label().or(n.value())).collect()
+    }
+
+    pub fn sees(&self, label: &str) -> bool {
+        self.harness.query_all_by_label(label).next().is_some()
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.harness.event(Event::Text(text.into()));
+        self.settle();
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        self.harness.event(Event::Paste(text.into()));
+        self.settle();
+    }
+
+    pub fn press(&mut self, key: Key) {
+        self.press_with(Modifiers::NONE, key);
+    }
+
+    pub fn press_with(&mut self, modifiers: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    pub fn ctrl(&mut self, key: Key) {
+        self.press_with(Modifiers::COMMAND, key);
+    }
+
+    pub fn ctrl_shift(&mut self, key: Key) {
+        self.press_with(Modifiers::COMMAND | Modifiers::SHIFT, key);
+    }
+
+    /// Clicks what has this label.
+    pub fn click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click();
+        self.settle();
+    }
+
+    /// Runs a command from the commands box, as a user does who types its name.
+    pub fn command(&mut self, name: &str) {
+        self.ctrl_shift(Key::P);
+        self.type_text(name);
+        self.click(name);
+    }
+
+    pub fn click_at(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.harness.hover_at(pos);
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            let event = Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            self.harness.event_modifiers(event, modifiers);
+            self.harness.step();
+        }
+    }
+
+    /// Presses on `from`, moves in steps to `to`, and releases there.
+    pub fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.harness.hover_at(from);
+        self.harness.step();
+        self.harness.drag_at(from);
+        self.harness.step();
+        for i in 1..=10 {
+            self.harness.hover_at(from + (to - from) * (i as f32 / 10.0));
+            self.harness.step();
+        }
+        self.harness.drop_at(to);
+        self.settle();
+    }
+
+    /// Presses Ctrl+C, as the window reports it, and returns what was copied.
+    pub fn copy(&mut self) -> Option<String> {
+        self.harness.event(Event::Copy);
+        self.harness.step();
+        let commands = &self.harness.output().platform_output.commands;
+        commands.iter().find_map(|c| match c {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    /// Saves a picture of the window to `target/pictures`, to look at while working on the UI:
+    /// `cargo test --test <file> -- --ignored`. Not for automatic comparison.
+    pub fn picture(&mut self, name: &str) {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/pictures");
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = self.harness.render().expect("a picture of the window");
+        picture.save(folder.join(format!("{name}.png"))).unwrap();
+    }
+}

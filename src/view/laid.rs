@@ -1,0 +1,188 @@
+//! One piece of text, laid out: where its characters are on screen.
+
+use crate::present::{Backdrop, Look, Presenter, Side, Source, SourceMap};
+use eframe::egui::text::{CCursor, CharIndex};
+use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use std::ops::Range;
+use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
+
+pub struct Laid {
+    parts: Vec<LaidPart>,
+    pub height: f32,
+    pub width: f32,
+    pub backdrop: Option<Backdrop>,
+    above: f32,
+}
+
+struct LaidPart {
+    galley: Arc<Galley>,
+    map: SourceMap,
+    left: f32,
+    /// How many characters are shown.
+    len: usize,
+}
+
+/// A place between two shown characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Spot {
+    part: usize,
+    shown: usize,
+}
+
+impl Laid {
+    pub fn new(ui: &Ui, presenter: &mut dyn Presenter, source: &Source<'_>, look: &Look) -> Self {
+        let shown = presenter.show(source, look);
+        let parts: Vec<LaidPart> = shown
+            .parts
+            .into_iter()
+            .map(|part| LaidPart {
+                len: part.job.text.chars().count(),
+                galley: ui.painter().layout_job(part.job),
+                map: part.map,
+                left: part.left,
+            })
+            .collect();
+        let tallest = parts.iter().map(|p| p.galley.size().y).fold(0.0, f32::max);
+        let width = parts.iter().map(|p| p.left + p.galley.size().x).fold(0.0, f32::max);
+        Self {
+            height: shown.above + tallest + shown.below,
+            width,
+            above: shown.above,
+            backdrop: shown.backdrop,
+            parts,
+        }
+    }
+
+    /// The shown text, with a tab between parts.
+    pub fn text(&self) -> String {
+        let texts: Vec<&str> = self.parts.iter().map(|p| p.galley.text()).collect();
+        texts.join("\t")
+    }
+
+    pub fn paint(&self, painter: &Painter, origin: Pos2) {
+        for part in &self.parts {
+            let at = origin + vec2(part.left, self.above);
+            painter.galley(at, part.galley.clone(), Color32::PLACEHOLDER);
+        }
+    }
+
+    /// The caret for the source position `at`, relative to the piece.
+    pub fn caret(&self, at: usize) -> Rect {
+        let spot = self.spot(at);
+        let Some(part) = self.parts.get(spot.part) else {
+            return Rect::from_min_size(Pos2::ZERO, vec2(0.0, self.height));
+        };
+        let cursor = CCursor {
+            index: CharIndex(spot.shown),
+            prefer_next_row: true,
+        };
+        part.galley
+            .pos_from_cursor(cursor)
+            .translate(vec2(part.left, self.above))
+    }
+
+    /// The source position nearest to `pos`, which is relative to the piece.
+    pub fn hit(&self, pos: Pos2) -> usize {
+        let part = self.parts.iter().rev().find(|p| p.left <= pos.x).or(self.parts.first());
+        let Some(part) = part else { return 0 };
+        // Above and below the text count as its first and last row.
+        let mut inside: Vec2 = pos - pos2(part.left, self.above);
+        inside.y = inside.y.min(part.galley.size().y - 1.0).max(1.0);
+        let cursor = part.galley.cursor_from_pos(inside);
+        let mut shown = cursor.index.0.min(part.len);
+        // The end of a wrapped row is also the start of the next one, where the caret would
+        // show. The place before the last character keeps it on the row that was asked for.
+        let row = part.galley.layout_from_cursor(cursor).row;
+        if !cursor.prefer_next_row && row + 1 < part.galley.rows.len() {
+            shown = shown.saturating_sub(1);
+        }
+        let at_end = shown == part.len;
+        part.map
+            .to_source(shown, if at_end { Side::Before } else { Side::After })
+    }
+
+    /// The source position after the shown character that follows `at`; `None` at the end.
+    pub fn next(&self, at: usize) -> Option<usize> {
+        let spot = self.spot(at);
+        let part = self.parts.get(spot.part)?;
+        let text = part.galley.text();
+        let from = byte_of(text, spot.shown);
+        match text[from..].graphemes(true).next() {
+            Some(next) => {
+                let shown = spot.shown + next.chars().count();
+                Some(part.map.to_source(shown, Side::Before))
+            }
+            None => {
+                let next = self.parts.get(spot.part + 1)?;
+                Some(next.map.to_source(0, Side::After))
+            }
+        }
+    }
+
+    /// The source position before the shown character that comes before `at`; `None` at the start.
+    pub fn prev(&self, at: usize) -> Option<usize> {
+        let spot = self.spot(at);
+        let part = self.parts.get(spot.part)?;
+        let text = part.galley.text();
+        match text[..byte_of(text, spot.shown)].graphemes(true).next_back() {
+            Some(before) => {
+                let shown = spot.shown - before.chars().count();
+                Some(part.map.to_source(shown, Side::After))
+            }
+            None => {
+                let before = &self.parts[spot.part.checked_sub(1)?];
+                Some(before.map.to_source(before.len, Side::Before))
+            }
+        }
+    }
+
+    /// The source position after the last shown character.
+    pub fn end(&self) -> usize {
+        self.parts.last().map_or(0, |p| p.map.to_source(p.len, Side::Before))
+    }
+
+    /// Where the texts start and end, without the space above and below them.
+    pub fn text_rows(&self) -> std::ops::RangeInclusive<f32> {
+        let tallest = self.parts.iter().map(|p| p.galley.size().y).fold(0.0, f32::max);
+        self.above..=self.above + tallest
+    }
+
+    /// The rectangles around the source characters `range`, relative to the piece.
+    pub fn rects(&self, range: &Range<usize>) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        for part in &self.parts {
+            let (from, to) = (part.map.to_shown(range.start), part.map.to_shown(range.end));
+            let mut row_start = 0;
+            for row in &part.galley.rows {
+                let row_len = row.char_count_excluding_newline().0;
+                let (a, b) = (from.max(row_start), to.min(row_start + row_len));
+                if a < b {
+                    let x = |char: usize| part.left + row.pos.x + row.x_offset(CharIndex(char - row_start));
+                    rects.push(Rect::from_min_max(
+                        pos2(x(a), self.above + row.min_y()),
+                        pos2(x(b), self.above + row.max_y()),
+                    ));
+                }
+                row_start += row.char_count_including_newline().0;
+            }
+        }
+        rects
+    }
+
+    /// The part that shows the source position `at`, and where in it.
+    fn spot(&self, at: usize) -> Spot {
+        let holds = |p: &LaidPart| at <= p.map.to_source(p.len, Side::Before);
+        let part = self
+            .parts
+            .iter()
+            .position(holds)
+            .unwrap_or(self.parts.len().saturating_sub(1));
+        let shown = self.parts.get(part).map_or(0, |p| p.map.to_shown(at).min(p.len));
+        Spot { part, shown }
+    }
+}
+
+fn byte_of(text: &str, char: usize) -> usize {
+    text.char_indices().nth(char).map_or(text.len(), |(byte, _)| byte)
+}

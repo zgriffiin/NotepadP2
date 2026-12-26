@@ -1,0 +1,340 @@
+//! The text area: shows a document and edits it. Only the pieces of text in view are laid out,
+//! so the size of the document does not matter for how fast it scrolls and types.
+
+mod index;
+mod input;
+mod laid;
+mod motion;
+mod paint;
+mod scroll;
+
+use crate::doc::Document;
+use crate::present::{Look, Presenter, Source};
+use crate::theme::{self, Palette};
+use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
+use index::{At, Estimate, Index};
+use laid::Laid;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// The name of the text area for screen readers and tests.
+pub const LABEL: &str = "Text";
+/// How many pieces stay laid out while they are out of view.
+const LAID_KEPT: usize = 600;
+/// Space between the text and what is beside it.
+const MARGIN: f32 = 12.0;
+/// Space above the first line.
+const TOP: f32 = 8.0;
+
+/// What a marked range of text is, which decides its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Match,
+    CurrentMatch,
+    Problem,
+}
+
+/// How the text area is to show its text.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Options {
+    /// The text size in points, with the zoom applied.
+    pub size: f32,
+    pub wrap: bool,
+    /// True while something else, such as a dialog, has the keyboard.
+    pub blocked: bool,
+}
+
+/// The place at the top of the view: a piece, by the position of its first character, and how
+/// far the view starts below the top of it. It stays right when heights turn out different.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Anchor {
+    pub start: usize,
+    pub below: f32,
+}
+
+/// A piece in view. `y` is from the top of the view.
+#[derive(Clone)]
+struct Placed {
+    at: At,
+    y: f32,
+    laid: Arc<Laid>,
+}
+
+pub struct View {
+    index: Index,
+    presenter: Box<dyn Presenter>,
+    /// The version of the document the index is up to date with.
+    version: u64,
+    look: Option<Look>,
+    pixels_per_point: f32,
+    anchor: Anchor,
+    /// How far the text is scrolled sideways, when lines do not wrap.
+    left: f32,
+    widest: f32,
+    placed: Vec<Placed>,
+    /// The column the caret goes back to while it moves up and down.
+    goal_x: Option<f32>,
+    /// Scroll to the caret in the next frame.
+    reveal: bool,
+    marks: Vec<(Range<usize>, Mark)>,
+    last_input: f64,
+    /// How many pieces are laid out now, and how many the last frame laid out.
+    laid_now: usize,
+    laid_out: usize,
+}
+
+/// What laying out text needs.
+#[derive(Clone, Copy)]
+struct Cx<'a> {
+    ui: &'a Ui,
+    doc: &'a Document,
+    look: &'a Look,
+    /// Where the text is on screen.
+    area: Rect,
+}
+
+impl View {
+    pub fn new(doc: &Document, presenter: Box<dyn Presenter>) -> Self {
+        let estimate = Estimate {
+            chars_per_row: 100.0,
+            row_height: 18.0,
+        };
+        Self {
+            index: Index::new(doc.text(), estimate),
+            presenter,
+            version: doc.version(),
+            look: None,
+            pixels_per_point: 0.0,
+            anchor: Anchor::default(),
+            left: 0.0,
+            widest: 0.0,
+            placed: Vec::new(),
+            goal_x: None,
+            reveal: false,
+            marks: Vec::new(),
+            last_input: 0.0,
+            laid_now: 0,
+            laid_out: 0,
+        }
+    }
+
+    /// Shows the text in another way. The scroll position and the selection stay.
+    pub fn present(&mut self, presenter: Box<dyn Presenter>) {
+        self.presenter = presenter;
+        self.look = None;
+    }
+
+    /// Scrolls to the caret in the next frame.
+    pub fn reveal_caret(&mut self) {
+        self.reveal = true;
+    }
+
+    pub fn anchor(&self) -> Anchor {
+        self.anchor
+    }
+
+    pub fn scroll_to(&mut self, anchor: Anchor) {
+        self.anchor = anchor;
+    }
+
+    /// Marks ranges of text, in ascending order.
+    pub fn set_marks(&mut self, marks: Vec<(Range<usize>, Mark)>) {
+        self.marks = marks;
+    }
+
+    /// How many pieces of text the last frame laid out, for the speed tests.
+    pub fn laid_out(&self) -> usize {
+        self.laid_out
+    }
+
+    /// Shows the text in all of the room `ui` has left.
+    pub fn show(&mut self, ui: &mut Ui, doc: &mut Document, options: Options) -> Response {
+        let p = theme::palette(ui);
+        let room = ui.available_rect_before_wrap();
+        ui.allocate_rect(room, Sense::hover());
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(room));
+        ui.set_clip_rect(room.intersect(ui.clip_rect()));
+        self.laid_out = 0;
+        let (frame, bar) = room.split_left_right_at_x(room.right() - scroll::BAR);
+        let (area, look) = self.areas(ui, &p, frame, options);
+        self.follow(doc);
+        self.apply_look(ui, look.clone());
+
+        let id = ui.make_persistent_id("text-area");
+        let response = ui.interact(frame, id, Sense::click_and_drag());
+        let before = (doc.version(), doc.selection());
+        if !options.blocked {
+            self.pointer(ui, doc, &look, area, &response);
+            self.keys(ui, doc, &look, area, id);
+        }
+        self.follow(doc);
+        if before != (doc.version(), doc.selection()) {
+            self.last_input = ui.input(|i| i.time);
+        }
+
+        let cx = Cx {
+            ui,
+            doc,
+            look: &look,
+            area,
+        };
+        self.wheel(cx, &response);
+        self.scroll_bar(cx, bar, &p);
+        if std::mem::take(&mut self.reveal) {
+            self.scroll_to_caret(cx);
+        }
+        self.settle(cx);
+        self.place(cx);
+        self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
+        self.tidy();
+        self.describe(ui, doc, &response);
+        response.on_hover_cursor(egui::CursorIcon::Text)
+    }
+
+    /// The room for the text, beside the line numbers, and how it is to look there.
+    fn areas(&self, ui: &Ui, p: &Palette, frame: Rect, options: Options) -> (Rect, Look) {
+        let mut area = frame.shrink2(egui::vec2(MARGIN, 0.0));
+        area.min.y += TOP;
+        if self.presenter.line_numbers() {
+            area.min.x += self.number_width(ui, options.size);
+        }
+        if let Some(column) = self.presenter.column(options.size) {
+            let spare = (area.width() - column).max(0.0) / 2.0;
+            area = area.shrink2(egui::vec2(spare, 0.0));
+        }
+        let look = Look {
+            palette: *p,
+            dark: ui.visuals().dark_mode,
+            size: options.size,
+            width: if options.wrap {
+                area.width().max(80.0)
+            } else {
+                f32::INFINITY
+            },
+        };
+        (area, look)
+    }
+
+    /// Follows the changes of the text since the last call.
+    fn follow(&mut self, doc: &Document) {
+        if self.version == doc.version() {
+            return;
+        }
+        let changes: Option<Vec<_>> = doc.changes_since(self.version).map(|c| c.copied().collect());
+        self.version = doc.version();
+        // The index needs the text right after each change, which is only known for the last one.
+        match changes.as_deref() {
+            Some([change]) => {
+                self.index.follow(*change, doc.text());
+                self.anchor.start = change.moved(self.anchor.start);
+                if let Some(range) = self.presenter.changed(doc, *change) {
+                    self.index.forget(range.start, range.end);
+                }
+            }
+            _ => {
+                for change in changes.iter().flatten() {
+                    self.anchor.start = change.moved(self.anchor.start);
+                    self.presenter.changed(doc, *change);
+                }
+                self.index = Index::new(doc.text(), self.index.estimate());
+            }
+        }
+    }
+
+    /// Starts over with the layout when the look changed.
+    fn apply_look(&mut self, ui: &Ui, look: Look) {
+        let pixels_per_point = ui.pixels_per_point();
+        let same = self.pixels_per_point == pixels_per_point
+            && self.look.as_ref().is_some_and(|old| {
+                (old.size, old.width, old.dark, old.palette) == (look.size, look.width, look.dark, look.palette)
+            });
+        if same {
+            return;
+        }
+        let font = look.code_font();
+        let char_width = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+        self.index.reset(Estimate {
+            chars_per_row: (look.width / char_width).max(1.0),
+            row_height: look.row_height(),
+        });
+        self.pixels_per_point = pixels_per_point;
+        self.look = Some(look);
+        self.widest = 0.0;
+        self.laid_now = 0;
+    }
+
+    /// How the piece at `at` looks; it is laid out when it is not yet.
+    fn laid(&mut self, cx: Cx<'_>, at: At) -> Arc<Laid> {
+        let piece = self.index.piece(at);
+        if let Some(laid) = &piece.laid {
+            return laid.clone();
+        }
+        let end = at.start + piece.chars - usize::from(piece.ends_line);
+        let text = cx.doc.slice(at.start..end);
+        let source = Source {
+            doc: cx.doc,
+            text: &text,
+            start: at.start,
+            line: at.line,
+            starts_line: self.index.starts_line(at),
+        };
+        let laid = Arc::new(Laid::new(cx.ui, self.presenter.as_mut(), &source, cx.look));
+        self.index.set_laid(at, laid.clone());
+        self.widest = self.widest.max(laid.width);
+        self.laid_now += 1;
+        self.laid_out += 1;
+        laid
+    }
+
+    /// Lines up the pieces in view.
+    fn place(&mut self, cx: Cx<'_>) {
+        self.placed.clear();
+        let mut y = -self.anchor.below;
+        let mut next = Some(self.index.at_char(self.anchor.start));
+        while let Some(at) = next.filter(|_| y < cx.area.height()) {
+            let laid = self.laid(cx, at);
+            let height = laid.height;
+            self.placed.push(Placed { at, y, laid });
+            y += height;
+            next = self.index.next(at);
+        }
+    }
+
+    /// Frees pieces that were laid out and are no longer in view.
+    fn tidy(&mut self) {
+        if self.laid_now <= LAID_KEPT {
+            return;
+        }
+        if let (Some(first), Some(last)) = (self.placed.first(), self.placed.last()) {
+            let shown = first.at.start..=last.at.start;
+            self.index.free(|start| shown.contains(&start));
+        }
+        self.laid_now = self.placed.len();
+    }
+
+    /// Tells screen readers what is in view.
+    fn describe(&self, ui: &Ui, doc: &Document, response: &Response) {
+        response.widget_info(|| {
+            let texts: Vec<String> = self.placed.iter().map(|p| p.laid.text()).collect();
+            let text = texts.join("\n");
+            egui::WidgetInfo {
+                label: Some(LABEL.into()),
+                ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, "")
+            }
+        });
+        let (id, line) = (response.id, self.index.at_char(doc.selection().head).line + 1);
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_role(egui::accesskit::Role::MultilineTextInput);
+            node.set_description(format!("Line {line} of {}", self.index.lines()));
+        });
+    }
+
+    /// Where the caret is on screen, if it is in view.
+    fn caret_on_screen(&self, doc: &Document, area: Rect) -> Option<Rect> {
+        let head = doc.selection().head;
+        let at = self.index.at_char(head);
+        let placed = self.placed.iter().find(|p| p.at == at)?;
+        let origin = pos2(area.left() - self.left, area.top() + placed.y);
+        Some(placed.laid.caret(head - at.start).translate(origin.to_vec2()))
+    }
+}

@@ -1,0 +1,145 @@
+//! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
+
+use super::{Cx, Mark, Placed, View};
+use crate::theme::Palette;
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
+use std::ops::Range;
+
+const BLINK: f64 = 0.53;
+
+impl View {
+    /// The width of the line numbers, with room for at least three digits.
+    pub(super) fn number_width(&self, ui: &Ui, size: f32) -> f32 {
+        let digits = self.index.lines().to_string().len().max(3);
+        let digit = ui.fonts_mut(|f| f.glyph_width(&number_font(size), '0'));
+        digits as f32 * digit + 14.0
+    }
+
+    pub(super) fn paint(&self, cx: Cx<'_>, frame: Rect, p: &Palette, focused: bool) {
+        let painter = cx.ui.painter();
+        painter.rect_filled(frame, 0.0, p.surface);
+        let text = cx.ui.painter().with_clip_rect(
+            Rect::from_x_y_ranges(cx.area.left() - 4.0..=frame.right(), frame.y_range()).intersect(cx.ui.clip_rect()),
+        );
+        let selection = cx.doc.selection();
+        let selected = p.accent.gamma_multiply(if focused { 0.30 } else { 0.18 });
+        for placed in &self.placed {
+            let origin = pos2(cx.area.left() - self.left, cx.area.top() + placed.y);
+            let piece = self.piece_range(placed);
+            if let Some(backdrop) = &placed.laid.backdrop {
+                let room = Rect::from_min_size(origin, vec2(cx.area.width(), placed.laid.height));
+                backdrop(&text, room);
+            }
+            for (range, mark) in self.marks_in(&piece) {
+                fill(&text, placed, origin, range, mark_color(p, *mark));
+            }
+            fill(&text, placed, origin, &selection.range(), selected);
+            self.line_end_selected(&text, placed, origin, &selection.range(), selected);
+            placed.laid.paint(&text, origin);
+        }
+        if self.presenter.line_numbers() {
+            self.numbers(cx, frame, p);
+        }
+        if focused {
+            self.caret(cx, &text, p);
+        }
+    }
+
+    fn piece_range(&self, placed: &Placed) -> Range<usize> {
+        placed.at.start..placed.at.start + self.index.piece(placed.at).chars
+    }
+
+    fn marks_in(&self, piece: &Range<usize>) -> &[(Range<usize>, Mark)] {
+        let from = self.marks.partition_point(|(r, _)| r.end <= piece.start);
+        let to = self.marks.partition_point(|(r, _)| r.start < piece.end);
+        &self.marks[from..to.max(from)]
+    }
+
+    /// A selected line end shows as a narrow block, so an empty line shows that it is selected.
+    fn line_end_selected(
+        &self,
+        painter: &egui::Painter,
+        placed: &Placed,
+        origin: egui::Pos2,
+        range: &Range<usize>,
+        color: Color32,
+    ) {
+        let piece = self.piece_range(placed);
+        let ends_line = self.index.piece(placed.at).ends_line;
+        if ends_line && range.start < piece.end && range.end >= piece.end {
+            let caret = placed.laid.caret(placed.laid.end()).translate(origin.to_vec2());
+            painter.rect_filled(Rect::from_min_size(caret.min, vec2(6.0, caret.height())), 0.0, color);
+        }
+    }
+
+    fn numbers(&self, cx: Cx<'_>, frame: Rect, p: &Palette) {
+        let caret_line = self.index.at_char(cx.doc.selection().head).line;
+        for placed in &self.placed {
+            if !self.index.starts_line(placed.at) {
+                continue;
+            }
+            let row = placed.laid.caret(0);
+            let y = cx.area.top() + placed.y + row.center().y;
+            let color = if placed.at.line == caret_line {
+                p.text
+            } else {
+                p.text_weak.gamma_multiply(0.8)
+            };
+            cx.ui.painter().with_clip_rect(frame).text(
+                pos2(cx.area.left() - 14.0, y),
+                Align2::RIGHT_CENTER,
+                placed.at.line + 1,
+                number_font(cx.look.size),
+                color,
+            );
+        }
+    }
+
+    fn caret(&self, cx: Cx<'_>, painter: &egui::Painter, p: &Palette) {
+        let Some(caret) = self.caret_on_screen(cx.doc, cx.area) else {
+            return;
+        };
+        let since = cx.ui.input(|i| i.time) - self.last_input;
+        let on = ((since / BLINK) as u64).is_multiple_of(2);
+        if cx.ui.input(|i| i.focused) {
+            let next = BLINK - since.rem_euclid(BLINK);
+            let next = std::time::Duration::from_secs_f64(next.max(0.01));
+            cx.ui.ctx().request_repaint_after(next);
+        }
+        if on {
+            painter.vline(caret.left(), caret.y_range(), Stroke::new(1.5, p.text));
+        }
+        cx.ui.output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect: cx.area,
+                cursor_rect: caret,
+                should_interrupt_composition: false,
+            });
+        });
+    }
+}
+
+fn number_font(size: f32) -> FontId {
+    FontId::monospace(size * 0.85)
+}
+
+/// Fills the part of `range` that `placed` shows.
+fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
+    if range.end <= placed.at.start || range.is_empty() {
+        return;
+    }
+    let start = placed.at.start;
+    let inside = range.start.saturating_sub(start)..range.end - start;
+    for rect in placed.laid.rects(&inside) {
+        painter.rect_filled(rect.translate(origin.to_vec2()), 2.0, color);
+    }
+}
+
+fn mark_color(p: &Palette, mark: Mark) -> Color32 {
+    match mark {
+        Mark::Match => p.mark,
+        Mark::CurrentMatch => p.mark_current,
+        Mark::Problem => p.danger.gamma_multiply(0.25),
+    }
+}

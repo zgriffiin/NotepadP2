@@ -1,0 +1,82 @@
+//! The window: the bar with the tabs, and the text.
+
+use crate::app::App;
+use crate::theme::{self, Palette};
+use crate::view::Options;
+use crate::widgets::{Kind, button};
+use crate::{commands, ui_commands, ui_tabs};
+use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, ViewportCommand, vec2};
+
+/// How long a message that is not a problem stays, in seconds.
+const MESSAGE_TIME: f64 = 5.0;
+
+impl eframe::App for App {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe shows the window only after the first frame, so the limit is in place before then.
+        if ctx.cumulative_frame_nr() == 0 {
+            crate::window_limit::limit(frame, ctx.input(|i| i.max_texture_side));
+        }
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        self.open(dropped);
+        self.finish_file_work();
+        commands::shortcuts(self, ctx);
+        let zoom = ctx.input(|i| i.zoom_delta());
+        if zoom != 1.0 {
+            self.zoom_by(zoom);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let p = theme::palette(ui);
+        let ctx = ui.ctx().clone();
+        ui_tabs::tabs(self, ui, &p);
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(p.surface))
+            .show(ui, |ui| {
+                let options = Options {
+                    size: self.settings.text_size(),
+                    wrap: self.settings.wrap,
+                    blocked: self.dialog_open(),
+                };
+                let tab = self.tab_mut();
+                tab.view.show(ui, &mut tab.doc, options);
+            });
+        ui_commands::commands_box(self, &ctx, &p);
+        message(self, &ctx, &p);
+        self.do_later(&ctx);
+        let title = format!("{} – NotepadP2", self.tab().title());
+        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+    }
+}
+
+/// The message over the foot of the window.
+fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
+    let Some(message) = &mut app.message else { return };
+    let now = ctx.input(|i| i.time);
+    let until = *message.until.get_or_insert(now + MESSAGE_TIME);
+    let mut close = !message.is_problem && now >= until;
+    egui::Area::new(Id::unique("message"))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0, if message.is_problem { p.danger } else { p.border }))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&message.text).color(p.text));
+                        close |= message.is_problem && button(ui, "Dismiss", Kind::Secondary).clicked();
+                    });
+                });
+        });
+    if close {
+        app.message = None;
+    } else if !message.is_problem {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
+    }
+}

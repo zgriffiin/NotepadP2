@@ -1,0 +1,35 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so new security advisories are noticed when nobody pushes.
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        # Pinned so a new Rust release with new lints cannot break the gate.
+        run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt && rustup default 1.95.0
+      # Built libraries, so a run compiles only the app itself.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            deps
+            target
+          key: rust-1.95.0-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'scripts/check-deps.ps1') }}
+          restore-keys: rust-1.95.0-
+      - name: Gate
+        # Windows PowerShell 5.1, the same shell AGENTS.md documents.
+        shell: powershell
+        run: ./scripts/check.ps1

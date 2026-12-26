@@ -1,0 +1,75 @@
+# NotepadP2: what it is
+
+A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs, and four buttons.
+
+## Principles
+
+1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
+2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
+3. **One bar.** The tabs and four buttons (New note, Open file, Save, All commands) are the only controls in the window. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
+
+## How the owner works
+
+On the day the project started, Notepad++ had 33 tabs open: 23 were notes that existed only there, some more than a year old, and 10 were files. Most files are Markdown, then text, XML, SQL, logs, settings, JSON and e-mail (.eml) files. Lines wrap. XML often arrives as one long line. Searches are nearly always one plain word.
+
+## Decisions by the owner (December 26, 2026)
+
+- Tabs are on the right, with an option to move them to the top.
+- Markdown opens formatted and is edited there. The source is one command away. The next Markdown file opens formatted again.
+- Search covers the open tab, and also all open tabs and notes, with replace in both. There is no search in folders.
+- Tests are end-to-end only, through the UI where possible.
+- Left out: macros, plugins, a Run menu, project panels, a document map, split view, auto-complete, custom languages.
+- For later, only if missed: column editing, sorting lines and removing duplicates, comparing two files.
+
+## Features
+
+### Tabs and notes that stay
+
+- All tabs come back when the app starts: order, pinned tabs, the tab in view, the caret and the scroll position, and all text that is not saved to a file, for notes and for files with unsaved changes. Undo history does not need to come back.
+- Text is kept a moment after typing stops, and at least every few seconds while typing, in the background. A crash or power cut loses a few seconds at most. A damaged file of the app never stops it from starting and never loses the other notes.
+- Closing the app never asks anything.
+- Closing a note does not ask. It goes to the closed tabs, and "Reopen closed tab" brings it back, also after a restart. Closed notes are kept for 30 days. Closing a file with unsaved changes asks: Save, Don't save, Cancel.
+- A note is named by its first line.
+- "Import tabs from Notepad++" reads its session and unsaved notes and opens them here: names, order, pinned tabs and text. It only reads, so Notepad++ stays as it was. A file that is gone is skipped and reported. Importing twice does not make doubles.
+
+### Files
+
+- Files open from the command line, by drag and drop, and from Windows Explorer into the window that is open.
+- Encoding and line ends are detected and kept: UTF-8 with or without a byte order mark, UTF-16, and Windows-1252. A save changes nothing but what the user changed. When a character does not fit the file's encoding, the app says so and offers to save as UTF-8.
+- When another program changes an open file, the tab shows the new text if there are no unsaved changes, and otherwise asks which version to keep. A file that was deleted stays open and says so.
+- Recent files are in the commands box.
+- A file that is not text opens read-only or is refused with a clear message, and is never damaged.
+
+### Find and replace
+
+- Ctrl+F finds in the tab in view: all matches are marked, with a count ("3 of 41"). Enter and Shift+Enter, or F3 and Shift+F3, go to the next and the previous one. The selected word is filled in.
+- Ctrl+H adds replace: one, or all as one undo step.
+- Ctrl+Shift+F finds in all open tabs and notes, listed by tab with the line of each match; choosing one goes there. Ctrl+Shift+H replaces in all of them after showing how many there are, with undo in each tab.
+- Match case, whole words and regular expressions are options in the same small panel, off at first.
+
+### XML, JSON and other structured text
+
+- Colors for XML and HTML, JSON, SQL, YAML, settings files, logs (levels and times) and program code, in both themes. Colors never delay typing or scrolling.
+- "Format" lays out XML or JSON with indentation, as one undo step; "Make compact" does the reverse. Formatting never changes what the data means: text with spaces in it, CDATA, comments and declarations stay as they are.
+- When XML or JSON has an error, the app marks the place and says in plain words what is wrong and on which line. A command goes there.
+- Sections (XML elements, JSON objects and lists) collapse and expand, from the line numbers and with commands.
+- The matching start or end tag, or bracket, is marked at the caret.
+
+### Markdown
+
+- A Markdown file opens formatted: headings, bold and italic, lists, check boxes, quotes, code, links, tables and rules look as in a finished document, in a comfortable reading column. The Markdown signs are hidden.
+- It is edited in that view as in a word processor: typing, Enter in a list, Ctrl+B and Ctrl+I, headings and lists by command, a click on a check box. What the user did not touch stays in the file exactly as it was.
+- "Show Markdown source" shows the text with its signs, for that tab, until it is closed.
+- Notes are plain text. "Show as Markdown" formats a note, and that is remembered for the note.
+
+### Look
+
+- Light, dark, or as Windows is set. Tabs right or top. Text size. A small settings window holds these few choices.
+- Right-click on the text offers the few commands that fit there; on a tab: pin, close, close others, copy the path, show in Explorer.
+- Tabs can be pinned (they stay first and do not close by accident) and dragged to another place.
+- "Go to line" (Ctrl+G).
+
+### Later in version 1
+
+- Printing with the Windows print dialog.
+- An installer and an optional update check, as in Folio.

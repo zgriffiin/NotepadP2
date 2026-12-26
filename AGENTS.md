@@ -1,0 +1,32 @@
+# NotepadP2: rules for agents
+
+NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must do, and the decisions behind it, are in [docs/product.md](docs/product.md). Read that first.
+
+## Setup and running
+
+- Toolchain: Rust 1.95 (MSVC). `cargo build`, then start it detached so it outlives your turn, with a data folder that is not the user's: `$env:APPDATA='C:\tmp\npp2'; Start-Process target\debug\notepadp2.exe -ArgumentList '"C:\path\to\file.txt"'`. It is a desktop app; it uses no port.
+- A test or manual run never uses the user's own data folder (`%APPDATA%\NotepadP2`), and never writes to `%APPDATA%\Notepad++`.
+- A running exe from this worktree locks `target\debug\notepadp2.exe`: stop the one you started by its process ID. Never end `notepadp2.exe` by name.
+
+## Gate and tests
+
+- Gate (CI runs the same): `powershell -NoProfile -File scripts/check.ps1`. It runs cargo-deny, `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, a 500-line file limit and `cargo test`. Limits: 100 lines per function, cognitive complexity 10.
+- **Write end-to-end tests only** (the owner's decision). They are in `tests/`, drive the whole app through `common::TestApp` (keys, clicks, commands), and check what is on screen (`shown`, `sees`), the text, and the files on disk. No unit tests inside `src/`. When there are many cases of one kind, loop over a table in one test.
+- Find widgets by their accessible label, so every widget needs one (`widget_info`).
+- See the UI: `cargo test --test pictures -- --ignored` writes PNG files to `target/pictures`. Add your screen there, look at it in light and dark, and use the pictures for reviews.
+- Speed: `tests/speed.rs` counts how many pieces of text a frame lays out. `measure` in it and `scripts/measure-start.ps1` time the release build.
+
+## Design
+
+- **Speed comes first.** A frame may only do work for the text in view. Never walk the whole text in a frame, and never do disk work on the UI thread: use a thread and take the result in at the start of a later frame, as `src/app/files.rs` does. Work on the whole text (searching, checking, formatting) runs on a thread with a cheap copy of the rope (`doc.text().clone()`), and its result is dropped when `doc.version()` has moved on.
+- **Every feature is a command** (`src/commands.rs`): a name, its shortcuts, when it can be used, and what it runs. A feature module in `src/app/` has its own `COMMANDS` list, which `commands::all` joins. Do not add buttons to the bar.
+- **Every change of text goes through `Document::apply`** (`src/doc.rs`), so undo, the view and "unsaved changes" agree. Positions are characters, not bytes. Lines end with "\n".
+- **How text looks is a `Presenter`** (`src/present/`): it turns one piece of text (a line, or a part of a very long line) into styled text, and may leave characters out through a `SourceMap`. `Kind::presenter` chooses it. The view (`src/view/`) does scrolling, the caret, selection and marks for all of them.
+- UI code asks for changes with `app.later(...)`, which runs after the frame is drawn.
+- The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `fsutil::write_atomically`, so a failed save never damages them.
+- Text on screen follows the `ui-ux` skill. Icons come from the Windows icon font.
+- Pin new crates to versions at least 48 hours old, and prefer a small amount of code to a new crate.
+
+## Commits
+
+Run the gate before each commit. Work on a branch; `main` changes only through a pull request with a green `check`. Other threads work on other features at the same time: keep to your feature's files where you can, and merge `origin/main` into your branch before you mark a pull request ready.

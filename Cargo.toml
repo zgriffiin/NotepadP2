@@ -1,0 +1,53 @@
+[package]
+name = "notepadp2"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A fast, simple text editor for Windows that never loses a note"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+egui = { version = "0.37", default-features = false }
+# Finds a Windows font for signs that the app's own fonts do not have, such as emoji and
+# Chinese, when they first show (src/theme.rs).
+egui_system_font_provider = "0.37"
+# The type of eframe's window handle, to limit the window size (src/window_limit.rs).
+raw-window-handle = { version = "=0.6.2", default-features = false }
+rfd = { version = "0.18", default-features = false }
+# The text of a document. Without its extra line-break features, only "\n" ends a line, which
+# is what the view and the file code expect.
+ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.150", default-features = false, features = ["std"] }
+# Moves the caret over whole characters, such as emoji made of several code points. The
+# version egui already uses.
+unicode-segmentation = "1.13"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+# Puts the icon and version information into notepadp2.exe (build.rs).
+winresource = { version = "=0.1.34", default-features = false }
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+
+[lints.clippy]
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+
+# The tests drive the whole app; optimized libraries keep them quick.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
