@@ -132,18 +132,26 @@ impl Markdown {
     }
 
     pub fn take_pending(&mut self, doc: &Document, at: usize) -> Option<Vec<Mark>> {
-        let pending = self.pending.take()?;
-        let is_now = pending.at == at && pending.version == doc.version();
+        let marks = self.pending_at(doc, at);
+        self.pending = None;
+        marks
+    }
+
+    pub fn pending_at(&self, doc: &Document, at: usize) -> Option<Vec<Mark>> {
+        let pending = self
+            .pending
+            .as_ref()
+            .filter(|p| p.at == at && p.version == doc.version())?;
         // What was written around a link or code belongs to the text it was read from.
-        let marks = pending.marks.into_iter().filter(|m| !matches!(m, Mark::Link(_)));
+        let marks = pending.marks.iter().filter(|m| !matches!(m, Mark::Link(_)));
         let marks = marks.map(|m| {
             if matches!(m, Mark::Code(_)) {
                 Mark::Code(NEW_CODE)
             } else {
-                m
+                *m
             }
         });
-        is_now.then(|| marks.collect())
+        Some(marks.collect())
     }
 
     /// Puts `text` in place of `range`. False when nothing here stands in the way of that.

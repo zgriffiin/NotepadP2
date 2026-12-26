@@ -1,14 +1,16 @@
-//! The commands that change how text looks: bold and italic, headings, lists, quotes and links.
+//! The commands that change how text looks: bold and italic, headings, lists and quotes.
 
 use super::Markdown;
 use super::blocks::Kind;
-use super::edit::{Here, Pending, make, smallest};
-use super::inline::{self, Span};
-use super::restyle::Style;
+use super::edit::{Here, Pending, make};
+use super::restyle::{Style, style_of};
 use super::rich::{Mark, NEW_CODE, has};
 use crate::doc::{self, Document, Edit, Selection};
-use crate::present::{Format, Link};
+use crate::present::Format;
 use std::ops::Range;
+
+/// The looks of a longer selection are not worked out only to show them.
+const MOST_LOOKED_AT: usize = 20_000;
 
 impl Markdown {
     pub fn change(&mut self, doc: &mut Document, format: Format) {
@@ -38,7 +40,7 @@ impl Markdown {
     }
 
     /// The parts of paragraphs, headings and cells in the selection.
-    fn selected_parts(&self, doc: &Document) -> Vec<Range<usize>> {
+    pub fn selected_parts(&self, doc: &Document) -> Vec<Range<usize>> {
         let range = doc.selection().range();
         let mut parts: Vec<Range<usize>> = Vec::new();
         let mut at = range.start;
@@ -128,12 +130,12 @@ impl Markdown {
         }
     }
 
-    /// Makes text of a block of code.
-    fn unfence(&mut self, doc: &mut Document, line: usize) {
+    /// Makes text of a block of code. False for one without fences.
+    pub fn unfence(&mut self, doc: &mut Document, line: usize) -> bool {
         let block = self.lines.block(line);
         let (first, last) = (self.here(doc, block.start), self.here(doc, block.end - 1));
         if first.read.kind != Kind::FenceOpen || last.read.kind != Kind::FenceClose {
-            return;
+            return false;
         }
         let edits = vec![
             Edit::new(first.start..first.end() + 1, ""),
@@ -142,6 +144,7 @@ impl Markdown {
         let len = first.end() + 1 - first.start;
         let head = doc.selection().head.clamp(first.end() + 1, last.start - 1) - len;
         make(doc, edits, head, doc::Kind::Whole);
+        true
     }
 
     /// Puts the selected paragraphs in a quote, or takes them out of one.
@@ -191,105 +194,38 @@ impl Markdown {
         doc.apply(joined(doc, edits), doc.selection(), doc::Kind::Whole);
     }
 
-    /// The link around the selection, and its place.
-    fn link_around(&self, doc: &Document) -> Option<(Span, super::para::Para)> {
-        let range = doc.selection().range();
-        let para = self.para_at(doc, range.start)?;
-        let (a, b) = (para.index(range.start), para.index(range.end));
-        let holds = |s: &&Span| matches!(s.kind, inline::Kind::Link(_)) && s.inside().start <= a && b <= s.inside().end;
-        let span = para.spans.iter().find(holds)?.clone();
-        (range.end <= para.end()).then_some((span, para))
-    }
-
-    pub fn link_here(&self, doc: &Document) -> Link {
-        if let Some((span, para)) = self.link_around(doc) {
-            let inline::Kind::Link(address) = span.kind.clone() else {
-                return Link::default();
-            };
-            let text = self.shown(doc, para.at[span.open.end]..para.at[span.close.start]);
-            return Link { text, address };
+    /// True when the selected text, or the text typed next, looks like this.
+    pub fn is_on(&self, doc: &Document, format: &Format) -> bool {
+        let selection = doc.selection();
+        let line = doc.text().char_to_line(selection.head);
+        if !self.lines.is_current(doc) || selection.range().len() > MOST_LOOKED_AT {
+            return false;
         }
-        let range = doc.selection().range();
-        Link {
-            text: self.shown(doc, range),
-            address: String::new(),
+        let first = self.here(doc, self.lines.block(line).start);
+        let mark = match format {
+            Format::Bold => Mark::Strong('*'),
+            Format::Italic => Mark::Emphasis('*'),
+            Format::Strike => Mark::Strike,
+            Format::Code if self.lines.kind(line) == Kind::Code => return true,
+            Format::Code => Mark::Code(NEW_CODE),
+            Format::Heading(0) => return first.read.kind == Kind::Paragraph && style_of(&first) == Style::Text,
+            Format::Heading(level) => return style_of(&first) == Style::Heading(*level),
+            Format::Bullets => return style_of(&first) == Style::Bullets,
+            Format::Numbers => return style_of(&first) == Style::Numbers,
+            Format::Checks => return style_of(&first) == Style::Checks,
+            Format::Quote => return first.containers().first().is_some_and(|c| c.is_quote()),
+            Format::Check | Format::Link(_) => return false,
+        };
+        if selection.is_empty() {
+            return has(&self.looks_now(doc, selection.head), mark);
         }
-    }
-
-    /// The text of a range as it shows, on one line.
-    fn shown(&self, doc: &Document, range: Range<usize>) -> String {
-        let Some(para) = self.para_at(doc, range.start) else {
-            return String::new();
-        };
-        let inside = para.index(range.start)..para.index(range.end);
-        let rich = super::rich::Rich::new(&para, inside, |r| doc.slice(r));
-        let shown = rich.cells.iter().map(|c| if c.shown == '\n' { ' ' } else { c.shown });
-        shown.collect()
-    }
-
-    /// Makes a link of the selected text, or changes the one at the caret. Without an address,
-    /// only the text stays.
-    fn set_link(&mut self, doc: &mut Document, link: &Link) {
-        let old = self.link_here(doc);
-        let (whole, inside) = match self.link_around(doc) {
-            Some((span, para)) => (
-                para.at[span.open.start]..para.at[span.close.end],
-                para.at[span.open.end]..para.at[span.close.start],
-            ),
-            None => (doc.selection().range(), doc.selection().range()),
-        };
-        if self.lines.kind(doc.text().char_to_line(whole.start)) == Kind::Code {
-            return;
-        }
-        // The text keeps its looks when it stays the same.
-        let text = if link.text == old.text && !inside.is_empty() {
-            doc.slice(inside)
-        } else {
-            let text = if link.text.trim().is_empty() {
-                link.address.trim()
-            } else {
-                &link.text
-            };
-            text.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]")
-        };
-        let address = written_address(link.address.trim());
-        let new = if address.is_empty() {
-            text
-        } else {
-            format!("[{text}]({address})")
-        };
-        let caret = whole.start + new.chars().count();
-        let is_blank = self.is_blank(doc.text().char_to_line(whole.start));
-        if whole.is_empty() && is_blank && self.put(doc, whole.clone(), &new, doc::Kind::Whole) {
-            return;
-        }
-        make(
-            doc,
-            smallest(doc, whole, &new).into_iter().collect(),
-            caret,
-            doc::Kind::Whole,
-        );
-    }
-}
-
-/// The address as it is written in a link.
-fn written_address(address: &str) -> String {
-    let address = if address.starts_with("www.") {
-        format!("https://{address}")
-    } else if address.contains('@') && !address.contains([':', '/', '\\', ' ']) {
-        format!("mailto:{address}")
-    } else {
-        address.replace(['<', '>', '\n'], "")
-    };
-    if address.contains([' ', '(', ')']) {
-        format!("<{address}>")
-    } else {
-        address
+        let parts = self.selected_parts(doc);
+        !parts.is_empty() && parts.iter().all(|part| self.looks_like(doc, part, mark))
     }
 }
 
 /// One edit in place of several, which is quicker to follow, unless they are far apart.
-fn joined(doc: &Document, edits: Vec<Edit>) -> Vec<Edit> {
+pub fn joined(doc: &Document, edits: Vec<Edit>) -> Vec<Edit> {
     let (Some(first), Some(last)) = (edits.first(), edits.last()) else {
         return edits;
     };

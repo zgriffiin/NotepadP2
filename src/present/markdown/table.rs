@@ -65,7 +65,11 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
     let rule = text_of(text, block.start + 1);
     let aligns = signs::alignments(&rule, lines.line(text, block.start + 1).text).unwrap_or_default();
     let mut widths = vec![0.0_f32; aligns.len()];
-    for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
+    for line in block
+        .clone()
+        .take(MEASURED)
+        .filter(|&l| lines.kind(l) != Kind::TableRule)
+    {
         let mut base = Base::text(look);
         base.bold = lines.kind(line) == Kind::TableHead;
         let chars = text_of(text, line);
@@ -77,9 +81,13 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
         }
     }
     let gap = style::body(look.size) * 1.5;
-    let count = widths.len() as f32;
-    let spare = room - gap * (count - 1.0);
-    fit(&mut widths, spare.max(count * gap), gap * 1.5);
+    let spare = room - gap * (widths.len() as f32 - 1.0);
+    // An empty column stays wide enough to click in.
+    widths.iter_mut().for_each(|width| *width = width.max(gap * 1.5));
+    if widths.iter().sum::<f32>() > spare {
+        let least = words(lines, doc, block, look, widths.len());
+        fit(&mut widths, &least, spare);
+    }
     let mut left = 0.0;
     let columns = widths.into_iter().zip(aligns).map(|(width, align)| {
         let column = Column { left, width, align };
@@ -93,21 +101,44 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
     }
 }
 
-/// Makes the widths fit in `room`: narrow columns keep theirs, and the wide ones share the
-/// rest. An empty column stays wide enough to click in.
-fn fit(widths: &mut [f32], room: f32, least: f32) {
-    for width in widths.iter_mut() {
-        *width = width.max(least);
+/// The width of the longest word of each column, so that numbers and words stay whole. Very
+/// long ones, such as addresses, are cut.
+fn words(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &Look, count: usize) -> Vec<f32> {
+    let text = doc.text();
+    let mut least = vec![0.0_f32; count];
+    for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
+        let mut base = Base::text(look);
+        base.bold = lines.kind(line) == Kind::TableHead;
+        let chars = text_of(text, line);
+        let cells = signs::cells(&chars, lines.line(text, line).text);
+        for (cell, least) in cells.into_iter().zip(&mut least) {
+            let para = Para::new(lines, &chars, cell, 0);
+            let mut from = 0;
+            for word in para.text.split(|c| c.is_whitespace()) {
+                let shown = style::text(&para, from..from + word.len(), base, look, f32::INFINITY, 0);
+                *least = least.max(style::width_of(&shown, look));
+                from += word.len() + 1;
+            }
+        }
     }
-    if widths.iter().sum::<f32>() <= room {
-        return;
-    }
-    let mut order: Vec<usize> = (0..widths.len()).collect();
-    order.sort_by(|a, b| widths[*a].total_cmp(&widths[*b]));
+    let most = style::body(look.size) * 10.0;
+    least.into_iter().map(|width| width.min(most)).collect()
+}
+
+/// Makes the widths fit in `room` as far as that goes: narrow columns keep theirs, and the wide
+/// ones share the rest, but none gets less than its `least`.
+fn fit(widths: &mut [f32], least: &[f32], room: f32) {
+    let mut open: Vec<usize> = (0..widths.len()).collect();
     let mut rest = room;
-    for (done, index) in order.iter().enumerate() {
-        let share = rest / (widths.len() - done) as f32;
-        widths[*index] = widths[*index].min(share);
-        rest -= widths[*index];
+    while !open.is_empty() {
+        let share = (rest / open.len() as f32).max(0.0);
+        let too_wide = open.iter().position(|&i| least[i] > share);
+        let Some(place) = too_wide.or_else(|| open.iter().position(|&i| widths[i] <= share)) else {
+            open.iter().for_each(|&i| widths[i] = share);
+            return;
+        };
+        let index = open.remove(place);
+        widths[index] = widths[index].min(least[index].max(share));
+        rest -= widths[index];
     }
 }

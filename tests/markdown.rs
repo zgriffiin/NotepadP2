@@ -115,6 +115,31 @@ fn a_varied_file_scrolls_from_start_to_end_and_saves_with_the_same_bytes() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), str::from_utf8(source).unwrap());
 }
 
+/// Lines without an empty line between them are one paragraph, as when a list of names or a log
+/// is in a Markdown file.
+#[test]
+fn a_paragraph_of_many_lines_scrolls_and_is_edited() {
+    let lines: Vec<String> = (0..700).map(|i| format!("Line {i} is **bold**")).collect();
+    let mut app = open(&lines.join("\n"));
+    for keys in [[Key::End, Key::PageUp], [Key::Home, Key::PageDown]] {
+        app.ctrl(keys[0]);
+        for _ in 0..30 {
+            app.press(keys[1]);
+            let shown = app.shown();
+            assert!(
+                shown.lines().all(|l| l.starts_with("Line ") && l.ends_with(" is bold")),
+                "{shown}"
+            );
+        }
+    }
+    app.ctrl(Key::End);
+    app.type_text("er");
+    app.press(Key::Home);
+    app.press(Key::Backspace);
+    let end = "Line 698 is **bold**Line 699 is **bold**er";
+    assert!(app.text().ends_with(end), "{}", &app.text()[app.text().len() - 60..]);
+}
+
 #[test]
 fn a_change_changes_nothing_else_in_the_file() {
     let source = String::from_utf8(include_bytes!("files/guide.md").to_vec()).unwrap();
@@ -208,6 +233,7 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
     };
     let pdf = folder.join("plan.pdf").display().to_string();
     let no_link = "This link doesn't lead to a web page, an e-mail address or a file.";
+    let far = "A link doesn't open a file on another computer. Open the file from Windows Explorer.";
     let missing = format!(
         "Couldn't open {}. There is no such file.",
         folder.join("no.md").display()
@@ -219,10 +245,10 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
         ("no.md", &[], &missing),
         ("javascript:alert(1)", &[], no_link),
         ("ms-settings:display", &[], no_link),
-        ("file://server/share/a.pdf", &[], no_link),
-        ("//server/share/a.pdf", &[], no_link),
-        ("\\\\\\\\server\\\\share\\\\a.pdf", &[], no_link),
-        ("%5C%5Cserver/share/a.pdf", &[], no_link),
+        ("file://server/share/a.pdf", &[], far),
+        ("//server/share/a.pdf", &[], far),
+        ("\\\\\\\\server\\\\share\\\\a.pdf", &[], far),
+        ("%5C%5Cserver/share/a.pdf", &[], far),
         ("#a-heading", &[], no_link),
     ];
     for (address, outside, message) in cases {
@@ -305,7 +331,13 @@ fn markdown_commands_are_only_there_for_markdown() {
         app.press(Key::Escape);
         is_there
     };
-    let names = ["Bold", "Heading 1", "Checklist", "Insert link", "Show Markdown source"];
+    let names = [
+        "Bold",
+        "Heading 1",
+        "Checklist",
+        "Insert or change link",
+        "Show Markdown source",
+    ];
     for name in names {
         assert!(!offers(&mut app, name), "{name} in a text file");
     }
@@ -344,7 +376,7 @@ fn a_file_that_is_read_only_cannot_be_edited_here_either() {
     app.press(Key::F1);
     app.type_text("markdown");
     assert!(app.sees("Show Markdown source"));
-    assert!(!app.sees("Insert link"));
+    assert!(!app.sees("Insert or change link"));
 }
 
 #[test]

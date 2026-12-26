@@ -113,8 +113,10 @@ impl Shower<'_> {
             return (para, 0..len);
         }
         let first = self.lines.block(source.line).start;
+        // Of a very long paragraph, only the one line is there.
+        let holds = |para: &Para| (para.start()..=para.end()).contains(&(source.start + here.start));
         let para = match self.last.take_if(|(line, _)| *line == first) {
-            Some((_, para)) if para.start() <= source.start + here.start => para,
+            Some((_, para)) if holds(&para) => para,
             _ => Para::of_paragraph(self.lines, source.doc, source.line),
         };
         let range = para.index(source.start + here.start)..para.index(source.start + here.end);
@@ -427,9 +429,6 @@ fn check_box(look: &Look, at: Vec2, done: bool) -> Paint {
         painter.rect_filled(square, corners, p.accent);
         let place = |x: f32, y: f32| square.min + vec2(x, y) * square.width();
         let check = vec![place(0.24, 0.53), place(0.43, 0.71), place(0.77, 0.31)];
-        painter.add(Shape::line(
-            check,
-            Stroke::new(size * 0.11, eframe::egui::Color32::WHITE),
-        ));
+        painter.add(Shape::line(check, Stroke::new(size * 0.11, p.on_accent)));
     })
 }

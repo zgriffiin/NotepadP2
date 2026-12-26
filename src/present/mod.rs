@@ -252,8 +252,19 @@ pub trait Presenter {
     /// Changes how the selected text looks.
     fn format(&mut self, _doc: &mut Document, _format: Format) {}
 
-    /// The link at the caret, or the selected text to make one of.
-    fn link(&mut self, _doc: &Document) -> Link {
-        Link::default()
+    /// True when the selected text, or the text typed next, looks like this.
+    fn is_on(&self, _doc: &Document, _format: &Format) -> bool {
+        false
+    }
+
+    /// The link at the caret, or the selected text to make one of; `None` where there cannot be
+    /// a link.
+    fn link(&mut self, _doc: &Document) -> Option<Link> {
+        None
+    }
+
+    /// What is at the caret, such as "Heading 2", for screen readers.
+    fn name_here(&self, _doc: &Document) -> String {
+        String::new()
     }
 }

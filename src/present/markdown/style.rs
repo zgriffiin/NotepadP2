@@ -111,6 +111,11 @@ impl Base {
             } else {
                 Stroke::NONE
             },
+            underline: if has(LINK) {
+                Stroke::new(1.0, color.gamma_multiply(0.6))
+            } else {
+                Stroke::NONE
+            },
             color,
             ..TextFormat::default()
         }

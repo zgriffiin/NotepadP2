@@ -287,6 +287,11 @@ impl Lines {
             .collect();
     }
 
+    /// True when this is right for the text as it is now.
+    pub fn is_current(&self, doc: &Document) -> bool {
+        self.version == Some(doc.version())
+    }
+
     pub fn addresses(&self) -> &HashMap<String, String> {
         &self.addresses
     }

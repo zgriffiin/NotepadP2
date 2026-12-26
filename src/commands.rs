@@ -2,7 +2,7 @@
 //! shortcuts and right-click menus come from here, so a feature is one entry in a list and
 //! needs no button.
 
-use crate::app::{App, Later};
+use crate::app::{App, Front, Later};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 
 pub struct Command {
@@ -91,6 +91,10 @@ pub fn all() -> impl Iterator<Item = &'static Command> {
 
 /// Runs the commands whose shortcuts were pressed.
 pub fn shortcuts(app: &mut App, ctx: &Context) {
+    if matches!(app.front, Some(Front::Link(_))) {
+        // What was typed there would be lost, and the text behind it would change.
+        return;
+    }
     let keys = |c: &'static Command| c.keys.iter().map(move |k| (k, c));
     let mut shortcuts: Vec<(&KeyboardShortcut, &Command)> = all().flat_map(keys).collect();
     // Ctrl+Shift+S also matches Ctrl+S, so the shortcuts with more keys go first.

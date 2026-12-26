@@ -140,6 +140,20 @@ impl Rich {
         self.wraps.len() - 1
     }
 
+    /// Makes one link of all of it, in place of the links in it. Pictures stay.
+    pub fn link(&mut self, address: &str) {
+        let wrap = self.wrap("[".into(), format!("]({address})"));
+        for cell in &mut self.cells {
+            let is_picture = |m: &Mark| matches!(m, Mark::Link(w) if self.wraps[*w].0.starts_with('!'));
+            cell.marks.retain(|m| !matches!(m, Mark::Link(_)) || is_picture(m));
+            let is_text = !has(&cell.marks, Mark::Code(0)) && !cell.marks.iter().any(is_picture);
+            if is_text && matches!(cell.raw.as_str(), "[" | "]" | "\\") {
+                cell.raw.insert(0, '\\');
+            }
+            cell.marks.push(Mark::Link(wrap));
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
@@ -313,6 +327,13 @@ impl Rich {
             let code = open.iter().position(|(m, _)| matches!(m, Mark::Code(_)));
             if let Some(code) = code.filter(|_| cell.marks.iter().any(|m| is_new(&m, &open[..keep]))) {
                 keep = keep.min(code);
+            }
+            // A link stays one, so bold text that ends inside it starts again there.
+            let is_link = |m: &&Mark| matches!(m, Mark::Link(_));
+            for link in cell.marks.iter().filter(|m| is_link(m) && is_new(m, &open)) {
+                let end = self.run_end(index, *link);
+                let ends_inside = |(m, _): &(Mark, String)| self.run_end(index, *m) < end;
+                keep = keep.min(open.iter().position(ends_inside).unwrap_or(keep));
             }
             for (_, close) in open.drain(keep..).rev() {
                 len += close.chars().count();

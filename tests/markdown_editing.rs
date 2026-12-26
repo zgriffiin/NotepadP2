@@ -225,6 +225,7 @@ fn enter_starts_paragraphs_items_and_rows() {
 #[test]
 fn backspace_takes_the_format_away_first_and_then_joins() {
     check(&[
+        ("a\n\n```\n‸\n```\n\nb", &[BACK], "a\n\n‸\n\nb", "a\n\n\n\nb"),
         ("# ‸Title", &[BACK], "‸Title", "Title"),
         ("a\n\n## ‸Title", &[BACK, BACK], "a‸Title", "aTitle"),
         ("‸Title\n===\n\nb", &[BACK], "‸Title\n\nb", "Title\n\nb"),
@@ -435,21 +436,26 @@ fn pasted_markdown_becomes_what_it_says() {
 }
 
 #[test]
-fn a_link_is_made_changed_and_removed_in_its_box() {
-    let mut app = open("See «the site» now");
-    app.ctrl(Key::K);
-    app.type_text("example.org/a b");
-    app.press(Key::Enter);
-    assert_eq!(app.text(), "See [the site](<example.org/a b>) now");
-    assert_eq!(app.shown(), "See the site now");
-    app.press(Key::ArrowLeft);
-    app.command("Insert link");
-    app.ctrl(Key::A);
-    app.type_text("https://example.org");
-    app.click("Save link");
-    assert_eq!(app.text(), "See [the site](https://example.org) now");
-    app.press(Key::ArrowLeft);
-    app.command("Insert link");
-    app.click("Remove link");
-    assert_eq!(app.text(), "See the site now");
+fn home_and_end_stay_in_a_table_cell() {
+    let table = "| aa | b ‸b |\n|--|--|\n| c | d |";
+    check(&[
+        (
+            table,
+            &[Press(Key::Home), Type("x")],
+            "| aa | x‸b b |\n|--|--|\n| c | d |",
+            "aa\txb b\n\nc\td",
+        ),
+        (
+            table,
+            &[Press(Key::End), Type("x")],
+            "| aa | b bx‸ |\n|--|--|\n| c | d |",
+            "aa\tb bx\n\nc\td",
+        ),
+        (
+            "| a‸a | b |\n|--|--|",
+            &[Press(Key::End), Type("x")],
+            "| aax‸ | b |\n|--|--|",
+            "aax\tb\n",
+        ),
+    ]);
 }

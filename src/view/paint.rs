@@ -24,7 +24,7 @@ impl View {
             Rect::from_x_y_ranges(cx.area.left() - 4.0..=frame.right(), frame.y_range()).intersect(cx.ui.clip_rect()),
         );
         let selection = cx.doc.selection();
-        let selected = p.accent.gamma_multiply(if focused { 0.30 } else { 0.18 });
+        let selected = selection_color(p, cx.look.dark, focused);
         for placed in &self.placed {
             let origin = pos2(cx.area.left() - self.left, cx.area.top() + placed.y);
             let piece = self.piece_range(placed);
@@ -172,4 +172,11 @@ fn mark_color(p: &Palette, mark: Mark) -> Color32 {
         Mark::Pair => p.accent.gamma_multiply(0.22),
         Mark::Problem => p.danger,
     }
+}
+
+/// Behind selected text. Weak text on it keeps a contrast of 4.5 to 1.
+fn selection_color(p: &Palette, dark: bool, focused: bool) -> Color32 {
+    let strength = if dark { 0.15 } else { 0.2 };
+    p.accent
+        .gamma_multiply(if focused { strength } else { strength * 0.65 })
 }

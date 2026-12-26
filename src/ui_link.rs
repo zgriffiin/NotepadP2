@@ -3,22 +3,28 @@
 use crate::app::{App, Front};
 use crate::present::{Format, Link};
 use crate::theme::{self, Palette};
-use crate::widgets::{Kind, button, in_front};
+use crate::widgets::{Kind, button, in_front, says_itself};
 use eframe::egui::{self, FontId, Key, Margin, Modifiers, RichText, TextEdit, Ui, WidgetInfo};
 
 pub struct LinkBox {
     link: Link,
     /// True for a link that is there already.
     is_change: bool,
+    /// False also for an address that is text itself, which stays a link.
+    can_remove: bool,
     is_new: bool,
+    /// Enter was pressed without an address.
+    is_missing: bool,
 }
 
 impl LinkBox {
     pub fn new(link: Link) -> Self {
         Self {
             is_change: !link.address.is_empty(),
+            can_remove: link.address.trim_start_matches("mailto:") != link.text,
             link,
             is_new: true,
+            is_missing: false,
         }
     }
 }
@@ -55,25 +61,32 @@ fn contents(ui: &mut Ui, state: &mut LinkBox, p: &Palette) -> Option<Choice> {
     let mut choice = None;
     let in_field = ui.ctx().text_edit_focused();
     let enter = in_field && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-    if enter && !state.link.address.trim().is_empty() {
+    let has_address = !state.link.address.trim().is_empty();
+    if enter && has_address {
         choice = Some(Choice::Save);
     }
-    let text = field(ui, "Text", &mut state.link.text, p);
+    state.is_missing = !has_address && (state.is_missing || enter);
+    let text = field(ui, "Text to display", &mut state.link.text, p);
     let address = field(ui, "Address", &mut state.link.address, p);
     if std::mem::take(&mut state.is_new) {
         // The address is what is missing, unless there is no text for the link yet.
         let first = if state.link.text.is_empty() { text } else { address };
         first.request_focus();
+    } else if enter && !has_address {
+        address.request_focus();
     }
-    ui.label(
-        RichText::new("A web page, an e-mail address, or the path of a file.")
-            .size(12.0)
-            .color(p.text_weak),
-    );
+    let (note, color) = if state.is_missing {
+        ("Enter an address.", p.danger)
+    } else {
+        ("A web page, an e-mail address, or the path of a file.", p.text_weak)
+    };
+    let note = ui.label(RichText::new(note).size(12.0).color(color));
+    if state.is_missing {
+        says_itself(&note);
+    }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let save = if state.is_change { "Save link" } else { "Insert" };
-        let has_address = !state.link.address.trim().is_empty();
         ui.add_enabled_ui(has_address, |ui| {
             if button(ui, save, Kind::Primary).clicked() {
                 choice = Some(Choice::Save);
@@ -82,7 +95,7 @@ fn contents(ui: &mut Ui, state: &mut LinkBox, p: &Palette) -> Option<Choice> {
         if button(ui, "Cancel", Kind::Secondary).clicked() {
             choice = Some(Choice::Cancel);
         }
-        if state.is_change && button(ui, "Remove link", Kind::Secondary).clicked() {
+        if state.is_change && state.can_remove && button(ui, "Remove link", Kind::Secondary).clicked() {
             choice = Some(Choice::Remove);
         }
     });

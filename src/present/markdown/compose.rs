@@ -34,7 +34,14 @@ impl Markdown {
 
     /// The looks that text typed at the caret has.
     pub fn looks_at(&mut self, doc: &Document, at: usize) -> Vec<Mark> {
-        if let Some(marks) = self.take_pending(doc, at) {
+        let marks = self.looks_now(doc, at);
+        self.pending = None;
+        marks
+    }
+
+    /// The same, and the looks that wait for the next text go on waiting.
+    pub fn looks_now(&self, doc: &Document, at: usize) -> Vec<Mark> {
+        if let Some(marks) = self.pending_at(doc, at) {
             return marks;
         }
         let Some(para) = self.para_at(doc, at) else {
@@ -310,7 +317,7 @@ fn end_of_lines(para: &Para, from: usize) -> usize {
 
 /// The looks of the first character of `gone`, for text in its place. A link and code only go on
 /// when they start before it.
-fn looks_of_first(gone: &Rich, before: &Rich) -> Vec<Mark> {
+pub fn looks_of_first(gone: &Rich, before: &Rich) -> Vec<Mark> {
     let goes_on = |mark: &Mark| before.cells.last().is_some_and(|c| has(&c.marks, *mark));
     let marks = gone.cells.first().map(|c| c.marks.clone()).unwrap_or_default();
     let is_kept = |m: &Mark| !matches!(m, Mark::Link(_) | Mark::Code(_)) || goes_on(m);

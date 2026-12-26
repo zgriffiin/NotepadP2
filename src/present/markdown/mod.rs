@@ -12,6 +12,7 @@ mod inline;
 mod items;
 mod keys;
 mod lines;
+mod link;
 mod para;
 mod restyle;
 mod rich;
@@ -109,7 +110,19 @@ impl Presenter for Markdown {
         self.change(doc, format);
     }
 
-    fn link(&mut self, doc: &Document) -> Link {
+    fn is_on(&self, doc: &Document, format: &Format) -> bool {
+        self.is_on(doc, format)
+    }
+
+    fn name_here(&self, doc: &Document) -> String {
+        if self.lines.is_current(doc) {
+            self.name_here(doc)
+        } else {
+            String::new()
+        }
+    }
+
+    fn link(&mut self, doc: &Document) -> Option<Link> {
         self.sync(doc);
         self.link_here(doc)
     }

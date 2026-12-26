@@ -23,6 +23,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Bold",
         keys: &[key(CTRL, Key::B)],
         words: "strong format",
+        on: Some(|app| app.is_on(&Format::Bold)),
         run: |app, _| app.format(Format::Bold),
         ..FORMAT
     },
@@ -30,12 +31,14 @@ pub const COMMANDS: &[Command] = &[
         name: "Italic",
         keys: &[key(CTRL, Key::I)],
         words: "emphasis format",
+        on: Some(|app| app.is_on(&Format::Italic)),
         run: |app, _| app.format(Format::Italic),
         ..FORMAT
     },
     Command {
         name: "Strikethrough",
         words: "crossed out format",
+        on: Some(|app| app.is_on(&Format::Strike)),
         run: |app, _| app.format(Format::Strike),
         ..FORMAT
     },
@@ -43,6 +46,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Heading 1",
         keys: &[key(CTRL, Key::Num1)],
         words: "title format",
+        on: Some(|app| app.is_on(&Format::Heading(1))),
         run: |app, _| app.format(Format::Heading(1)),
         ..FORMAT
     },
@@ -50,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Heading 2",
         keys: &[key(CTRL, Key::Num2)],
         words: "title format",
+        on: Some(|app| app.is_on(&Format::Heading(2))),
         run: |app, _| app.format(Format::Heading(2)),
         ..FORMAT
     },
@@ -57,6 +62,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Heading 3",
         keys: &[key(CTRL, Key::Num3)],
         words: "title format",
+        on: Some(|app| app.is_on(&Format::Heading(3))),
         run: |app, _| app.format(Format::Heading(3)),
         ..FORMAT
     },
@@ -64,6 +70,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Normal text",
         keys: &[key(CTRL_SHIFT, Key::N)],
         words: "paragraph body format",
+        on: Some(|app| app.is_on(&Format::Heading(0))),
         run: |app, _| app.format(Format::Heading(0)),
         ..FORMAT
     },
@@ -71,18 +78,21 @@ pub const COMMANDS: &[Command] = &[
         name: "Bulleted list",
         keys: &[key(CTRL_SHIFT, Key::L)],
         words: "items format",
+        on: Some(|app| app.is_on(&Format::Bullets)),
         run: |app, _| app.format(Format::Bullets),
         ..FORMAT
     },
     Command {
         name: "Numbered list",
         words: "items format",
+        on: Some(|app| app.is_on(&Format::Numbers)),
         run: |app, _| app.format(Format::Numbers),
         ..FORMAT
     },
     Command {
         name: "Checklist",
         words: "items tasks to-do format",
+        on: Some(|app| app.is_on(&Format::Checks)),
         run: |app, _| app.format(Format::Checks),
         ..FORMAT
     },
@@ -90,30 +100,35 @@ pub const COMMANDS: &[Command] = &[
         name: "Check or uncheck item",
         keys: &[key(CTRL, Key::Enter)],
         words: "task done to-do",
+        when: |app| (FORMAT.when)(app) && app.tab().view.has_check(&app.tab().doc),
         run: |app, _| app.format(Format::Check),
-        ..FORMAT
+        ..BASE
     },
     Command {
         name: "Quote",
         words: "format",
+        on: Some(|app| app.is_on(&Format::Quote)),
         run: |app, _| app.format(Format::Quote),
         ..FORMAT
     },
     Command {
         name: "Code",
         words: "format",
+        on: Some(|app| app.is_on(&Format::Code)),
         run: |app, _| app.format(Format::Code),
         ..FORMAT
     },
     Command {
-        name: "Insert link",
+        name: "Insert or change link",
         keys: &[key(CTRL, Key::K)],
-        words: "change remove address web page",
+        words: "remove address web page",
         menu: Menu::Text,
         run: |app, _| {
             let tab = app.tab_mut();
-            let link = LinkBox::new(tab.view.link(&tab.doc));
-            app.toggle(Front::Link(link));
+            match tab.view.link(&tab.doc) {
+                Some(link) => app.toggle(Front::Link(LinkBox::new(link))),
+                None => app.tell("There can't be a link in this part of the text.", true),
+            }
         },
         ..FORMAT
     },
@@ -184,6 +199,11 @@ impl App {
         tab.view.format(&mut tab.doc, format);
     }
 
+    fn is_on(&self, format: &Format) -> bool {
+        let tab = self.tab();
+        tab.view.is_on(&tab.doc, format)
+    }
+
     /// Puts `show` in place of what opens an address or a document in Windows, for tests.
     pub fn set_show(&mut self, show: fn(&OsStr)) {
         self.show = show;
@@ -203,12 +223,9 @@ impl App {
             return;
         }
         let folder = self.tab().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-        let Some(path) = file_of(address, folder) else {
-            self.tell(
-                "This link doesn't lead to a web page, an e-mail address or a file.",
-                true,
-            );
-            return;
+        let path = match file_of(address, folder) {
+            Ok(path) => path,
+            Err(why) => return self.tell(why, true),
         };
         self.files.look_up(move || {
             if !path.exists() {
@@ -242,22 +259,41 @@ pub fn show(address: &OsStr) {
     }
 }
 
-/// The file that the address of a link names. A path to another computer is not one, because
-/// even asking whether the file is there sends the user's name to it.
-fn file_of(address: &str, folder: Option<PathBuf>) -> Option<PathBuf> {
-    let address = address.split(['#', '?']).next().filter(|a| !a.is_empty())?;
-    let address = match address.get(..8) {
-        Some(scheme) if scheme.eq_ignore_ascii_case("file:///") => &address[8..],
-        _ => address,
+const NO_ADDRESS: &str = "This link doesn't lead to a web page, an e-mail address or a file.";
+const FAR: &str = "A link doesn't open a file on another computer. Open the file from Windows Explorer.";
+const NO_FOLDER: &str = "Save this note first. The path in this link starts from the folder that the note is in.";
+
+/// The file that the address of a link names, or why there is none. A path to another computer
+/// is not one, because even asking whether the file is there sends the user's name to it.
+fn file_of(address: &str, folder: Option<PathBuf>) -> Result<PathBuf, &'static str> {
+    let address = address.split(['#', '?']).next().unwrap_or_default();
+    let starts = |scheme: &str| {
+        address
+            .get(..scheme.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+    };
+    let address = match () {
+        () if starts("file:///") => &address[8..],
+        () if starts("file://") => return Err(FAR),
+        () => address,
     };
     let path = decoded(address).replace('/', "\\");
     let drive = path.as_bytes().get(1) == Some(&b':');
-    if path.starts_with("\\\\") || (path.contains(':') && !(drive && path.matches(':').count() == 1)) {
-        return None;
+    if path.starts_with("\\\\") {
+        return Err(FAR);
     }
-    let path = if drive { PathBuf::from(path) } else { folder?.join(path) };
-    let is_far = path.to_string_lossy().starts_with("\\\\");
-    (!is_far).then_some(path)
+    if path.is_empty() || (path.contains(':') && !(drive && path.matches(':').count() == 1)) {
+        return Err(NO_ADDRESS);
+    }
+    let path = if drive {
+        PathBuf::from(path)
+    } else {
+        folder.ok_or(NO_FOLDER)?.join(path)
+    };
+    if path.to_string_lossy().starts_with("\\\\") {
+        return Err(FAR);
+    }
+    Ok(path)
 }
 
 /// Text with characters such as `%20` in their usual form.

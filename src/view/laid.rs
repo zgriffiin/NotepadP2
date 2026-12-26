@@ -145,6 +145,20 @@ impl Laid {
         })
     }
 
+    pub fn has_check(&self) -> bool {
+        self.targets.iter().any(|t| matches!(t.action, Action::Check(_)))
+    }
+
+    /// The left and the right edge of the room of the part that shows `at`.
+    pub fn room(&self, at: usize) -> (f32, f32) {
+        let part = self.spot(at).part;
+        let left = self.columns.get(part).copied().unwrap_or(0.0);
+        (
+            left,
+            self.columns.get(part + 1).map_or(f32::INFINITY, |next| next - 1.0),
+        )
+    }
+
     /// True when the shown text is just the text of the document.
     pub fn is_whole(&self) -> bool {
         self.parts.iter().all(|p| p.map.is_whole())

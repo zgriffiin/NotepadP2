@@ -174,6 +174,8 @@ impl Markdown {
                 return true;
             }
             Kind::Paragraph if block.start != here.line => return false,
+            // A block of code without any code goes.
+            Kind::Code if block.len() == 3 && here.is_empty() && self.unfence(doc, here.line) => return true,
             Kind::Paragraph => {}
             _ => return self.leave_quote(doc, &here) || self.delete_rule(doc),
         }

@@ -235,7 +235,7 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let y = laid.caret(from - at.start).center().y;
-        at.start + laid.hit(pos2(f32::INFINITY, y))
+        at.start + laid.hit(pos2(laid.room(from - at.start).1, y))
     }
 
     /// The start of the row, or, on the first row of a line, the first character that is not a
@@ -244,8 +244,10 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let y = laid.caret(from - at.start).center().y;
-        let start = at.start + laid.hit(pos2(0.0, y));
-        if start != at.start + laid.hit(pos2(0.0, 0.0)) {
+        // In a table, a cell has rows of its own.
+        let left = laid.room(from - at.start).0;
+        let start = at.start + laid.hit(pos2(left, y));
+        if start != at.start + laid.hit(pos2(left, 0.0)) {
             return start;
         }
         let spaces = cx.doc.text().chars_at(start).take_while(|c| *c == ' ' || *c == '\t');
