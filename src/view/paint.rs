@@ -1,6 +1,6 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
-use super::{Cx, Mark, Placed, View};
+use super::{Cx, Mark, Marks, Placed, View};
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -30,7 +30,7 @@ impl View {
                 let room = Rect::from_min_size(origin, vec2(cx.area.width(), placed.laid.height));
                 backdrop(&text, room);
             }
-            for (range, mark) in self.marks_in(&piece) {
+            for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
                 fill(&text, placed, origin, range, mark_color(p, *mark));
             }
             fill(&text, placed, origin, &selection.range(), selected);
@@ -47,12 +47,6 @@ impl View {
 
     fn piece_range(&self, placed: &Placed) -> Range<usize> {
         placed.at.start..placed.at.start + self.index.piece(placed.at).chars
-    }
-
-    fn marks_in(&self, piece: &Range<usize>) -> &[(Range<usize>, Mark)] {
-        let from = self.marks.partition_point(|(r, _)| r.end <= piece.start);
-        let to = self.marks.partition_point(|(r, _)| r.start < piece.end);
-        &self.marks[from..to.max(from)]
     }
 
     /// A selected line end shows as a narrow block, so an empty line shows that it is selected.
@@ -120,6 +114,13 @@ impl View {
     }
 }
 
+/// The marks that touch a piece. They are in ascending order.
+fn marks_in<'a>(marks: &'a Marks, piece: &Range<usize>) -> &'a [(Range<usize>, Mark)] {
+    let from = marks.partition_point(|(r, _)| r.end <= piece.start);
+    let to = marks.partition_point(|(r, _)| r.start < piece.end);
+    &marks[from..to.max(from)]
+}
+
 fn number_font(size: f32) -> FontId {
     FontId::monospace(size * 0.85)
 }
@@ -140,6 +141,7 @@ fn mark_color(p: &Palette, mark: Mark) -> Color32 {
     match mark {
         Mark::Match => p.mark,
         Mark::CurrentMatch => p.mark_current,
+        Mark::Pair => p.accent.gamma_multiply(0.22),
         Mark::Problem => p.danger.gamma_multiply(0.25),
     }
 }

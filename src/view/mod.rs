@@ -8,7 +8,7 @@ mod motion;
 mod paint;
 mod scroll;
 
-use crate::doc::Document;
+use crate::doc::{Change, Document};
 use crate::present::{Look, Presenter, Source};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
@@ -32,7 +32,21 @@ pub enum Mark {
     Match,
     CurrentMatch,
     Problem,
+    /// A bracket or tag that belongs to the one at the caret.
+    Pair,
 }
+
+/// Who marks the text. Each has marks of its own, so one does not wipe out those of another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Pair,
+    Problems,
+    Find,
+}
+
+const LAYERS: usize = 3;
+
+type Marks = Vec<(Range<usize>, Mark)>;
 
 /// How the text area is to show its text.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +90,8 @@ pub struct View {
     goal_x: Option<f32>,
     /// Scroll to the caret in the next frame.
     reveal: bool,
-    marks: Vec<(Range<usize>, Mark)>,
+    /// The marks of each layer, the first drawn first.
+    marks: [Marks; LAYERS],
     last_input: f64,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
@@ -111,7 +126,7 @@ impl View {
             placed: Vec::new(),
             goal_x: None,
             reveal: false,
-            marks: Vec::new(),
+            marks: Default::default(),
             last_input: 0.0,
             laid_now: 0,
             laid_out: 0,
@@ -137,9 +152,16 @@ impl View {
         self.anchor = anchor;
     }
 
-    /// Marks ranges of text, in ascending order.
-    pub fn set_marks(&mut self, marks: Vec<(Range<usize>, Mark)>) {
-        self.marks = marks;
+    /// Marks ranges of text, in ascending order, in place of the marks this layer had. When the
+    /// text changes, the marks move with it until they are set again.
+    pub fn set_marks(&mut self, layer: Layer, marks: Marks) {
+        self.marks[layer as usize] = marks;
+    }
+
+    fn move_marks(&mut self, change: Change) {
+        for (range, _) in self.marks.iter_mut().flatten() {
+            *range = change.moved(range.start)..change.moved(range.end);
+        }
     }
 
     /// How many pieces of text the last frame laid out, for the speed tests.
@@ -226,6 +248,7 @@ impl View {
         match changes.as_deref() {
             Some([change]) => {
                 self.index.follow(*change, doc.text());
+                self.move_marks(*change);
                 self.anchor.start = change.moved(self.anchor.start);
                 if let Some(range) = self.presenter.changed(doc, *change) {
                     self.index.forget(range.start, range.end);
@@ -233,6 +256,7 @@ impl View {
             }
             _ => {
                 for change in changes.iter().flatten() {
+                    self.move_marks(*change);
                     self.anchor.start = change.moved(self.anchor.start);
                     self.presenter.changed(doc, *change);
                 }
