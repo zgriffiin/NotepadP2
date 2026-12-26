@@ -92,6 +92,9 @@ impl<'a> Parts<'a> {
             } else {
                 1
             };
+            if rest.starts_with("</\u{a0}") {
+                reading.check_no_break(at..at + 4);
+            }
             reading.report(at..at + len, |line| match &rest[..len] {
                 "</" => format!("The end tag </ on line {line} has no name."),
                 "<>" => format!("The tag <> on line {line} has no name."),
@@ -290,6 +293,9 @@ impl Tag<'_> {
     fn value(&mut self, reading: &mut Reading<'_>, range: Range<usize>, what: &str) {
         let rest = &self.text[self.at..];
         let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            if rest.starts_with('\u{a0}') {
+                reading.check_no_break(self.at..self.at + 2);
+            }
             self.skip(|c| !c.is_whitespace() && !"<>".contains(c));
             return reading.report(range, |line| {
                 format!("The value of the attribute {what} on line {line} needs quotes around it.")

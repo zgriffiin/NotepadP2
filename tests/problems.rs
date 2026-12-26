@@ -20,6 +20,16 @@ const XML: &[(&str, &str, &str)] = &[
         "\u{a0}",
     ),
     (
+        "<a b=\u{a0}\"1\"/>",
+        "Line 1 has a no-break space. Replace it with an ordinary space.",
+        "\u{a0}",
+    ),
+    (
+        "<a></\u{a0}a>",
+        "Line 1 has a no-break space. Replace it with an ordinary space.",
+        "\u{a0}",
+    ),
+    (
         "<a/>\n\u{a0}",
         "Line 2 has a no-break space. Replace it with an ordinary space.",
         "\u{a0}",
@@ -254,7 +264,7 @@ fn what_the_app_says_leaves_the_text_and_its_buttons_in_view() {
     app.press(Key::F8);
     let shown = app.shown();
     let below = shown.split("<b x=1/>").nth(1).expect("the error is in view");
-    assert!(below.lines().count() > 3, "{shown}");
+    assert!(below.lines().count() > 5, "{shown}");
 
     let rows = "<Row><Number>BLD-2026-0042</Number></Row>".repeat(100);
     let mut app = open("export.xml", &format!("<Rows>{rows}</Rows>"));
@@ -280,6 +290,9 @@ fn a_message_about_a_text_goes_away_with_it() {
     app.ctrl(Key::N);
     assert!(!app.sees(says), "it is not about the new note");
     app.click("bad.xml");
+    fail(&mut app);
+    app.press(Key::Escape);
+    assert!(!app.sees(says), "Escape dismisses it");
     fail(&mut app);
     app.type_text(" ");
     assert!(!app.sees(says), "the text it is about has changed");

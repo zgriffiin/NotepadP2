@@ -1,6 +1,6 @@
 //! The window: the bar with the tabs, and the text.
 
-use crate::app::App;
+use crate::app::{App, Message};
 use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
@@ -30,8 +30,8 @@ impl eframe::App for App {
         self.finish_file_work();
         self.keep_window_place(ctx);
         commands::shortcuts(self, ctx);
-        // Escape dismisses a problem once nothing else is open that it closes.
-        if self.message.as_ref().is_some_and(|m| m.is_problem)
+        // Escape dismisses a message once nothing else is open that it closes.
+        if self.message.as_ref().is_some_and(Message::can_dismiss)
             && !self.dialog_open()
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
@@ -121,7 +121,7 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     // A long message wraps, and its buttons stay beside it.
-                    let can_dismiss = message.is_problem || message.about.is_some();
+                    let can_dismiss = message.can_dismiss();
                     let buttons = u8::from(can_dismiss) + u8::from(message.action.is_some());
                     let button_width = f32::from(buttons) * 100.0;
                     let widest = (ctx.content_rect().width() - 60.0).min(640.0) - button_width;

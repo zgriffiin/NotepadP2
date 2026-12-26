@@ -56,6 +56,13 @@ pub(crate) enum Front {
     Settings(bool),
 }
 
+impl Message {
+    /// True for one that stays long enough to be in the way.
+    pub(crate) fn can_dismiss(&self) -> bool {
+        self.is_problem || self.about.is_some()
+    }
+}
+
 /// A line of text over the foot of the window.
 pub struct Message {
     pub text: String,
