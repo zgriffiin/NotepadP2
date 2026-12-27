@@ -343,6 +343,9 @@ fn file_of(address: &str, folder: Option<PathBuf>) -> Result<PathBuf, &'static s
     } else {
         folder.ok_or(NO_FOLDER)?.join(path)
     };
+    // Without parts such as `.\`, which would make Windows look for a program after all (see
+    // `open_link`), and which could hide a path to another computer.
+    let path = std::path::absolute(path).map_err(|_| NO_ADDRESS)?;
     if path.to_string_lossy().starts_with("\\\\") {
         return Err(FAR);
     }

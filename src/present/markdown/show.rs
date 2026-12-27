@@ -291,7 +291,7 @@ impl Shower<'_> {
         for (cell, column) in cells.into_iter().zip(&table.columns) {
             let para = Para::new(self.lines, &chars, cell, source.start);
             let mut text = style::text(&para, 0..para.text.len(), base, self.look, column.width, source.start);
-            let spare = column.width - style::width_of(&text, self.look);
+            let spare = column.width - style::widths_of(&text, self.look).0;
             shown.columns.push(left + column.left);
             shown.fills.append(&mut text.fills);
             shown.targets.append(&mut text.targets);

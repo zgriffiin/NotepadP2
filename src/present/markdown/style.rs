@@ -299,18 +299,19 @@ pub fn code_fill(look: &Look) -> Color32 {
     look.palette.bg
 }
 
-/// The width of text on one row, about as it is laid out.
-pub fn width_of(text: &Text, look: &Look) -> f32 {
+/// The width of text on one row and that of its longest word, about as they are laid out.
+pub fn widths_of(text: &Text, look: &Look) -> (f32, f32) {
+    let (mut all, mut word, mut longest) = (0.0_f32, 0.0_f32, 0.0_f32);
     look.ctx.fonts_mut(|fonts| {
-        let sections = text.job.sections.iter();
-        let width: f32 = sections
-            .map(|s| {
-                let chars = text.job.text[s.byte_range.start.0..s.byte_range.end.0].chars();
-                chars
-                    .map(|c| fonts.glyph_width(&s.format.font_id, c) + s.format.extra_letter_spacing)
-                    .sum::<f32>()
-            })
-            .sum();
-        width.ceil() + 2.0
-    })
+        for section in &text.job.sections {
+            let format = &section.format;
+            for c in text.job.text[section.byte_range.start.0..section.byte_range.end.0].chars() {
+                let width = fonts.glyph_width(&format.font_id, c) + format.extra_letter_spacing;
+                all += width;
+                word = if c.is_whitespace() { 0.0 } else { word + width };
+                longest = longest.max(word);
+            }
+        }
+    });
+    (all.ceil() + 2.0, longest.ceil() + 2.0)
 }

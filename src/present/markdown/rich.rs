@@ -238,6 +238,51 @@ impl Rich {
                 start = end.max(start + 1);
             }
         }
+        if kinds.iter().any(|m| matches!(m, Mark::Link(_))) {
+            self.tidy_links();
+        }
+    }
+
+    /// Bold text that goes on across one end of a link is written in two parts, because the link
+    /// stays one. Spaces where it is cut are not bold, as the signs would not work beside them.
+    fn tidy_links(&mut self) {
+        let mut at = 0;
+        while at < self.cells.len() {
+            let link = self.cells[at].marks.iter().find(|m| matches!(m, Mark::Link(_)));
+            let Some(link) = link.copied() else {
+                at += 1;
+                continue;
+            };
+            let end = self.run_end(at, link);
+            for mark in [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike] {
+                let goes_over = |i: usize| {
+                    i > 0
+                        && self.cells[i - 1..]
+                            .iter()
+                            .take(2)
+                            .filter(|c| has(&c.marks, mark))
+                            .count()
+                            == 2
+                };
+                let is_all = self.run_end(at, mark) >= end;
+                let (at_start, at_end) = (goes_over(at) && !is_all, goes_over(end) && !is_all);
+                if at_start {
+                    self.free_spaces(at, mark);
+                }
+                if at_end {
+                    self.free_spaces(end, mark);
+                }
+            }
+            at = end;
+        }
+    }
+
+    /// Takes a look away from the spaces around a place.
+    fn free_spaces(&mut self, at: usize, mark: Mark) {
+        let (before, after) = self.cells.split_at_mut(at);
+        let before = before.iter_mut().rev().take_while(|c| c.shown.is_whitespace());
+        let after = after.iter_mut().take_while(|c| c.shown.is_whitespace());
+        before.chain(after).for_each(|cell| cell.marks.retain(|m| !m.is(mark)));
     }
 
     /// The end of the run of characters with this look that starts at `from`.

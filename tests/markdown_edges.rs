@@ -170,3 +170,44 @@ fn what_is_at_the_caret_has_a_name() {
         );
     }
 }
+
+/// An edit can be made in several steps. All that looks different after any of them shows anew.
+#[test]
+fn nothing_shows_as_it_was_before_an_edit() {
+    check(&[
+        (
+            "«[a]: http://x.y»\n\nmore\n\nand\n\nSee [a] here.",
+            &[Type("x")],
+            "x‸\n\nmore\n\nand\n\nSee [a] here.",
+            "x\n\nmore\n\nand\n\nSee [a] here.",
+        ),
+        (
+            "a\n\n«<!--\nx»\n\n**b**\n\n- c\n\n**d**\n\n-->\n\nend",
+            &[Type("x")],
+            "a\n\nx‸\n\n**b**\n\n- c\n\n**d**\n\n-->\n\nend",
+            "a\n\nx\n\nb\n\n• c\n\nd\n\n-->\n\nend",
+        ),
+    ]);
+}
+
+/// Enter over a selection is one step for undo everywhere, and a line end of two characters
+/// stays whole where the lines around code go.
+#[test]
+fn enter_and_code_in_one_step() {
+    for (before, step, after) in [
+        ("<div>«abc»def", Press(Key::Enter), "<div>\n‸def"),
+        ("---\na: «b»c\n---\n", Press(Key::Enter), "---\na: \n‸c\n---\n"),
+        ("x\n```\r\nco‸de\r\n```\r\nafter", Run("Code"), "x\nco‸de\r\nafter"),
+        (
+            "a «b\n\n```\r\nco»de\r\nx\r\n```\r\nend",
+            BACK,
+            "a ‸\n\n```\r\nde\r\nx\r\n```\r\nend",
+        ),
+    ] {
+        let mut app = open(before);
+        act(&mut app, step);
+        assert_eq!(marked(&app), after, "{before:?}");
+        app.ctrl(Key::Z);
+        assert_eq!(app.text(), before.replace(['«', '»', '‸'], ""), "one undo");
+    }
+}

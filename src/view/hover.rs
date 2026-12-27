@@ -17,12 +17,24 @@ impl View {
                 } else {
                     egui::CursorIcon::Text
                 };
-                let hint = format!("{}\nCtrl+click to open", readable(address));
+                let site =
+                    hidden_site(address).map_or(String::new(), |site| format!("\nThis opens {}", readable(site)));
+                let hint = format!("{}{site}\nCtrl+click to open", readable(address));
                 response.on_hover_cursor(cursor).on_hover_text_at_pointer(hint)
             }
             None => response.on_hover_cursor(egui::CursorIcon::Text),
         }
     }
+}
+
+/// The site of a web address that starts with the name of a user, which can look like another
+/// site, as in `https://bank.com@evil.org`.
+fn hidden_site(address: &str) -> Option<&str> {
+    let (scheme, rest) = address.split_once("://")?;
+    let is_web = ["http", "https"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
+    let whole = rest.split(['/', '\\', '?', '#']).next()?;
+    let (_, site) = whole.rsplit_once('@')?;
+    is_web.then_some(site)
 }
 
 /// The start of an address, with a sign for each character that does not show.

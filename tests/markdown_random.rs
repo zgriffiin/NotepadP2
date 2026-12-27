@@ -111,6 +111,17 @@ fn edit_all_over(source: &str) {
             is_clean && is_table_whole(&app.text().replace("\r\n", "\n")),
             "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}\n{shown}"
         );
+        // What shows is what the text says now, without anything from before the change.
+        let place = app.app().tab().view.anchor();
+        app.app_mut().tab_mut().show_source(false);
+        app.settle();
+        if app.app().tab().view.anchor() == place {
+            assert_eq!(
+                app.shown(),
+                shown,
+                "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}"
+            );
+        }
         if app.text().len() < 150 {
             undo_all(&mut app);
             assert_eq!(app.text(), source);
@@ -235,6 +246,11 @@ fn a_file_full_of_open_signs_opens_quickly() {
         format!("https://a.org/{}", ")".repeat(100_000)),
         "[".repeat(50_000) + &"]".repeat(50_000),
         "- ".repeat(9_000) + "x",
+        many("> ```a\nx\n") + "```\n",
+        many("- ```a\n") + "```\n",
+        many("[](a (") + ")",
+        format!("| a | b |\n|--|--|\n| {} | b |\n", "a ".repeat(9_000))
+            + &format!("| {} | b |\n", "a ".repeat(4_000)).repeat(20),
         named,
     ];
     for source in sources {

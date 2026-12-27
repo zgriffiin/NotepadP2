@@ -275,19 +275,28 @@ impl Markdown {
         self.insert_after(doc, caret, text, kind)
     }
 
+    /// Where the text between the first and the last line of a piece of code is. The last one can
+    /// be missing.
+    pub fn inside_fences(&self, doc: &Document, block: &Range<usize>) -> Range<usize> {
+        let last = self.here(doc, block.end - 1);
+        let is_edge = matches!(last.read.kind, Kind::FenceClose | Kind::FrontEdge) && block.len() > 1;
+        let start = doc.text().line_to_char(block.start + 1);
+        let end = if is_edge {
+            self.here(doc, block.end - 2).end()
+        } else {
+            last.end()
+        };
+        start..end.max(start)
+    }
+
     /// Deletes a part of a table or of code, and keeps the signs that hold it together.
     /// Returns where the caret then goes, too.
     fn cut(&self, doc: &Document, block: &Range<usize>, range: Range<usize>) -> (Vec<Edit>, usize) {
         let is_table = self.lines.kind(block.start) == Kind::TableHead;
         if !is_table {
-            let first = self.here(doc, block.start);
-            let last = self.here(doc, block.end - 1);
-            // The lines with the fences stay.
-            let from = range.start.max(first.end() + 1);
-            let to = match last.read.kind {
-                Kind::FenceClose | Kind::FrontEdge => range.end.min(last.start.saturating_sub(1)),
-                _ => range.end,
-            };
+            // The lines with the fences stay, with their line ends.
+            let inside = self.inside_fences(doc, block);
+            let (from, to) = (range.start.max(inside.start), range.end.min(inside.end));
             let edits = (from < to).then(|| Edit::new(from..to, ""));
             return (edits.into_iter().collect(), range.start);
         }

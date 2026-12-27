@@ -91,6 +91,14 @@ fn a_link_is_made_of_all_kinds_of_text() {
         ),
         ("# «Title»", "Title", "", "# [Title](u.md)", "Title"),
         ("‸", "", "new", "[new](u.md)", "new"),
+        ("‸", "", "t]x", "[t\\]x](u.md)", "t]x"),
+        (
+            "| a |\n|--|\n| ‸ |",
+            "",
+            "q|r",
+            "| a |\n|--|\n| [q\\|r](u.md) |",
+            "a\n\nq|r",
+        ),
     ];
     let mut wrong = Vec::new();
     for (before, text, typed, after, screen) in cases {
@@ -124,6 +132,28 @@ fn a_link_is_made_of_all_kinds_of_text() {
         assert_eq!(app.text(), original, "undo after {before:?}");
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_link_can_go_to_a_folder_and_stand_beside_a_very_long_line() {
+    let mut app = open("the «folder»");
+    app.ctrl(Key::K);
+    app.type_text("C:\\My Projects\\");
+    app.press(Key::Enter);
+    assert_eq!(app.text(), "the [folder](<C:\\My Projects/>)");
+    assert_eq!(app.shown(), "the folder");
+
+    let long = "long ".repeat(5_000);
+    let mut app = open(&format!("«ab\n\ncd\n\nwo»{long}"));
+    app.ctrl(Key::K);
+    app.press_with(Modifiers::SHIFT, Key::Tab);
+    app.ctrl(Key::A);
+    app.type_text("new");
+    app.press(Key::Tab);
+    app.type_text("u.md");
+    app.press(Key::Enter);
+    let start: String = app.text().chars().take(20).collect();
+    assert_eq!(start, "[new](u.md)long long");
 }
 
 #[test]

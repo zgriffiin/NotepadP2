@@ -12,6 +12,8 @@ use std::rc::Rc;
 
 /// How many rows are measured. A row after them that needs more room wraps.
 const MEASURED: usize = 200;
+/// The same for characters, so that typing stays quick in a table with very long cells.
+const MOST_CHARS: usize = 200_000;
 
 pub struct Column {
     pub left: f32,
@@ -65,19 +67,23 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
     let rule = text_of(text, block.start + 1);
     let aligns = signs::alignments(&rule, lines.line(text, block.start + 1).text).unwrap_or_default();
     let mut widths = vec![0.0_f32; aligns.len()];
-    for line in block
-        .clone()
-        .take(MEASURED)
-        .filter(|&l| lines.kind(l) != Kind::TableRule)
-    {
+    // The longest word of each column, so that numbers and words stay whole.
+    let mut least = widths.clone();
+    let mut count = 0;
+    for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
         let mut base = Base::text(look);
         base.bold = lines.kind(line) == Kind::TableHead;
         let chars = text_of(text, line);
         let cells = signs::cells(&chars, lines.line(text, line).text);
-        for (cell, width) in cells.into_iter().zip(&mut widths) {
+        for (cell, (width, least)) in cells.into_iter().zip(widths.iter_mut().zip(&mut least)) {
             let para = Para::new(lines, &chars, cell, 0);
             let shown = style::text(&para, 0..para.text.len(), base, look, f32::INFINITY, 0);
-            *width = width.max(style::width_of(&shown, look));
+            let (all, word) = style::widths_of(&shown, look);
+            (*width, *least) = (width.max(all), least.max(word));
+        }
+        count += chars.len();
+        if count > MOST_CHARS {
+            break;
         }
     }
     let gap = style::body(look.size) * 1.5;
@@ -85,7 +91,9 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
     // An empty column stays wide enough to click in.
     widths.iter_mut().for_each(|width| *width = width.max(gap * 1.5));
     if widths.iter().sum::<f32>() > spare {
-        let least = words(lines, doc, block, look, widths.len());
+        // Very long words, such as addresses, are cut.
+        let most = style::body(look.size) * 10.0;
+        least.iter_mut().for_each(|width| *width = width.min(most));
         fit(&mut widths, &least, spare);
     }
     let mut left = 0.0;
@@ -99,30 +107,6 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
         width: columns.last().map_or(0.0, |c| c.left + c.width),
         columns,
     }
-}
-
-/// The width of the longest word of each column, so that numbers and words stay whole. Very
-/// long ones, such as addresses, are cut.
-fn words(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &Look, count: usize) -> Vec<f32> {
-    let text = doc.text();
-    let mut least = vec![0.0_f32; count];
-    for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
-        let mut base = Base::text(look);
-        base.bold = lines.kind(line) == Kind::TableHead;
-        let chars = text_of(text, line);
-        let cells = signs::cells(&chars, lines.line(text, line).text);
-        for (cell, least) in cells.into_iter().zip(&mut least) {
-            let para = Para::new(lines, &chars, cell, 0);
-            let mut from = 0;
-            for word in para.text.split(|c| c.is_whitespace()) {
-                let shown = style::text(&para, from..from + word.len(), base, look, f32::INFINITY, 0);
-                *least = least.max(style::width_of(&shown, look));
-                from += word.len() + 1;
-            }
-        }
-    }
-    let most = style::body(look.size) * 10.0;
-    least.into_iter().map(|width| width.min(most)).collect()
 }
 
 /// Makes the widths fit in `room` as far as that goes: narrow columns keep theirs, and the wide

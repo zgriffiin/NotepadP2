@@ -68,6 +68,8 @@ struct Bracket {
     open: Range<usize>,
     /// How many runs of signs came before it.
     runs: usize,
+    /// The same for spans.
+    spans: usize,
     active: bool,
 }
 
@@ -82,6 +84,8 @@ struct Finder<'a> {
     signs: usize,
     /// Signs that do not come any more, so they are not looked for again and again.
     missing: Vec<&'static str>,
+    /// Where signs were found, and from where on they were looked for.
+    found: Vec<(&'static str, Range<usize>)>,
 }
 
 pub fn is_sign(c: char) -> bool {
@@ -100,6 +104,7 @@ pub fn spans(text: &[char], addresses: &Addresses) -> Vec<Span> {
         brackets: Vec::new(),
         signs: 0,
         missing: Vec::new(),
+        found: Vec::new(),
     };
     while finder.at < text.len() {
         finder.step();
@@ -136,9 +141,16 @@ impl Finder<'_> {
         if self.missing.contains(&sign) {
             return None;
         }
+        let is_known = |(s, r): &&(&str, Range<usize>)| *s == sign && (r.start..=r.end).contains(&from);
+        if let Some((_, range)) = self.found.iter().find(is_known) {
+            return Some(range.end - from);
+        }
         let chars: Vec<char> = sign.chars().collect();
         let found = self.text.get(from..)?.windows(chars.len()).position(|w| w == chars);
-        if found.is_none() {
+        if let Some(len) = found {
+            self.found.retain(|(s, _)| *s != sign);
+            self.found.push((sign, from..from + len));
+        } else {
             self.missing.push(sign);
         }
         found
@@ -276,6 +288,7 @@ impl Finder<'_> {
         self.brackets.push(Bracket {
             open,
             runs: self.runs.len(),
+            spans: self.spans.len(),
             active: true,
         });
         Some(end)
@@ -290,6 +303,10 @@ impl Finder<'_> {
         }
         let (url, end) = self.target().or_else(|| self.named(text))?;
         self.pair(bracket.runs);
+        // An address in the text of a link is only text.
+        let inside = self.spans.split_off(bracket.spans);
+        let is_text = |s: &Span| s.open.is_empty() && matches!(s.kind, Kind::Address(_));
+        self.spans.extend(inside.into_iter().filter(|s| !is_text(s)));
         let kind = if bracket.open.len() == 2 {
             Kind::Image(url)
         } else {
@@ -357,20 +374,19 @@ impl Finder<'_> {
         let start: String = self.text[at..].iter().take(8).collect::<String>().to_lowercase();
         let scheme = ["https://", "http://"].iter().find(|s| start.starts_with(**s))?;
         let rest = &self.text[at..];
-        let len = rest
-            .iter()
-            .position(|c| c.is_whitespace() || matches!(c, '<' | '`' | '|'));
+        // A closing bracket without an opening one is not part of the address, and `]` can end
+        // the text of a link.
+        let mut open = 0;
+        let len = rest.iter().position(|c| {
+            open += i32::from(*c == '[') - i32::from(*c == ']');
+            open < 0 || c.is_whitespace() || matches!(c, '<' | '`' | '|')
+        });
         let mut end = len.unwrap_or(rest.len());
-        // A closing bracket without an opening one is not part of the address.
         let count = |sign: char| rest[..end].iter().filter(|c| **c == sign).count();
-        let mut spare = [
-            (')', count(')').saturating_sub(count('('))),
-            (']', count(']').saturating_sub(count('['))),
-        ];
+        let mut spare = count(')').saturating_sub(count('('));
         while let Some(&last) = rest[..end].last() {
-            let bracket = spare.iter_mut().find(|(sign, count)| *sign == last && *count > 0);
-            if let Some((_, count)) = bracket {
-                *count -= 1;
+            if last == ')' && spare > 0 {
+                spare -= 1;
             } else if !".,;:!?'\"*_~".contains(last) {
                 break;
             }
@@ -395,9 +411,9 @@ fn fits(opener: &Run, closer: &Run) -> bool {
 /// The address at `start` inside the brackets of a link, and where it ends.
 fn url(text: &[char], start: usize) -> Option<(String, usize)> {
     if text.get(start) == Some(&'<') {
-        let len = text[start..].iter().position(|c| matches!(c, '>' | '\n'))?;
-        let url: String = text[start + 1..start + len].iter().collect();
-        return (text[start + len] == '>').then_some((url, start + len + 1));
+        let inside = &text[start + 1..];
+        let len = inside.iter().position(|c| matches!(c, '<' | '>' | '\n'))?;
+        return (inside[len] == '>').then(|| (inside[..len].iter().collect(), start + len + 2));
     }
     let (mut at, mut open) = (start, 0);
     let mut url = String::new();

@@ -26,6 +26,10 @@ impl Markdown {
                         crate::edits::replace(doc, range, "", doc::Kind::Whole);
                     }
                     self.sync(doc);
+                    if !self.enter(doc, modifiers.shift) {
+                        crate::edits::new_line(doc);
+                    }
+                    return true;
                 }
                 self.enter(doc, modifiers.shift)
             }

@@ -109,13 +109,18 @@ impl Markdown {
         let parts = self.selected_parts(doc);
         if is_new && parts.len() > 1 {
             // The new text takes the place of all that was selected.
-            self.put(doc, range, "", doc::Kind::Whole);
+            let is_put = self.put(doc, range, "", doc::Kind::Whole);
             self.sync(doc);
-            return self.set_link(doc, link);
+            if is_put && self.link_here(doc).is_some() {
+                return self.set_link(doc, link);
+            }
+            // A very long line has no paragraphs.
+            let new = format!("[{}]({address})", escaped(text_of(link)));
+            return crate::edits::replace(doc, doc.selection().range(), &new, doc::Kind::Whole);
         }
-        let text = is_new.then(|| self.escaped(&self.here_at(doc, range.start), text_of(link)));
+        let text = is_new.then(|| text_of(link));
         if self.para_at(doc, range.start).is_none() && range.is_empty() {
-            let new = format!("[{}]({address})", text.unwrap_or_default());
+            let new = format!("[{}]({address})", escaped(text.unwrap_or_default()));
             if !self.put(doc, range.clone(), &new, doc::Kind::Whole) {
                 crate::edits::replace(doc, range, &new, doc::Kind::Whole);
             }
@@ -129,7 +134,7 @@ impl Markdown {
                 continue;
             };
             let part = para.index(part.start)..para.index(part.end);
-            let linked = self.linked(doc, &para, part, &address, text.as_deref());
+            let linked = self.linked(doc, &para, part, &address, text);
             caret = linked.selected.end + added - removed;
             if let Some(edit) = linked.edit {
                 added += edit.text.chars().count();
@@ -161,6 +166,12 @@ impl Markdown {
             inside.push(text, &marks);
         }
         inside.link(address);
+        let here = self.here_at(doc, para.start());
+        if text.is_some() && matches!(here.read.kind, Kind::TableHead | Kind::TableRow) {
+            // Without the backslash, it would end the cell.
+            let ends = inside.cells.iter_mut().filter(|c| c.shown == '|');
+            ends.for_each(|cell| cell.raw = Some("\\|".into()));
+        }
         rich.append(inside);
         let len = rich.cells.len();
         rich.append(after);
@@ -267,6 +278,16 @@ fn written_address(address: &str) -> String {
         // In a table, `|` would end the cell.
         address.replace(['<', '>', '\n'], "").replace('|', "%7C")
     };
+    // A backslash before another sign, as at the end of a path, would hide that sign.
+    let mut next = address.chars().skip(1);
+    let address: String = address
+        .chars()
+        .map(|c| match next.next() {
+            Some(after) if !after.is_ascii_punctuation() => c,
+            _ if c == '\\' => '/',
+            _ => c,
+        })
+        .collect();
     if address.contains([' ', '(', ')']) {
         format!("<{address}>")
     } else {

@@ -51,6 +51,8 @@ pub struct Lines {
 struct Seen {
     /// Fences that do not end: the sign, the line from where, and the length from which on.
     open: Vec<(char, usize, usize)>,
+    /// The ends of code that were found: the sign, the line and the length.
+    ends: Vec<(char, usize, usize)>,
     /// The lines that were searched for the end of a comment, which is in the last one of them
     /// when it was `found`.
     comment: Range<usize>,
@@ -113,19 +115,23 @@ impl Ahead for After<'_> {
         if seen.open.iter().any(is_known) {
             return false;
         }
-        let closes = self.lines().any(|line| {
+        let is_ahead = |(s, line, l): &(char, usize, usize)| *s == sign && *line > self.line && *l >= len;
+        if seen.ends.iter().any(is_ahead) {
+            return true;
+        }
+        let end = self.lines().enumerate().find_map(|(i, line)| {
             let mut chars = line.chars().skip_while(|c| c.is_whitespace() || *c == '>').peekable();
             if chars.peek() != Some(&sign) {
-                return false;
+                return None;
             }
             let rest: Vec<char> = chars.collect();
-            signs::fence(&rest).is_some_and(|(s, l, alone)| s == sign && alone && l >= len)
+            let (_, l, _) = signs::fence(&rest).filter(|(s, l, alone)| *s == sign && *alone && *l >= len)?;
+            Some((sign, self.line + 1 + i, l))
         });
-        if !closes {
-            seen.open.retain(|(s, ..)| *s != sign);
-            seen.open.push((sign, self.line, len));
-        }
-        closes
+        let list = if end.is_some() { &mut seen.ends } else { &mut seen.open };
+        list.retain(|(s, ..)| *s != sign);
+        list.push(end.unwrap_or((sign, self.line, len)));
+        end.is_some()
     }
 
     fn comment_ends(&self) -> bool {
@@ -237,6 +243,7 @@ impl Lines {
 
     fn follow(&mut self, text: &Rope, change: Change) {
         self.seen = RefCell::default();
+        let before = (self.dirty.take(), self.known.len());
         let first = text.char_to_line(change.start);
         let last = text.char_to_line(change.start + change.inserted);
         let old_last = last + self.known.len() - text.len_lines();
@@ -247,15 +254,25 @@ impl Lines {
         let from = self.read_from(text, first..last + 1, &old);
         let (to, is_other) = self.read(text, from, last + 1);
         if is_other || old.contains(&Kind::Definition) {
-            let before = std::mem::take(&mut self.addresses);
+            let old = std::mem::take(&mut self.addresses);
             self.find_addresses(text);
-            if before != self.addresses {
+            if old != self.addresses {
                 self.dirty = Some(0..self.known.len());
                 return;
             }
         }
         // The lines beside a change can be parts of the same paragraph or table.
-        self.dirty = Some(self.block(from).start.saturating_sub(1)..self.block(to - 1).end + 2);
+        let mut dirty = self.block(from).start.saturating_sub(1)..self.block(to - 1).end + 2;
+        if let (Some(old), len) = before {
+            // Those of an earlier change that were not taken yet, wherever this one moved them.
+            let (more, less) = (
+                self.known.len().saturating_sub(len),
+                len.saturating_sub(self.known.len()),
+            );
+            dirty.start = dirty.start.min(old.start.saturating_sub(less));
+            dirty.end = dirty.end.max(old.end + more);
+        }
+        self.dirty = Some(dirty);
     }
 
     /// The first line that can be different after a change of `lines`, which were `old`.

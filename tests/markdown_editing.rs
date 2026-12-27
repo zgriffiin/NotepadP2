@@ -264,6 +264,9 @@ fn bold_and_italic_apply_to_the_selection_or_to_what_is_typed_next() {
     check(&[
         ("a «word» b", &[BOLD], "a **«word»** b", "a word b"),
         ("a **«word»** b", &[BOLD], "a «word» b", "a word b"),
+        ("a «b [c» d](x) e", &[BOLD], "a **«b** [**c»** d](x) e", "a b c d e"),
+        ("a [b «c](x) d» e", &[BOLD], "a [b **«c**](x) **d»** e", "a b c d e"),
+        ("«*a* [b» c](x) d", &[BOLD], "***«a*** [**b»** c](x) d", "a b c d"),
         ("a «word » b", &[ITALIC], "a *«word* » b", "a word  b"),
         ("a tx«\n\n*»i**tem***", &[Type("x")], "a txx‸*i**tem***", "a txxitem"),
         ("a **bo«ld»**", &[BOLD], "a **bo**«ld»", "a bold"),

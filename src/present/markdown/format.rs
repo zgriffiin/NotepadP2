@@ -147,12 +147,12 @@ impl Markdown {
             );
             return true;
         }
+        let inside = self.inside_fences(doc, &block);
         let edits = vec![
-            Edit::new(first.start..first.end() + 1, ""),
-            Edit::new(last.start - 1..last.end(), ""),
+            Edit::new(first.start..inside.start, ""),
+            Edit::new(inside.end..last.end(), ""),
         ];
-        let len = first.end() + 1 - first.start;
-        let head = doc.selection().head.clamp(first.end() + 1, last.start - 1) - len;
+        let head = doc.selection().head.clamp(inside.start, inside.end) - (inside.start - first.start);
         make(doc, edits, head, doc::Kind::Whole);
         true
     }

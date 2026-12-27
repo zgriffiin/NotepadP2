@@ -41,6 +41,7 @@ fn each_part_of_markdown_shows_as_a_reader_expects() {
             "[a](b.md) ![cat](c.png) <https://d.org> https://e.org",
             "a cat https://d.org https://e.org",
         ),
+        ("[https://a.org](https://b.org) c", "https://a.org c"),
         (
             "[name][ref] [other]\n\n[ref]: https://a.org",
             "name [other]\n\n[ref]: https://a.org",
@@ -242,8 +243,13 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
     );
     // With the sign at its end, Windows does not take it for `Handbook.bat`.
     let handbook = folder.join("Handbook").display().to_string() + "\\";
-    let cases: [(&str, &[&str], &str); 12] = [
+    let cases: [(&str, &[&str], &str); 17] = [
         ("Handbook", &[&handbook], ""),
+        ("./Handbook", &[&handbook], ""),
+        ("Handbook/.", &[&handbook], ""),
+        ("Handbook//", &[&handbook], ""),
+        ("Handbook/sub/..", &[&handbook], ""),
+        (".%5CHandbook%5C%5C", &[&handbook], ""),
         ("https://example.org/a?b=c", &["https://example.org/a?b=c"], ""),
         ("mailto:clerk@example.org", &["mailto:clerk@example.org"], ""),
         ("plan.pdf#page=2", &[&pdf], ""),
@@ -282,6 +288,38 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
         app.wait("the file to open", |app| app.tabs().len() == 2);
         assert_eq!(app.text(), text);
         assert_eq!(opened(&mut app), [""; 0]);
+    }
+}
+
+/// The name of a user before an address can look like another site.
+#[test]
+fn the_hint_of_a_link_says_where_it_goes() {
+    let long = "0".repeat(400);
+    for (address, hint) in [
+        (
+            "https://bank.com/a",
+            "https://bank.com/a\nCtrl+click to open".to_owned(),
+        ),
+        (
+            "https://bank.com/a@b",
+            "https://bank.com/a@b\nCtrl+click to open".to_owned(),
+        ),
+        (
+            "https://bank.com@evil.org/x",
+            "https://bank.com@evil.org/x\nThis opens evil.org\nCtrl+click to open".to_owned(),
+        ),
+        (
+            &format!("https://bank.com:{long}@evil.org/x"),
+            format!(
+                "https://bank.com:{}…\nThis opens evil.org\nCtrl+click to open",
+                &long[..283]
+            ),
+        ),
+    ] {
+        let mut app = start_with(vec![file("text.md", format!("[here]({address}) it is"))]);
+        let at = place(&mut app, 3);
+        app.harness.hover_at(at);
+        app.wait("the hint", |app| app.sees(&hint));
     }
 }
 
