@@ -26,7 +26,7 @@ impl View {
 }
 
 /// The start of an address, with a sign for each character that does not show.
-fn readable(address: &str) -> String {
+pub(super) fn readable(address: &str) -> String {
     let is_seen = |c: char| {
         !c.is_control()
             && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')

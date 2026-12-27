@@ -62,6 +62,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - "Show Markdown source" shows the text with its signs, for that tab, until it is closed.
 - Enter starts a new paragraph and Shift+Enter a new line in it. Each line of the source stays a line, so a paragraph that was written over several lines is not joined.
 - A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written.
+- Find and replace work on the text of the file, so they also reach what the formatted view hides. A match in the address of a link marks the link and shows the address.
 - Notes are plain text. "Show as Markdown" formats a note, and that is remembered for the note.
 
 ### Look

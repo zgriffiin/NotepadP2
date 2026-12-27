@@ -243,6 +243,19 @@ fn deleting_a_selection_leaves_no_sign_behind() {
             "x\n\n\nd\n\n\nz",
         ),
         ("a«b\n\n```\ncode\n```\n\nc»d", &[DELETE], "a‸d", "ad"),
+        (
+            "**«ab**\n\n| ab | cd |\n|---|---|\n| e»f | g |",
+            &[Type("x")],
+            "x‸\n\n|  |  |\n|---|---|\n| f | g |",
+            "x\n\n\t\n\nf\tg",
+        ),
+        (
+            "| **«ab** | cd |\n|---|---|\n| e»f | g |",
+            &[Type("x")],
+            "| x‸ |  |\n|---|---|\n| f | g |",
+            "x\t\n\nf\tg",
+        ),
+        ("```«sql»\na\n```", &[Type("xml")], "```xml‸\na\n```", "xml\na\n"),
     ]);
 }
 

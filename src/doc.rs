@@ -4,7 +4,11 @@
 //! Every change goes through `Document::apply`, so undo, the view and "unsaved changes" always
 //! agree about what happened.
 
+mod made;
+
 use crate::encoding::Format;
+pub use made::Made;
+use made::make;
 use ropey::Rope;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -14,7 +18,7 @@ use std::time::{Duration, Instant};
 const TYPING_PAUSE: Duration = Duration::from_secs(2);
 /// How much text that other programs replaced is kept for undo, in bytes.
 const REPLACED_KEPT: usize = 64 << 20;
-/// How many changes a view can catch up on one by one. Past that, it starts over.
+/// How many changes are kept for views to catch up on, besides those of the last step.
 const CHANGES_KEPT: usize = 256;
 
 /// Replaces `range` with `text`.
@@ -51,6 +55,18 @@ impl Change {
             self.start + (at - self.start).min(self.inserted)
         } else {
             at - self.removed + self.inserted
+        }
+    }
+
+    /// One change that covers this one and the one after it.
+    pub fn and(self, next: Self) -> Self {
+        let start = self.start.min(next.start);
+        // Where both end in the text between the two changes.
+        let end = (self.start + self.inserted).max(next.start + next.removed);
+        Self {
+            start,
+            removed: end - start + self.removed - self.inserted,
+            inserted: end - start + next.inserted - next.removed,
         }
     }
 }
@@ -227,17 +243,26 @@ impl Document {
         if edits.is_empty() {
             return self.select(after);
         }
-        debug_assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+        let made = Made::new(std::mem::take(&mut self.text), edits);
+        self.put(made, after, kind);
+    }
+
+    /// As `apply`, for edits that were made in a copy of the text as it is now.
+    pub fn put(&mut self, made: Made, after: Selection, kind: Kind) {
+        if self.read_only {
+            return;
+        }
         self.redo.clear();
         let selection_before = self.selection;
-        let inverse = self.replace(&edits);
+        self.text = made.text;
+        self.note(made.changes);
         self.selection = Selection::new(after.anchor.min(self.len()), after.head.min(self.len()));
         let state_before = self.state;
         self.state = self.next_state;
         self.next_state += 1;
         let step = Step {
-            edits,
-            inverse,
+            edits: made.edits,
+            inverse: made.inverse,
             selection_before,
             selection_after: self.selection,
             state_before,
@@ -356,42 +381,21 @@ impl Document {
         }
     }
 
-    /// Makes the edits, last one first so the positions of the others stay right, and returns
-    /// the edits that take them back.
-    fn replace(&mut self, edits: &[Edit]) -> Vec<Edit> {
-        let mut inverse = Vec::with_capacity(edits.len());
-        for edit in edits.iter().rev() {
-            let removed = self.slice(edit.range.clone());
-            self.text.remove(edit.range.clone());
-            self.text.insert(edit.range.start, &edit.text);
-            let inserted = edit.text.chars().count();
-            self.note(Change {
-                start: edit.range.start,
-                removed: edit.range.len(),
-                inserted,
-            });
-            inverse.push((edit.range.clone(), inserted, removed));
-        }
-        // From here on the positions are those of the new text, in ascending order.
-        let (mut added, mut taken) = (0, 0);
-        inverse
-            .into_iter()
-            .rev()
-            .map(|(range, inserted, removed)| {
-                let start = range.start + added - taken;
-                added += inserted;
-                taken += range.len();
-                Edit::new(start..start + inserted, removed)
-            })
-            .collect()
+    /// Makes the edits of an undo or a redo.
+    fn replace(&mut self, edits: &[Edit]) {
+        let (_, changes) = make(&mut self.text, edits);
+        self.note(changes);
     }
 
-    fn note(&mut self, change: Change) {
-        self.version += 1;
-        self.changes.push_back(change);
-        if self.changes.len() > CHANGES_KEPT {
-            self.changes.pop_front();
+    fn note(&mut self, changes: Vec<Change>) {
+        self.version += changes.len() as u64;
+        if changes.len() >= CHANGES_KEPT {
+            self.changes = changes.into();
+            return;
         }
+        self.changes.extend(changes);
+        let too_many = self.changes.len().saturating_sub(CHANGES_KEPT);
+        self.changes.drain(..too_many);
     }
 }
 

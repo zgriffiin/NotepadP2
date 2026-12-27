@@ -145,6 +145,37 @@ impl Laid {
         })
     }
 
+    /// The link that `range` is a part of.
+    pub fn link_around(&self, range: &Range<usize>) -> Option<&Range<usize>> {
+        self.targets.iter().find_map(|target| match &target.action {
+            Action::Open(_) if target.range.start <= range.start && range.end <= target.range.end => {
+                Some(&target.range)
+            }
+            _ => None,
+        })
+    }
+
+    /// All that is not shown around `range`, in a piece of `len` characters.
+    pub fn unseen_around(&self, range: &Range<usize>, len: usize) -> Range<usize> {
+        let starts = |part: &&LaidPart| part.map.to_source(0, Side::After) <= range.start;
+        let part = self.parts.iter().rev().find(starts).or(self.parts.first());
+        let Some(part) = part.filter(|part| part.len > 0) else {
+            return 0..len;
+        };
+        let shown = part.map.to_shown(range.start).min(part.len);
+        let before = match shown {
+            0 => 0,
+            _ => part.map.to_source(shown, Side::Before),
+        };
+        let link_end = self.link_around(range).map_or(len, |link| link.end);
+        let after = if shown == part.len {
+            link_end
+        } else {
+            part.map.to_source(shown, Side::After)
+        };
+        before.min(range.start)..after.max(range.end)
+    }
+
     pub fn has_check(&self) -> bool {
         self.targets.iter().any(|t| matches!(t.action, Action::Check(_)))
     }

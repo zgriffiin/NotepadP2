@@ -3,6 +3,7 @@
 
 pub mod arrange;
 pub mod files;
+pub mod find;
 pub mod look;
 pub mod markdown;
 pub mod outside;
@@ -24,6 +25,7 @@ use crate::ui_menu::OpenMenu;
 use crate::window_place::{self, WindowPlace};
 use eframe::egui;
 use files::Files;
+use find::Find;
 use outside::Watcher;
 use std::collections::VecDeque;
 use std::mem::discriminant;
@@ -43,6 +45,7 @@ pub struct App {
     pub(crate) files: Files,
     /// Opens an address or a document in the program that Windows has for it.
     pub(crate) show: fn(&std::ffi::OsStr),
+    pub(crate) find: Find,
     watcher: Watcher,
     /// The files that were open lately, the latest first.
     recent: Vec<PathBuf>,
@@ -71,6 +74,8 @@ pub(crate) enum Front {
     Link(LinkBox),
     /// With true once it was drawn.
     Settings(bool),
+    /// The question before so many matches in so many tabs are replaced.
+    Replace(usize, usize),
 }
 
 impl Message {
@@ -105,6 +110,7 @@ impl App {
             recent: store.load(recent::FILE).unwrap_or_default(),
             store,
             show: markdown::show,
+            find: Find::default(),
             watcher: Watcher::new(files_work.reply.clone()),
             files: files_work,
             inbox: None,

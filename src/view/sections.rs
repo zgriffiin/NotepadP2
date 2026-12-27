@@ -35,11 +35,13 @@ const MOVES: usize = 200_000;
 impl Sections {
     /// Moves the sections with several changes, each made to the text after the one before.
     pub fn follow_all(&mut self, changes: &[Change]) {
-        let Some(whole) = changes.iter().copied().reduce(joined) else {
+        let Some(whole) = changes.iter().copied().reduce(Change::and) else {
             return;
         };
         let steps = |sections: &[Section]| {
-            if changes.len() * sections.len() <= MOVES {
+            if sections.is_empty() {
+                Vec::new()
+            } else if changes.len() * sections.len() <= MOVES {
                 changes.to_vec()
             } else {
                 vec![whole]
@@ -68,6 +70,10 @@ impl Sections {
         self.collapsed.retain(|section| !changes(&section.hidden));
         move_all(&mut self.collapsed, change);
         before != self.collapsed.len()
+    }
+
+    pub fn has_collapsed(&self) -> bool {
+        !self.collapsed.is_empty()
     }
 
     pub fn clear(&mut self) {
@@ -126,17 +132,6 @@ fn move_all(sections: &mut Vec<Section>, change: Change) {
         let before = change.removed == 0 && change.start == section.head;
         section.head = change.moved(section.head) + if before { change.inserted } else { 0 };
         section.hidden = change.moved(section.hidden.start)..change.moved(section.hidden.end);
-    }
-}
-
-/// One change that spans both, of which `next` came after `first`.
-fn joined(first: Change, next: Change) -> Change {
-    let start = first.start.min(next.start);
-    let between = (first.start + first.inserted).max(next.start + next.removed);
-    Change {
-        start,
-        removed: between - first.inserted + first.removed - start,
-        inserted: between - next.removed + next.inserted - start,
     }
 }
 

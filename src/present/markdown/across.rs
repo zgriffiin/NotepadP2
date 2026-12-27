@@ -90,29 +90,36 @@ impl Markdown {
         }
         let first = self.end_of(doc, &range, range.start);
         let last = self.end_of(doc, &range, range.end);
+        let is_language = first.here.read.kind == Kind::FenceOpen && first.pos >= first.here.text_start();
+        if is_language && first.here.line == last.here.line {
+            // The name of the language is text as any other.
+            crate::edits::replace(doc, range, text, kind);
+            return true;
+        }
         if first.block == last.block && first.is_part {
             return self.put_in_solid(doc, first, last, text, kind);
         }
         if !first.is_part && !last.is_part {
             return self.put_between(doc, range, text, kind);
         }
-        let caret = first.pos;
-        let edits = self.cut_ends(doc, &first, &last);
+        let (edits, caret) = self.cut_ends(doc, &first, &last);
         make(doc, edits, caret, kind);
         self.insert_after(doc, caret, text, kind)
     }
 
     /// Deletes between two blocks, of which one is a table or code that keeps its shape.
-    fn cut_ends(&self, doc: &Document, first: &End, last: &End) -> Vec<Edit> {
-        let mut edits = Vec::new();
+    fn cut_ends(&self, doc: &Document, first: &End, last: &End) -> (Vec<Edit>, usize) {
+        let (mut edits, mut caret) = (Vec::new(), first.pos);
         // From the end of the first block, or of what is left of it, to the start of the last.
         let from = self.range_of(doc, &first.block).end;
         let to = self.range_of(doc, &last.block).start;
         if first.is_part {
-            edits.extend(self.cut(doc, &first.block, first.pos..from));
+            (edits, caret) = self.cut(doc, &first.block, first.pos..from);
         } else if let Some(para) = self.para_at(doc, first.pos) {
             let end = para.text.len();
             let change = self.compose(doc, (&para, para.index(first.pos)), (&para, end), "", None);
+            // Signs before the deleted text can go with it.
+            caret = change.caret;
             edits.extend(change.edit);
         } else if first.pos < from {
             edits.push(Edit::new(first.pos..from, ""));
@@ -122,13 +129,13 @@ impl Markdown {
             edits.push(Edit::new(from..to, if keeps_gap { "\n\n" } else { "\n" }));
         }
         if last.is_part {
-            edits.extend(self.cut(doc, &last.block, to..last.pos));
+            edits.extend(self.cut(doc, &last.block, to..last.pos).0);
         } else if let Some(para) = self.para_at(doc, last.pos) {
             let change = self.compose(doc, (&para, 0), (&para, para.index(last.pos)), "", None);
             edits.extend(change.edit);
         }
         edits.retain(|e| doc.slice(e.range.clone()) != e.text);
-        edits
+        (edits, caret)
     }
 
     /// Puts text where other text was deleted.
@@ -263,14 +270,14 @@ impl Markdown {
 
     /// Both ends are in one table, or in one piece of code.
     fn put_in_solid(&mut self, doc: &mut Document, first: End, last: End, text: &str, kind: doc::Kind) -> bool {
-        let edits = self.cut(doc, &first.block, first.pos..last.pos);
-        let caret = first.pos;
+        let (edits, caret) = self.cut(doc, &first.block, first.pos..last.pos);
         make(doc, edits, caret, kind);
         self.insert_after(doc, caret, text, kind)
     }
 
     /// Deletes a part of a table or of code, and keeps the signs that hold it together.
-    fn cut(&self, doc: &Document, block: &Range<usize>, range: Range<usize>) -> Vec<Edit> {
+    /// Returns where the caret then goes, too.
+    fn cut(&self, doc: &Document, block: &Range<usize>, range: Range<usize>) -> (Vec<Edit>, usize) {
         let is_table = self.lines.kind(block.start) == Kind::TableHead;
         if !is_table {
             let first = self.here(doc, block.start);
@@ -281,13 +288,10 @@ impl Markdown {
                 Kind::FenceClose | Kind::FrontEdge => range.end.min(last.start.saturating_sub(1)),
                 _ => range.end,
             };
-            return if from < to {
-                vec![Edit::new(from..to, "")]
-            } else {
-                Vec::new()
-            };
+            let edits = (from < to).then(|| Edit::new(from..to, ""));
+            return (edits.into_iter().collect(), range.start);
         }
-        let mut edits = Vec::new();
+        let (mut edits, mut caret) = (Vec::new(), None);
         for line in block.clone().filter(|&l| self.lines.kind(l) != Kind::TableRule) {
             let here = self.here(doc, line);
             if here.end() <= range.start || here.start >= range.end {
@@ -297,10 +301,12 @@ impl Markdown {
                 let para = Para::new(&self.lines, &here.chars, cell, here.start);
                 let (a, b) = (para.index(range.start), para.index(range.end));
                 if a < b && para.start() < range.end && para.end() > range.start {
-                    edits.extend(self.compose(doc, (&para, a), (&para, b), "", None).edit);
+                    let change = self.compose(doc, (&para, a), (&para, b), "", None);
+                    caret = caret.or(Some(change.caret));
+                    edits.extend(change.edit);
                 }
             }
         }
-        edits
+        (edits, caret.unwrap_or(range.start))
     }
 }
