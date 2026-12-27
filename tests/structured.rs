@@ -245,8 +245,10 @@ fn color(app: &TestApp, word: &str) -> Color32 {
             _ => None,
         }
     }
-    let shapes = &app.harness.output().shapes;
-    let found = shapes.iter().find_map(|s| find(&s.shape, word));
+    // The tab bar can show the same word.
+    let text = app.rect("Text");
+    let mut shapes = app.harness.output().shapes.iter();
+    let found = shapes.find_map(|s| find(&s.shape, word).filter(|_| s.shape.visual_bounding_rect().intersects(text)));
     found.unwrap_or_else(|| panic!("{word} is not on screen: {}", app.shown()))
 }
 
