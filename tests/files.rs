@@ -385,3 +385,36 @@ fn files_opened_together_have_their_tabs_in_the_order_given() {
     let app = start_with(paths.to_vec());
     assert_eq!(app.tabs(), names);
 }
+
+#[test]
+fn a_save_keeps_the_permissions_and_the_mark_of_a_downloaded_file() {
+    let path = file("plan.txt", "one");
+    keeps_permissions_and_mark(&path);
+    // A file cannot have more names than this, so the save cannot use another one.
+    let (path, names) = (file("plan.txt", "one"), folder());
+    let more = (0..2000).take_while(|n| std::fs::hard_link(&path, names.join(n.to_string())).is_ok());
+    assert_eq!(more.count(), 1023);
+    keeps_permissions_and_mark(&path);
+}
+
+fn keeps_permissions_and_mark(path: &std::path::Path) {
+    let mark = format!("{}:Zone.Identifier", path.display());
+    std::fs::write(&mark, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    let icacls = |more: &[&str]| {
+        let run = std::process::Command::new("icacls").arg(path).args(more).output();
+        String::from_utf8_lossy(&run.unwrap().stdout).into_owned()
+    };
+    let before = icacls(&[]);
+    // "Everyone", by its number, because its name depends on the language of Windows.
+    icacls(&["/grant", "*S-1-1-0:(R)"]);
+    let granted = icacls(&[]);
+    assert_ne!(granted, before);
+    let mut app = start_with(vec![path.to_owned()]);
+    app.type_text("my ");
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "my one");
+    assert!(std::fs::read_to_string(&mark).unwrap().contains("ZoneId=3"));
+    assert_eq!(icacls(&[]), granted);
+    let folder = std::fs::read_dir(path.parent().unwrap()).unwrap();
+    assert_eq!(folder.count(), 1, "nothing is left beside the file");
+}
