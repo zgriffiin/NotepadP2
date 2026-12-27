@@ -35,8 +35,9 @@ pub use win::NamedLock;
 
 /// How long a NotepadP2 waits for others started at the same moment.
 const LAUNCH_WAIT: Duration = Duration::from_secs(20);
-/// How long it waits for a window that is closing to be gone.
-const CLOSING_WAIT: Duration = Duration::from_secs(10);
+/// How long it waits for a window that is closing to be gone. That one waits up to ten seconds
+/// for a save.
+const CLOSING_WAIT: Duration = Duration::from_secs(15);
 /// How long a sender waits for a receiver that is busy with another sender.
 const PIPE_WAIT: Duration = Duration::from_secs(2);
 /// How long a receiver gives a sender to write its message.

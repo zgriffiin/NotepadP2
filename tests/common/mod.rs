@@ -2,9 +2,11 @@
 //! click as a user does, and read what is on screen through the accessibility tree.
 #![allow(dead_code)] // Each test file uses some of them.
 
+pub mod data;
 pub mod marks;
 pub mod process;
 
+use eframe::CreationContext;
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -64,10 +66,19 @@ pub fn start_with(files: Vec<PathBuf>) -> TestApp {
 /// The app with its data in `data`. Drop it, and start another with the same folder, to test
 /// what it keeps.
 pub fn start_in(data: Option<PathBuf>, files: Vec<PathBuf>) -> TestApp {
+    start_app(move |cc| App::new(cc, files, data))
+}
+
+/// The app beside the Notepad++ that keeps its tabs in `notepad`.
+pub fn start_beside(data: PathBuf, notepad: PathBuf) -> TestApp {
+    start_app(move |cc| App::new(cc, Vec::new(), Some(data)).with_notepad(Some(notepad)))
+}
+
+fn start_app(app: impl FnOnce(&CreationContext<'_>) -> App) -> TestApp {
     let harness = Harness::builder()
         .with_size(SIZE)
         .with_step_dt(1.0 / 30.0)
-        .build_eframe(move |cc| App::new(cc, files, data));
+        .build_eframe(|cc| app(cc));
     let mut app = TestApp { harness };
     app.wait("the files to open", |app| !app.app().is_busy());
     app

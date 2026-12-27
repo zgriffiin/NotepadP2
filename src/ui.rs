@@ -39,6 +39,7 @@ impl eframe::App for App {
             commands::shortcuts(self, ctx);
         }
         self.find_work(ctx);
+        self.keep_session(ctx);
         // Escape dismisses a message once nothing else is open that it closes.
         if self.message.as_ref().is_some_and(Message::can_dismiss)
             && !self.dialog_open()
@@ -74,6 +75,9 @@ impl eframe::App for App {
                         0.0
                     },
                 };
+                if self.tab().loading.is_some() {
+                    return ui_ask::loading(self, ui, &p);
+                }
                 let room = ui.available_rect_before_wrap();
                 let tab = self.tab_mut();
                 let text = tab.view.show(ui, &mut tab.doc, options);
@@ -127,7 +131,8 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     };
     let until = *message.until.get_or_insert(now + time);
     let is_over = message.about.is_some_and(|about| about != in_view);
-    let mut close = is_over || (!message.is_problem && now >= until);
+    let stays = message.is_problem || message.is_offer();
+    let mut close = is_over || (!stays && now >= until);
     let mut accepted = false;
     egui::Area::new(Id::unique("message"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, above))
@@ -141,17 +146,22 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
                     // A long message wraps, and its buttons stay beside it.
                     let can_dismiss = message.can_dismiss();
                     let buttons = u8::from(can_dismiss) + u8::from(message.action.is_some());
-                    let button_width = f32::from(buttons) * 100.0;
+                    let button_width = f32::from(buttons) * 105.0;
                     let widest = (ctx.content_rect().width() - 60.0).min(640.0) - button_width;
                     let text = egui::WidgetText::from(RichText::new(&message.text).color(p.text));
                     let text = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), widest, egui::TextStyle::Body);
                     ui.horizontal(|ui| {
                         let label = ui.label(text);
                         says_itself(&label);
+                        let (accept, dismiss) = if message.is_offer() {
+                            (Kind::Primary, "Not now")
+                        } else {
+                            (Kind::Secondary, "Dismiss")
+                        };
                         if let Some((label, _)) = &message.action {
-                            accepted = button(ui, label, Kind::Secondary).clicked();
+                            accepted = button(ui, label, accept).clicked();
                         }
-                        close |= can_dismiss && button(ui, "Dismiss", Kind::Secondary).clicked();
+                        close |= can_dismiss && button(ui, dismiss, Kind::Secondary).clicked();
                     });
                 });
         });
@@ -162,7 +172,7 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
         app.message = None;
         // This frame still shows it.
         ctx.request_repaint();
-    } else if !message.is_problem {
+    } else if !stays {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
     }
 }

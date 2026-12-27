@@ -59,7 +59,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 
 - A Markdown file opens formatted: headings, bold and italic, lists, check boxes, quotes, code, links, tables and rules look as in a finished document, in a comfortable reading column. The Markdown signs are hidden.
 - It is edited in that view as in a word processor: typing, Enter in a list, Ctrl+B and Ctrl+I, headings and lists by command, a click on a check box. What the user did not touch stays in the file exactly as it was.
-- "Show Markdown source" shows the text with its signs, for that tab, until it is closed.
+- "Show Markdown source" shows the text with its signs, for that tab, until it is closed, also after the app starts again.
 - Enter starts a new paragraph and Shift+Enter a new line in it. Each line of the source stays a line, so a paragraph that was written over several lines is not joined.
 - A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written.
 - Find and replace work on the text of the file, so they also reach what the formatted view hides. A match in the address of a link marks the link and shows the address.

@@ -2,14 +2,18 @@
 
 use super::App;
 use super::outside::Outside;
+use super::saved::Origin;
+use super::session::{Kept, Loading};
 use super::structure::Checked;
 use crate::commands::{ALWAYS, BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::Document;
 use crate::files::Stamp;
+use crate::fsutil::same_path;
 use crate::present::Kind;
+use crate::ui_ask::{Choice, Question};
 use crate::view::View;
 use eframe::egui::Key;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The longest title a note gets from its first line, in characters.
 const TITLE: usize = 60;
@@ -29,6 +33,16 @@ pub struct Tab {
     pub disk: Option<Stamp>,
     pub outside: Outside,
     pub pinned: bool,
+    /// The name of a note that is not named by its first line.
+    pub name: Option<String>,
+    /// The note of Notepad++ it was imported from.
+    pub(crate) origin: Option<Origin>,
+    /// Its text on disk, when that is in no file of the user.
+    pub(crate) kept: Option<Kept>,
+    /// Set while the text is not here yet. Such a tab shows no text to change or save.
+    pub(crate) loading: Option<Loading>,
+    /// Close it when the save that runs succeeds.
+    pub(crate) close_when_saved: bool,
     /// What is known about the structure of the text.
     pub(super) checked: Checked,
 }
@@ -46,6 +60,11 @@ impl Tab {
             disk: None,
             outside: Outside::default(),
             pinned: false,
+            name: None,
+            origin: None,
+            kept: None,
+            loading: None,
+            close_when_saved: false,
             checked: Checked::default(),
         }
     }
@@ -62,15 +81,18 @@ impl Tab {
     pub fn set_kind(&mut self, kind: Kind) {
         self.kind = kind;
         self.shows_source = false;
-        self.view.present(kind.presenter());
+        self.present();
         self.forget_structure();
     }
 
-    /// The file name, or the first line with text of a note.
+    /// The file name, or the name or the first line with text of a note.
     pub fn title(&self) -> String {
         if let Some(path) = &self.path {
             let name = path.file_name().unwrap_or(path.as_os_str());
             return name.to_string_lossy().into_owned();
+        }
+        if let Some(name) = &self.name {
+            return name.clone();
         }
         // `lines()` would read a very long line to its end.
         let text = self.doc.text();
@@ -85,7 +107,7 @@ impl Tab {
 
     /// True for a note without text, which has nothing to keep.
     pub fn is_blank(&self) -> bool {
-        self.path.is_none() && self.doc.is_empty()
+        self.path.is_none() && self.doc.is_empty() && self.loading.is_none()
     }
 }
 
@@ -139,14 +161,73 @@ impl App {
         self.tabs.insert(self.active, tab);
     }
 
+    /// The tab that holds the file at `path`.
+    pub fn tab_of(&self, path: &Path) -> Option<u64> {
+        let holds = |t: &&Tab| t.path.as_deref().is_some_and(|p| same_path(p, path));
+        self.tabs.iter().find(holds).map(|t| t.id)
+    }
+
     pub fn activate(&mut self, id: u64) {
         if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
             self.active = index;
         }
     }
 
-    /// Closes a tab. It is kept, so it can be opened again as it was.
+    /// Closes a tab, after a question when it is a file with unsaved changes. "Reopen closed
+    /// tab" brings it back.
     pub fn close_tab(&mut self, id: u64) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        // It closes when the save that runs is done.
+        if tab.close_when_saved {
+            return;
+        }
+        if tab.path.is_none() || !tab.doc.is_modified() || tab.loading.is_some() {
+            return self.close_now(id);
+        }
+        let (name, path) = (tab.title(), tab.path.as_deref().unwrap_or(Path::new("")).display());
+        let (title, text) = if tab.outside.is_gone() {
+            let text = format!(
+                "{path} was deleted, moved or renamed. If you save, it is created there again. If you don't save, the text will be lost."
+            );
+            (format!("Save {name}?"), text)
+        } else {
+            let text = format!("If you don't save, your changes to {path} will be lost.");
+            (format!("Save changes to {name}?"), text)
+        };
+        let back = self.tab().id;
+        self.ask(Question {
+            title,
+            text,
+            choices: vec![
+                Choice::new("Save", move |app, _| {
+                    app.activate(id);
+                    if app.tab().id == id {
+                        app.tab_mut().close_when_saved = true;
+                        app.save(false);
+                    }
+                    app.after_question(back);
+                }),
+                Choice::new("Don't save", move |app, _| {
+                    app.close_now(id);
+                    app.after_question(back);
+                }),
+                // It also ends the closing of several tabs.
+                Choice::new("Cancel", |app, _| app.questions.retain(|q| q.closes.is_none())),
+            ],
+            closes: Some(id),
+        });
+    }
+
+    /// Shows the tab that the next question is about, or else the one that was in view before.
+    fn after_question(&mut self, back: u64) {
+        let next = self.questions.front().and_then(|question| question.closes);
+        self.activate(next.unwrap_or(back));
+    }
+
+    /// Closes a tab without a question. Unsaved changes of a file are lost.
+    pub(super) fn close_now(&mut self, id: u64) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
@@ -154,21 +235,12 @@ impl App {
         if tab.shows_source {
             tab.show_source(false);
         }
-        if !tab.is_blank() {
-            self.closed.push(tab);
-        }
+        self.keep_closed(tab);
         if self.active > index || self.active == self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
         if self.tabs.is_empty() {
             self.new_note();
-        }
-    }
-
-    pub fn reopen_tab(&mut self) {
-        if let Some(mut tab) = self.closed.pop() {
-            tab.outside.stop_looking();
-            self.add_tab(tab);
         }
     }
 }

@@ -215,7 +215,8 @@ fn growth(path: &Path, seen: Stamp, base: &Base) -> Option<(Loaded, String)> {
     };
     let mut start = vec![0; before.len()];
     file.read_exact(&mut start).ok()?;
-    file.seek(SeekFrom::Start(seen.size - base.end.len() as u64)).ok()?;
+    let known = seen.size.checked_sub(base.end.len() as u64)?;
+    file.seek(SeekFrom::Start(known)).ok()?;
     let mut end = Vec::new();
     file.take(LARGEST).read_to_end(&mut end).ok()?;
     let new = end.strip_prefix(base.end.as_slice())?;

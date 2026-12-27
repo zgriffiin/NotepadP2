@@ -27,8 +27,8 @@ pub struct Outside {
 }
 
 impl Outside {
-    pub(super) fn stop_looking(&mut self) {
-        self.looking = None;
+    pub(super) fn is_gone(&self) -> bool {
+        matches!(self.news, Some(Differs::Gone { .. }))
     }
 }
 
@@ -94,7 +94,7 @@ impl App {
         let tab = &self.tabs[self.active];
         let same = match &self.watcher.in_view {
             Some(w) => (Some(&w.path), w.tab, w.seen) == (tab.path.as_ref(), tab.id, tab.seen()),
-            None => tab.path.is_none(),
+            None => tab.path.is_none() || tab.loading.is_some(),
         };
         if !same {
             self.watcher.in_view = Watched::of(tab);
@@ -107,7 +107,8 @@ impl App {
         if self.files.is_saving(id) {
             return;
         }
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && t.outside.looking.is_none()) else {
+        let is_free = |t: &Tab| t.outside.looking.is_none() && t.loading.is_none();
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && is_free(t)) else {
             return;
         };
         let Some(path) = tab.path.clone() else { return };
@@ -226,6 +227,9 @@ struct Watched {
 
 impl Watched {
     fn of(tab: &Tab) -> Option<Self> {
+        if tab.loading.is_some() {
+            return None;
+        }
         Some(Self {
             tab: tab.id,
             path: tab.path.clone()?,

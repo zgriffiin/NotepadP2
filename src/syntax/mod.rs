@@ -9,6 +9,7 @@ mod words;
 
 pub use markup::is_name;
 use rules::Rules;
+use serde::{Deserialize, Serialize};
 
 /// The longest token, in bytes. Longer comments and strings come in several tokens.
 const LONGEST: usize = 512;
@@ -64,7 +65,7 @@ pub enum Raw {
     Style,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Language {
     Xml,
     Html,

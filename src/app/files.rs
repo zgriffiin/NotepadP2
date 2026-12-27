@@ -7,18 +7,31 @@ use crate::diff;
 use crate::doc::{Document, Edit};
 use crate::encoding::{Encoding, Format};
 use crate::files::{self, Expect, Loaded, News, NotSaved, Opened, Stamp};
-use crate::fsutil::same_path;
+use crate::fsutil::{self, same_path};
+use crate::notepad;
 use crate::present::Kind;
 use crate::ui_ask::{Choice, Question};
 use crate::view::View;
 use eframe::egui::{self, Key};
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+/// How long the app waits for a save when it closes.
+const LONGEST_SAVE: Duration = Duration::from_secs(10);
 
 /// What a thread found out or finished.
 pub(super) enum Done {
     Opened(PathBuf, Result<Box<Opened>, NotOpened>),
+    /// The file of a restored tab.
+    Restored(u64, Result<Box<Opened>, String>),
+    /// The kept text of a tab that is opened again.
+    TextRead(u64, io::Result<String>),
+    /// How many tabs Notepad++ has, and what is in them.
+    NotepadCounted(usize),
+    NotepadRead(Result<Vec<notepad::Tab>, String>),
     Saved(Saved),
     /// The file of the tab is not as the tab last saw it.
     Moved(u64),
@@ -92,10 +105,12 @@ pub struct Files {
     results: Receiver<Done>,
     /// The files that are being read.
     opening: Vec<PathBuf>,
+    /// How many other reads are at work: of restored tabs, and of Notepad++.
+    reading: usize,
     /// The tabs that are being saved, one save at a time, so the last one is what the file holds.
     saving: HashMap<u64, Next>,
     /// How many links are being followed.
-    links: usize,
+    pub(super) links: usize,
     /// How many looks at files were started.
     pub(super) looks: u64,
 }
@@ -111,16 +126,11 @@ impl Files {
             reply: Reply { done, ctx: ctx.clone() },
             results,
             opening: Vec::new(),
+            reading: 0,
             saving: HashMap::new(),
             links: 0,
             looks: 0,
         }
-    }
-
-    /// Looks for the file of a link on a thread. When `find` returns one, it opens here.
-    pub(super) fn look_up(&mut self, find: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static) {
-        self.links += 1;
-        self.start(move |reply| reply.send(Done::Found(find())));
     }
 
     pub(super) fn is_saving(&self, tab: u64) -> bool {
@@ -162,7 +172,8 @@ impl App {
 
     /// True while a file is being opened or saved, or a link is followed.
     pub fn is_busy(&self) -> bool {
-        !self.files.opening.is_empty() || !self.files.saving.is_empty() || self.files.links > 0
+        let files = &self.files;
+        !files.opening.is_empty() || files.reading > 0 || !files.saving.is_empty() || files.links > 0
     }
 
     pub fn ask_open(&mut self) {
@@ -175,9 +186,9 @@ impl App {
         let mut new = Vec::new();
         for path in paths {
             let path = std::path::absolute(&path).unwrap_or(path);
-            let open = |t: &&Tab| t.path.as_deref().is_some_and(|p| same_path(p, &path));
-            if let Some(id) = self.tabs.iter().find(open).map(|t| t.id) {
+            if let Some(id) = self.tab_of(&path) {
                 self.activate(id);
+                self.read_again(id);
             } else if !self.files.opening.iter().any(|p| same_path(p, &path)) {
                 self.files.opening.push(path.clone());
                 new.push(path);
@@ -201,6 +212,9 @@ impl App {
     pub fn save(&mut self, ask: bool) {
         let tab = self.tab();
         let id = tab.id;
+        if tab.loading.is_some() {
+            return;
+        }
         if tab.doc.read_only {
             let text = format!("{} is read-only, so there is nothing to save.", tab.title());
             return self.tell(text, false);
@@ -213,7 +227,7 @@ impl App {
         let name = if tab.path.is_some() {
             title
         } else {
-            file_name(&title, extension)
+            fsutil::file_name(&title, extension)
         };
         if let Some(path) = (self.files.dialogs.save)(&name) {
             self.save_tab(id, path, true);
@@ -256,26 +270,73 @@ impl App {
     /// Takes in what the threads finished.
     pub(crate) fn finish_file_work(&mut self) {
         while let Ok(done) = self.files.results.try_recv() {
-            match done {
-                Done::Opened(path, result) => self.opened(path, result),
-                Done::Saved(saved) => self.saved(saved),
-                Done::Moved(tab) => self.look_at(tab),
-                Done::News { tab, look, state, news } => self.take_news(tab, look, state, news),
-                Done::Replacement {
-                    tab,
-                    state,
-                    loaded,
-                    edits,
-                } => self.replace_version(tab, state, *loaded, edits),
-                Done::Found(found) => {
-                    self.files.links -= 1;
-                    match found {
-                        Ok(path) => self.open(path.into_iter().collect()),
-                        Err(why) => self.tell(why, true),
-                    }
-                }
-            }
+            self.finish(done);
         }
+    }
+
+    /// Waits for the saves that still run when the app closes. Returns the names of what is not
+    /// saved, because the save failed or takes too long.
+    pub(super) fn finish_saves(&mut self) -> Vec<String> {
+        let end = Instant::now() + LONGEST_SAVE;
+        let mut failed = Vec::new();
+        while !self.files.saving.is_empty()
+            && let Ok(done) = self
+                .files
+                .results
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            if let Done::Saved(saved) = &done {
+                failed.retain(|id| *id != saved.tab);
+                failed.extend(saved.result.is_err().then_some(saved.tab));
+            }
+            self.finish(done);
+        }
+        let has_changes = |t: &Tab| t.path.is_none() || t.doc.is_modified();
+        let is_lost = |t: &&Tab| has_changes(t) && (failed.contains(&t.id) || self.files.is_saving(t.id));
+        let name = |t: &Tab| {
+            t.path
+                .as_ref()
+                .map_or_else(|| t.title(), |path| path.display().to_string())
+        };
+        self.tabs.iter().filter(is_lost).map(name).collect()
+    }
+
+    fn finish(&mut self, done: Done) {
+        match done {
+            Done::Opened(path, result) => self.opened(path, result),
+            Done::Restored(id, result) => {
+                self.files.reading -= 1;
+                self.restored(id, result);
+            }
+            Done::TextRead(id, result) => {
+                self.files.reading -= 1;
+                self.text_read(id, result);
+            }
+            Done::NotepadCounted(count) => {
+                self.files.reading -= 1;
+                self.offer_import(count);
+            }
+            Done::NotepadRead(result) => {
+                self.files.reading -= 1;
+                self.imported(result);
+            }
+            Done::Saved(saved) => self.saved(saved),
+            Done::Moved(tab) => self.look_at(tab),
+            Done::News { tab, look, state, news } => self.take_news(tab, look, state, news),
+            Done::Replacement {
+                tab,
+                state,
+                loaded,
+                edits,
+            } => self.replace_version(tab, state, *loaded, edits),
+            Done::Found(found) => self.link_found(found),
+        }
+    }
+
+    /// Reads something for the tabs on a thread, while the app counts as busy.
+    pub(super) fn read(&mut self, work: impl FnOnce() -> Done + Send + 'static) {
+        self.files.reading += 1;
+        self.files.start(move |reply| reply.send(work()));
     }
 
     fn opened(&mut self, path: PathBuf, result: Result<Box<Opened>, NotOpened>) {
@@ -323,24 +384,51 @@ impl App {
                 tab.adopt(loaded);
                 tab.doc.format = format;
                 self.remember_recent(path.clone());
-                if matches!(next, Next::Again) {
-                    self.save_tab(id, path, false);
+                match next {
+                    Next::Nothing => self.close_saved(id),
+                    Next::Again => self.save_tab(id, path, false),
+                    Next::To(path) => self.save_tab(id, path, true),
                 }
             }
-            Err(NotSaved::Failed(why)) => self.tell(format!("Couldn't save {}. {why}", path.display()), true),
-            Err(_) if matches!(next, Next::To(..)) => {}
-            Err(NotSaved::Changed) => {
-                if tab.doc.is_modified() {
-                    let text = format!("{} isn't saved yet: choose which version to keep.", tab.title());
-                    self.tell(text, false);
+            Err(why) => {
+                if let Next::To(path) = next {
+                    if let NotSaved::Failed(why) = why {
+                        self.tell(format!("Couldn't save {}. {why}", path.display()), true);
+                    }
+                    return self.save_tab(id, path, true);
                 }
-                self.look_at(id);
+                self.not_saved(id, path, saved.chosen, why);
             }
-            Err(NotSaved::NoSuchCharacter(char)) => self.ask_for_utf8(id, path, saved.chosen, char),
         }
-        if let Next::To(path) = next {
-            self.save_tab(id, path, true);
+    }
+
+    /// Closes a tab that was waiting for its save, unless its text changed meanwhile.
+    fn close_saved(&mut self, id: u64) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if std::mem::take(&mut tab.close_when_saved) && !tab.doc.is_modified() {
+            self.close_now(id);
         }
+    }
+
+    fn not_saved(&mut self, id: u64, path: PathBuf, chosen: bool, why: NotSaved) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if let NotSaved::NoSuchCharacter(char) = why {
+            // After the answer, the tab still closes.
+            return self.ask_for_utf8(id, path, chosen, char);
+        }
+        tab.close_when_saved = false;
+        if let NotSaved::Failed(why) = why {
+            return self.tell(format!("Couldn't save {}. {why}", path.display()), true);
+        }
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id && t.doc.is_modified()) {
+            let text = format!("{} isn't saved yet: choose which version to keep.", tab.title());
+            self.tell(text, false);
+        }
+        self.look_at(id);
     }
 
     /// The tab was closed while its save ran, and not all of it was saved.
@@ -382,8 +470,13 @@ impl App {
                     }
                     app.save_tab(id, path, chosen);
                 }),
-                Choice::new("Cancel", |_, _| {}),
+                Choice::new("Cancel", move |app, _| {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.close_when_saved = false;
+                    }
+                }),
             ],
+            closes: None,
         });
     }
 
@@ -399,20 +492,4 @@ impl App {
             });
         });
     }
-}
-
-/// A file name for a note with this title.
-fn file_name(title: &str, extension: &str) -> String {
-    let name: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || "\\/:*?\"<>|".contains(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .take(60)
-        .collect();
-    format!("{}.{extension}", name.trim().trim_end_matches('.'))
 }

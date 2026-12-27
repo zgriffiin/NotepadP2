@@ -38,6 +38,12 @@ impl Data {
             .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
             .collect()
     }
+
+    /// True when the session that is on disk has a tab with this file.
+    pub fn has_kept(&self, name: &str) -> bool {
+        let session = self.0.join("NotepadP2/session/session.json");
+        std::fs::read_to_string(session).is_ok_and(|json| json.contains(name))
+    }
 }
 
 impl Drop for Data {

@@ -2,12 +2,16 @@
 //! modules below, each with its list of commands.
 
 pub mod arrange;
+mod closed;
 pub mod files;
 pub mod find;
+pub mod import;
 pub mod look;
 pub mod markdown;
 pub mod outside;
 pub mod recent;
+mod saved;
+pub mod session;
 pub mod structure;
 pub mod tabs;
 pub mod text;
@@ -23,10 +27,12 @@ use crate::ui_go_to_line::GoToLine;
 use crate::ui_link::LinkBox;
 use crate::ui_menu::OpenMenu;
 use crate::window_place::{self, WindowPlace};
+use closed::Closed;
 use eframe::egui;
 use files::Files;
 use find::Find;
 use outside::Watcher;
+use session::Session;
 use std::collections::VecDeque;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
@@ -42,6 +48,8 @@ pub struct App {
     pub active: usize,
     pub settings: Settings,
     pub(crate) store: Store,
+    /// After the store, which still writes when the app ends and the session is unlocked.
+    pub(crate) session: Session,
     pub(crate) files: Files,
     /// Opens an address or a document in the program that Windows has for it.
     pub(crate) show: fn(&std::ffi::OsStr),
@@ -62,8 +70,12 @@ pub struct App {
     pub explorer: fn(&Path),
     pub(crate) message: Option<Message>,
     /// Closed tabs, to open again.
-    pub(crate) closed: Vec<Tab>,
+    pub(crate) closed: Vec<Closed>,
     next_tab: u64,
+    /// Nothing was kept in the data folder before.
+    is_first_start: bool,
+    /// Where Notepad++ keeps its tabs.
+    notepad: Option<PathBuf>,
     pub(crate) later: Vec<Later>,
 }
 
@@ -81,7 +93,12 @@ pub(crate) enum Front {
 impl Message {
     /// True for one that stays long enough to be in the way.
     pub(crate) fn can_dismiss(&self) -> bool {
-        self.is_problem || self.about.is_some()
+        self.is_problem || self.about.is_some() || self.is_offer()
+    }
+
+    /// True for one that offers something at any time. It stays until the user answers.
+    pub(crate) fn is_offer(&self) -> bool {
+        self.action.is_some() && self.about.is_none()
     }
 }
 
@@ -111,6 +128,7 @@ impl App {
             store,
             show: markdown::show,
             find: Find::default(),
+            session: Session::default(),
             watcher: Watcher::new(files_work.reply.clone()),
             files: files_work,
             inbox: None,
@@ -124,10 +142,12 @@ impl App {
             message: None,
             closed: Vec::new(),
             next_tab: 1,
+            is_first_start: false,
+            notepad: None,
             later: Vec::new(),
         };
         window_place::restore(cc, app.settings.window);
-        app.new_note();
+        app.is_first_start = app.start_session();
         app.apply_theme(&cc.egui_ctx);
         app.open(files);
         app

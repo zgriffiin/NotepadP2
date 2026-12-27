@@ -41,6 +41,12 @@ impl App {
                 });
             }
         };
+        if !find.all && self.tab().loading.is_some() {
+            return say(format!(
+                "{} is not open yet, so it was not searched",
+                self.tab().title()
+            ));
+        }
         if !find.all {
             return say(counted(found.total, self.current()));
         }
@@ -49,11 +55,25 @@ impl App {
         }
         let (total, tabs) = find.totals();
         let matches = counted(total, self.current_in_tabs());
-        say(if total == 0 {
+        let matches = if total == 0 {
             matches
         } else {
             format!("{matches} in {}", count(tabs, "tab", "tabs"))
+        };
+        say(match self.unread("was not searched", "were not searched") {
+            Some(unread) => format!("{matches}. {unread}"),
+            None => matches,
         })
+    }
+
+    /// Says how many tabs have no text yet, because their file is being read or cannot be.
+    pub(super) fn unread(&self, one: &str, many: &str) -> Option<String> {
+        let unread = self.tabs.iter().filter(|tab| tab.loading.is_some()).count();
+        let (one, many) = (
+            format!("tab that is not open yet {one}"),
+            format!("tabs that are not open yet {many}"),
+        );
+        (unread > 0).then(|| count(unread, &one, &many))
     }
 
     /// The number of the match that is selected, from 0.
@@ -105,7 +125,12 @@ impl App {
                 count(left, "read-only tab", "read-only tabs")
             ),
         };
-        format!("Every match of “{}”{any_case} {becomes}.{left}", short(&query.text))
+        let unread = self.unread("is not searched", "are not searched");
+        let unread = unread.map_or(String::new(), |unread| format!(" {unread}."));
+        format!(
+            "Every match of “{}”{any_case} {becomes}.{left}{unread}",
+            short(&query.text)
+        )
     }
 }
 

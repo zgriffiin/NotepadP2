@@ -2,7 +2,7 @@
 //! matches in very many tabs.
 
 use super::{Ask, Done, Moment, count, drop_focus};
-use crate::app::{App, Front};
+use crate::app::{App, Front, Tab};
 use crate::doc::{Kind, Made, Selection};
 use crate::search;
 use eframe::egui;
@@ -26,7 +26,7 @@ impl App {
                     tab.id == self.tab().id
                 }
             })
-            .map(|tab| ((tab.id, tab.doc.version()), tab.doc.text().clone()))
+            .map(|tab| (tab.moment(), tab.doc.text().clone()))
             .collect();
         let only = (ask == Ask::Replace).then(|| self.tab().doc.selection().range().start);
         let (query, with) = (self.find.query.clone(), self.find.with.clone());
@@ -71,7 +71,7 @@ impl App {
         // A file that was loaded again can be read-only now, also with the same text.
         let is_now = |of: Moment| {
             let mut tabs = self.tabs.iter();
-            tabs.any(|t| (t.id, t.doc.version()) == of && !t.doc.read_only)
+            tabs.any(|t| t.moment() == of && !t.doc.read_only)
         };
         if !edits.iter().all(|(of, _)| is_now(*of)) {
             // A text changed or was closed in the meantime, so the edits do not fit it. Before a
@@ -119,13 +119,15 @@ impl App {
                         count(left, "read-only tab", "read-only tabs")
                     ),
                 };
-                format!("{text} in {}{left}", count(tabs, "tab", "tabs"))
+                let unread = self.unread("was not searched", "were not searched");
+                let unread = unread.map_or(String::new(), |unread| format!(". {unread}"));
+                format!("{text} in {}{left}{unread}", count(tabs, "tab", "tabs"))
             }
             _ => text,
         };
         // It is said at the text that changed, also when the user went to another one since.
         let changed = self.tabs.iter().find(|t| in_tab.is_some_and(|id| t.id == id));
-        let of = changed.map_or(self.moment(), |t| (t.id, t.doc.version()));
+        let of = changed.map_or(self.moment(), Tab::moment);
         self.find.outcome = Some((of, text));
     }
 }

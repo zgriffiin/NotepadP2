@@ -1,8 +1,9 @@
 //! Commands for Markdown: how the text looks, and links.
 
+use super::files::{Done, Files};
 use super::{App, Front, Tab};
 use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, Menu, key};
-use crate::present::{Format, Kind, Plain};
+use crate::present::{Format, Kind, Plain, Presenter};
 use crate::ui_link::LinkBox;
 use eframe::egui::{Key, Modifiers};
 use std::ffi::OsStr;
@@ -189,9 +190,21 @@ impl Tab {
     /// Shows the Markdown text with its signs, or formatted.
     pub fn show_source(&mut self, on: bool) {
         self.shows_source = on;
-        self.view
-            .present(if on { Box::new(Plain) } else { self.kind.presenter() });
+        self.present();
         self.view.reveal_caret();
+    }
+
+    /// Shows the text as the tab is to show it now. The place in it stays.
+    pub(super) fn present(&mut self) {
+        self.view.present(self.presenter());
+    }
+
+    pub(super) fn presenter(&self) -> Box<dyn Presenter> {
+        if self.shows_source {
+            Box::new(Plain)
+        } else {
+            self.kind.presenter()
+        }
     }
 }
 
@@ -216,6 +229,15 @@ impl App {
     /// Puts `show` in place of what opens an address or a document in Windows, for tests.
     pub fn set_show(&mut self, show: fn(&OsStr)) {
         self.show = show;
+    }
+
+    /// Opens the file that a link leads to, if it is one for this app.
+    pub(super) fn link_found(&mut self, found: Result<Option<PathBuf>, String>) {
+        self.files.links -= 1;
+        match found {
+            Ok(path) => self.open(path.into_iter().collect()),
+            Err(why) => self.tell(why, true),
+        }
     }
 
     /// Opens the address of a link: a web page, a mail or a document in their own programs, and
@@ -253,6 +275,14 @@ impl App {
             }
             Ok(Some(path))
         });
+    }
+}
+
+impl Files {
+    /// Looks for the file of a link on a thread. When `find` returns one, it opens here.
+    pub(super) fn look_up(&mut self, find: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static) {
+        self.links += 1;
+        self.start(move |reply| reply.send(Done::Found(find())));
     }
 }
 

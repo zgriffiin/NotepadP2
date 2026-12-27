@@ -1,6 +1,7 @@
 //! Structured text, such as XML and JSON: checking it while it is edited, laying it out, and
 //! collapsing its sections. Checking and laying out read the whole text, so threads do it.
 
+use super::closed::Closed;
 use super::{App, Message, Tab};
 use crate::commands::{BASE, CTRL_SHIFT, Command, Menu, key};
 use crate::doc::{Edit, Kind as EditKind, Selection};
@@ -274,7 +275,10 @@ impl App {
                 kind,
                 structure,
             } => {
-                let mut tabs = self.tabs.iter_mut().chain(&mut self.closed);
+                let mut tabs = self
+                    .tabs
+                    .iter_mut()
+                    .chain(self.closed.iter_mut().filter_map(Closed::tab_mut));
                 if let Some(tab) = tabs.find(|t| t.id == tab) {
                     tab.set_structure(version, kind, structure);
                 }
@@ -344,7 +348,7 @@ impl App {
         let (id, version, text) = (tab.id, tab.doc.version(), tab.doc.text().clone());
         let caret = tab.doc.selection().head;
         self.structure.laying_out = true;
-        self.message = None;
+        self.message.take_if(|m| !m.is_problem);
         self.structure.start(ctx, move || Done::LaidOut {
             tab: id,
             version,
