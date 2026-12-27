@@ -258,6 +258,9 @@ fn questions_and_messages() {
         app.command(&format!("Use the {theme} theme"));
         app.app_mut().open(gone.iter().map(Into::into).collect());
         app.wait("the problems", |app| !app.app().is_busy());
+        let backup = "Couldn't back up your notes and unsaved changes. Keep NotepadP2 open, or save them to files, because \
+                      the latest text may be lost when it closes. NotepadP2 tries again every second. Access is denied.";
+        app.app_mut().tell(backup, true);
         app.app_mut().tell("Copied 3 matches.", false);
         app.settle();
         app.picture(&format!("problems-{theme}"));

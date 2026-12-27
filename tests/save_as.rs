@@ -101,6 +101,52 @@ fn save_as_onto_a_file_with_unsaved_changes_in_another_tab_keeps_both() {
 }
 
 #[test]
+fn a_tab_that_closes_after_its_save_leaves_the_other_tab_of_the_file() {
+    let (mut app, _, copy) = save_onto_another_tab(true, false);
+    app.command("Pin tab");
+    app.click("copy.txt (unsaved changes)");
+    app.wait("the question", |app| app.sees("Keep my version"));
+    app.click("Keep my version");
+    app.ctrl(Key::W);
+    app.click("Save");
+    app.wait("the save", |app| !app.app().is_busy());
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "my copy");
+    assert_eq!(app.tabs(), ["copy.txt", "last.txt"]);
+    assert!(app.sees("copy.txt (pinned)"));
+}
+
+/// The other file has the same size and time, as after a copy of a whole folder.
+#[test]
+fn a_save_through_a_link_that_leads_elsewhere_now_replaces_nothing() {
+    use std::os::windows::fs::symlink_file;
+    let (one, other, link) = (file("a.txt", "one"), file("a.txt", "two"), folder().join("link.txt"));
+    let time = std::fs::metadata(&one).unwrap().modified().unwrap();
+    let other_file = std::fs::File::options().write(true).open(&other).unwrap();
+    other_file.set_modified(time).unwrap();
+    drop(other_file);
+    symlink_file(&one, &link).unwrap();
+    let mut app = start_with(vec![link.clone()]);
+    app.type_text("my ");
+    std::fs::remove_file(&link).unwrap();
+    symlink_file(&other, &link).unwrap();
+    save(&mut app);
+    app.wait("the question", |app| app.sees("Keep my version"));
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "two");
+
+    // The folder that the link leads to is away, as a server can be. The link stays.
+    let mut app = start_with(vec![link.clone()]);
+    app.type_text("my ");
+    std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
+    save(&mut app);
+    assert!(
+        app.labels().iter().any(|l| l.starts_with("Couldn't save")),
+        "{:?}",
+        app.labels()
+    );
+    assert!(link.is_symlink() && app.sees("link.txt (unsaved changes)"));
+}
+
+#[test]
 fn a_save_through_a_link_writes_the_file_that_the_link_leads_to() {
     use std::os::windows::fs::symlink_file;
     let (real, links) = (file("real.txt", "old"), folder());

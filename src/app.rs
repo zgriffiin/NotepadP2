@@ -71,8 +71,9 @@ pub struct App {
     /// Shows a file in Windows Explorer. Tests put their own in place.
     pub explorer: fn(&Path),
     pub(crate) message: Option<Message>,
-    /// What went wrong, until the user dismisses it. The first ones show.
-    pub(crate) problems: Vec<String>,
+    /// What went wrong, until the user dismisses it: the newest first, after the warning that
+    /// notes are not backed up. The first ones show.
+    pub(crate) problems: Vec<Told>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Closed>,
     next_tab: u64,
@@ -106,8 +107,12 @@ impl Message {
     }
 }
 
-/// How many problems show at once. The others show when these are dismissed.
-pub(crate) const PROBLEMS_SHOWN: usize = 3;
+/// A problem that the user was told about.
+pub(crate) struct Told {
+    pub(crate) text: String,
+    /// True when it was on screen in the last frame.
+    pub(crate) is_shown: bool,
+}
 
 /// A line of text over the foot of the window, other than a problem.
 pub struct Message {
@@ -208,7 +213,7 @@ impl App {
     }
 
     /// Shows a message for a few seconds, or until it is dismissed when it `is_problem`. A
-    /// problem joins those that show already.
+    /// problem joins those that are told already.
     pub fn tell(&mut self, text: impl Into<String>, is_problem: bool) {
         let text = text.into();
         if !is_problem {
@@ -222,9 +227,12 @@ impl App {
         }
         // Such as that the work has started, which failed now.
         self.message.take_if(|message| !message.can_dismiss());
-        if !self.problems.contains(&text) {
-            self.problems.push(text);
-        }
+        let is_backup = |text: &str| text.starts_with(session::NOT_KEPT);
+        self.problems
+            .retain(|told| told.text != text && !(is_backup(&text) && is_backup(&told.text)));
+        let place = usize::from(!is_backup(&text) && self.problems.first().is_some_and(|told| is_backup(&told.text)));
+        let is_shown = false;
+        self.problems.insert(place, Told { text, is_shown });
     }
 
     /// True while a message or a problem shows.
@@ -234,7 +242,7 @@ impl App {
 
     /// Takes away the problems that show.
     pub(crate) fn dismiss_problems(&mut self) {
-        self.problems.drain(..self.problems.len().min(PROBLEMS_SHOWN));
+        self.problems.retain(|told| !told.is_shown);
     }
 
     /// True while something in front of the text has the keyboard.

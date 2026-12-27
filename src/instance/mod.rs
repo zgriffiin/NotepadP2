@@ -34,8 +34,9 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 pub use win::NamedLock;
 
-/// How long a NotepadP2 waits for others started at the same moment.
-const LAUNCH_WAIT: Duration = Duration::from_secs(20);
+/// How long a NotepadP2 waits for others started at the same moment. One of them may wait for a
+/// window that is closing.
+const LAUNCH_WAIT: Duration = Duration::from_secs(30);
 /// How long it waits for a window that is closing to be gone. That one waits up to ten seconds
 /// for a save, and then up to ten for its own files.
 const CLOSING_WAIT: Duration = Duration::from_secs(25);

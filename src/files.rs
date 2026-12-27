@@ -271,11 +271,12 @@ pub enum Expect {
 /// file meanwhile, it is left as it is. A link stays a link: the file it leads to is written.
 pub fn save(path: &Path, text: &Rope, format: Format, expect: &Expect) -> Result<Loaded, NotSaved> {
     let failed = |e: io::Error| NotSaved::Failed(reason(&e));
-    let path = &follow_link(path).map_err(failed)?;
+    let link = path;
+    let path = &follow_link(link).map_err(failed)?;
     let bytes = encoding::encode(&text.to_string(), format).map_err(NotSaved::NoSuchCharacter)?;
     let there = match expect {
         Expect::Anything => None,
-        Expect::This(seen, base) => Some(unchanged(path, *seen, base.as_ref())?),
+        Expect::This(seen, base) => Some(unchanged(path, *seen, base.as_ref(), path != link)?),
     };
     let (temp, written) = write_temp(path, &bytes).map_err(failed)?;
     // Writing a large file takes a while, so this looks again just before it is replaced.
@@ -295,12 +296,18 @@ pub fn save(path: &Path, text: &Rope, format: Format, expect: &Expect) -> Result
     })
 }
 
-/// The stamp of the file, when it still holds what it held before; `None` when it is gone.
-fn unchanged(path: &Path, seen: Option<Stamp>, base: Option<&Base>) -> Result<Option<Stamp>, NotSaved> {
+/// The stamp of the file, when it still holds what it held before; `None` when it is gone. A link
+/// may lead to another file now, so a stamp that is the same is not enough then.
+fn unchanged(
+    path: &Path,
+    seen: Option<Stamp>,
+    base: Option<&Base>,
+    is_linked: bool,
+) -> Result<Option<Stamp>, NotSaved> {
     let Some(now) = Stamp::read(path).map_err(|e| NotSaved::Failed(reason(&e)))? else {
         return Ok(None);
     };
-    if seen == Some(now) && base.is_none_or(|base| !base.grown) {
+    if seen == Some(now) && base.is_none_or(|base| !base.grown && !is_linked) {
         return Ok(Some(now));
     }
     let Some(base) = base else {

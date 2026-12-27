@@ -21,13 +21,19 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// The file that a link leads to, over other links too; `path` itself for anything else, and for
-/// a link that leads nowhere.
+/// a link to a file that is gone. It is an error when the folder of that file is not there, as
+/// when a server is away: a link that was replaced would not lead to it again.
 pub fn follow_link(path: &Path) -> io::Result<PathBuf> {
     if !path.is_symlink() {
         return Ok(path.to_owned());
     }
     match std::fs::canonicalize(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let folder = path.parent().unwrap_or(path);
+            let target = folder.join(std::fs::read_link(path)?);
+            let is_gone = target.parent().is_some_and(Path::is_dir);
+            if is_gone { Ok(path.to_owned()) } else { Err(error) }
+        }
         file => file,
     }
 }

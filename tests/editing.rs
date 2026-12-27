@@ -347,7 +347,7 @@ fn tab_indents_a_line_that_is_selected_as_a_whole() {
     const SHIFT: Modifiers = Modifiers::SHIFT;
     const WHOLE: Do = With(SHIFT, Key::ArrowDown);
     const TO_THE_END: Do = With(SHIFT, Key::End);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "```\n‸one\ntwo\n```",
             &[WHOLE, TAB],
@@ -372,6 +372,8 @@ fn tab_indents_a_line_that_is_selected_as_a_whole() {
             "```\n«one»\n```",
             "\none\n",
         ),
+        // Home and End stop beside the signs of the quote or the list.
+        ("> ```\n> «one»\n> ```", &[TAB], "> ```\n> «\tone»\n> ```", "\n\tone\n"),
         ("```\no«n»e\n```", &[TAB], "```\no\t‸e\n```", "\no\te\n"),
         ("```\none‸\n```", &[TAB], "```\none\t‸\n```", "\none\t\n"),
     ];

@@ -47,15 +47,16 @@ impl App {
         }
     }
 
-    /// Closes a tab that was waiting for its save, unless its text changed meanwhile. Another tab
-    /// with the same file is no longer needed, unless it has unsaved changes.
+    /// Closes a tab that was waiting for its save, unless its text changed meanwhile. When it
+    /// stays, another tab with the same file is no longer needed, unless that has unsaved changes.
     pub(super) fn close_saved(&mut self, id: u64) {
-        self.close_doubles(id);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
         if std::mem::take(&mut tab.close_when_saved) && !tab.doc.is_modified() {
             self.close_now(id);
+        } else {
+            self.close_doubles(id);
         }
     }
 

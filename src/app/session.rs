@@ -22,7 +22,7 @@ const LONGEST: Duration = Duration::from_secs(3);
 /// Closed tabs are kept for 30 days, in seconds.
 const CLOSED_KEPT: u64 = 30 * 24 * 60 * 60;
 /// How the warning starts that writing fails.
-const NOT_KEPT: &str = "Couldn't back up your notes and unsaved changes.";
+pub(super) const NOT_KEPT: &str = "Couldn't back up your notes and unsaved changes.";
 
 /// The text of a tab as it is on disk.
 pub struct Kept {
@@ -118,9 +118,9 @@ impl App {
         }
         if let Some(why) = found.unread {
             let text = format!(
-                "Your tabs couldn't be restored yet, because the list of them can't be read now. Your notes and \
-                 unsaved changes are still on this PC. Close NotepadP2 and start it again to restore them. What you \
-                 write until then is kept too. {}",
+                "Your tabs couldn't be restored yet, because the file that lists them can't be read. Your notes and \
+                 unsaved changes are still on this PC. Close NotepadP2 and start it again to restore them. New \
+                 notes are kept too, and all tabs come back together then. {}",
                 files::reason(&why)
             );
             self.tell(text, true);
@@ -130,8 +130,7 @@ impl App {
                         files. Close NotepadP2 and start it again to restore them.";
             self.tell(text, true);
         }
-        // What the copy of a damaged list says about saves is from an earlier time.
-        if !found.is_damaged && !not_saved.is_empty() {
+        if !not_saved.is_empty() {
             let names = not_saved.join(", ");
             let text = format!(
                 "Couldn't save {names} before NotepadP2 closed. Your changes are restored here, but they are not in \
@@ -319,14 +318,16 @@ impl App {
     fn tell_problem(&mut self) {
         let problem = self.store.problem();
         let is_new = problem.is_some() && !self.session.told;
-        self.session.told = problem.is_some();
+        let was_told = std::mem::replace(&mut self.session.told, problem.is_some());
+        if problem.is_none() && was_told {
+            self.problems.retain(|problem| !problem.text.starts_with(NOT_KEPT));
+        }
         if let Some(why) = problem.filter(|_| is_new) {
             let text = format!(
-                "{NOT_KEPT} If you close NotepadP2 now, the latest text may be lost. It tries again every second. {why}"
+                "{NOT_KEPT} Keep NotepadP2 open, or save them to files, because the latest text may be lost when \
+                 it closes. NotepadP2 tries again every second. {why}"
             );
-            // It comes before all others, so it always shows.
-            self.problems.retain(|problem| !problem.starts_with(NOT_KEPT));
-            self.problems.insert(0, text);
+            self.tell(text, true);
         }
     }
 

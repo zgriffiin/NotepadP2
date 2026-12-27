@@ -142,12 +142,15 @@ impl Slot {
         let mut unread = None;
         let mut found = loop {
             match read(store, &slot_name(number)) {
-                Ok(found) => break found,
+                // Only an empty folder will do instead of one that cannot be read. The tabs of
+                // any other may be in the first one too, with later changes.
+                Ok(found) if unread.is_none() || found.is_first_start => break found,
+                Ok(_) => {}
                 Err(why) => {
                     unread.get_or_insert(why);
-                    (number, lock) = free_slot(folder, number + 1)?;
                 }
             }
+            (number, lock) = free_slot(folder, number + 1)?;
         };
         // The notes are only out of reach, so there is nothing to import.
         found.is_first_start &= unread.is_none();
@@ -269,8 +272,10 @@ fn read(store: &Store, slot: &str) -> io::Result<Found> {
     let there = |name: &str| store.folder().is_some_and(|f| f.join(name).exists());
     let was_used = there(&file) || there(&backup);
     let mut saved = Saved::load(store, &backup)?.unwrap_or_default();
-    // The session that knew which texts are no longer needed is lost, so all are kept.
+    // The session that knew which texts are no longer needed is lost, so all are kept. What the
+    // copy says about saves is from an earlier time.
     saved.gone.clear();
+    saved.not_saved.clear();
     let texts = store.folder().map(|f| texts_in(&f.join(slot))).unwrap_or_default();
     Ok(Found {
         saved,

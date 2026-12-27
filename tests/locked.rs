@@ -4,6 +4,7 @@ mod common;
 
 use common::data::{hold, note, session_file, start_on};
 use common::{TestApp, file, folder, start_in};
+use egui::Key;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -92,4 +93,82 @@ fn the_list_of_another_window_waits_until_it_can_be_read() {
     drop(held);
     let app = start_on(&data);
     assert_eq!(app.tabs(), ["New note", "a.txt", "My note"]);
+}
+
+/// The list of the second folder stays when not all in it could be moved. It is old then, so a
+/// later start does not go on with it.
+#[test]
+fn changes_from_two_starts_without_the_list_are_both_kept() {
+    let data = two_files_and_a_note();
+    let plan = file("plan.txt", "plan");
+    let write = |text: &str| {
+        let mut app = start_in(Some(data.clone()), vec![plan.clone()]);
+        assert!(is_told(&app, TOLD), "{:?}", app.labels());
+        app.type_text(text);
+        note(&mut app, &format!("Note of {text}"));
+    };
+    let held = hold(&session_file(&data));
+    write("first ");
+    drop(held);
+    let is_note = |path: &PathBuf| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("Note"));
+    let mut files = std::fs::read_dir(data.join("session-2"))
+        .unwrap()
+        .map(|f| f.unwrap().path());
+    let held = hold(&files.find(is_note).unwrap());
+    assert!(is_told(&start_on(&data), "Some tabs of another window"));
+    drop(held);
+    let held = hold(&session_file(&data));
+    write("second ");
+    drop(held);
+    let mut app = start_on(&data);
+    let mut texts = Vec::new();
+    for _ in app.tabs() {
+        texts.push(app.text());
+        app.ctrl(Key::Tab);
+    }
+    for text in [
+        "first plan",
+        "second plan",
+        "Note of first ",
+        "Note of second ",
+        "My note",
+    ] {
+        assert!(texts.iter().any(|t| t == text), "{text} is not in {texts:?}");
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_read_now_are_not_replaced() {
+    let data = folder();
+    let mut app = start_in(Some(data.clone()), vec![file("a.txt", "A")]);
+    app.command("Use the dark theme");
+    drop(app);
+    let files = ["settings.json", "recent.json"].map(|name| data.join(name));
+    let before = files.each_ref().map(|path| std::fs::read(path).unwrap());
+    let held = files.each_ref().map(|path| hold(path));
+    let mut app = start_in(Some(data), vec![file("b.txt", "B")]);
+    drop(held);
+    app.command("Use the light theme");
+    drop(app);
+    assert_eq!(files.map(|path| std::fs::read(path).unwrap()), before);
+}
+
+/// The copy of a damaged list is old, but what the list of another window says is not.
+#[test]
+fn a_failed_save_in_another_window_is_told_beside_a_damaged_list() {
+    let data = folder();
+    let first = start_on(&data);
+    drop(start_in(Some(data.clone()), vec![file("a.txt", "A")]));
+    drop(first);
+    let second = data.join("session-2/session.json");
+    let list = std::fs::read_to_string(&second).unwrap();
+    std::fs::write(
+        &second,
+        list.replace("\"not_saved\": []", "\"not_saved\": [\"plan.txt\"]"),
+    )
+    .unwrap();
+    std::fs::write(session_file(&data), "{").unwrap();
+    let app = start_on(&data);
+    assert!(is_told(&app, "The list of open tabs was damaged."));
+    assert!(is_told(&app, "Couldn't save plan.txt before NotepadP2 closed."));
 }
