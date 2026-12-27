@@ -200,6 +200,9 @@ fn recent_files_are_in_the_commands_box_also_after_a_restart() {
     app.press(Key::F1);
     app.type_text("recent");
     assert!(!app.sees(&entry(&a)), "it is open already");
+    app.press(Key::Escape);
+    app.ctrl(Key::W);
+    app.ctrl(Key::W);
     drop(app);
 
     std::fs::remove_file(&b).unwrap();
@@ -338,7 +341,9 @@ fn protect(path: &std::path::Path, on: bool) {
 fn a_file_that_another_program_locks_stays_a_recent_file() {
     use std::os::windows::fs::OpenOptionsExt;
     let (data, path) = (folder(), file("budget.sql", "select 1"));
-    drop(start_in(Some(data.clone()), vec![path.clone()]));
+    let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+    app.ctrl(Key::W);
+    drop(app);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(0)

@@ -1,4 +1,5 @@
-//! Questions in front of the window, such as "Save changes?". They are asked one after another.
+//! Questions in front of the window, such as "Save changes?", which are asked one after another,
+//! and what shows in place of a text that is not there yet.
 
 use crate::app::{App, Later};
 use crate::theme::{self, Palette};
@@ -13,6 +14,8 @@ pub struct Question {
     pub text: String,
     /// The first is what most people want: Enter chooses it. Esc chooses the last.
     pub choices: Vec<Choice>,
+    /// The tab it asks to close. It shows behind the question.
+    pub closes: Option<u64>,
 }
 
 pub struct Choice {
@@ -39,9 +42,39 @@ impl App {
     }
 }
 
+/// In place of the text of a restored tab, until its file is read.
+pub fn loading(app: &mut App, ui: &mut egui::Ui, p: &Palette) {
+    let tab = app.tab();
+    let Some(loading) = &tab.loading else { return };
+    let id = tab.id;
+    let (name, advice) = match &tab.path {
+        // The unsaved changes are what cannot be read, so the file in another place does not help.
+        Some(path) if loading.record.text.is_some() => (format!("the unsaved changes to {}", path.display()), ""),
+        Some(path) => (
+            path.display().to_string(),
+            " If it was moved, open it from its new location and close this tab.",
+        ),
+        None => ("this note".into(), ""),
+    };
+    let mut again = false;
+    Frame::new().inner_margin(Margin::same(20)).show(ui, |ui| {
+        if let Some(why) = &loading.problem {
+            ui.label(RichText::new(format!("Couldn't open {name}. {why}{advice}")).color(p.text));
+            again = button(ui, "Try again", Kind::Secondary).clicked();
+        } else if ui.input(|i| i.time) > 0.5 {
+            // Most files are here sooner, and then this would only flash.
+            ui.label(RichText::new(format!("Opening {name}…")).color(p.text_weak));
+        }
+    });
+    if again {
+        app.later(move |app, _| app.read_again(id));
+    }
+}
+
 /// Shows the first question.
 pub fn question(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let Some(question) = app.questions.front() else { return };
+    let closes = question.closes.filter(|id| app.tab().id != *id);
     let mut chosen = None;
     let modal = egui::Modal::new(Id::unique("question"))
         .backdrop_color(egui::Color32::from_black_alpha(40))
@@ -53,6 +86,11 @@ pub fn question(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::same(20)),
         )
         .show(ctx, |ui| {
+            // A screen reader says the name of the dialog around the button with the keyboard.
+            ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+                node.set_role(egui::accesskit::Role::Dialog);
+                node.set_label(question.title.clone());
+            });
             ui.set_width(WIDTH);
             ui.label(RichText::new(&question.title).font(theme::bold(16.0)).color(p.text));
             ui.label(RichText::new(&question.text).color(p.text));
@@ -70,6 +108,9 @@ pub fn question(app: &mut App, ctx: &egui::Context, p: &Palette) {
         });
     if modal.is_top_modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         chosen = question.choices.len().checked_sub(1);
+    }
+    if let Some(id) = closes {
+        app.later(move |app, _| app.activate(id));
     }
     if let Some(index) = chosen
         && let Some(mut question) = app.questions.pop_front()

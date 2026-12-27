@@ -29,7 +29,8 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - **Colors** come from the small scanners in `src/syntax/`: one shape for all languages, with tables in `words.rs`. Pairs, sections, errors and Format are in `src/structure/`, which reads the whole text and so runs on a thread (`src/app/structure.rs`). Any kind of text can have sections that collapse: give them to `View::set_sections`.
 - What opens in front of the text (the commands box, "Go to line", Settings) is a `Front` (`src/app.rs`), one at a time, drawn with `widgets::in_front`. Colors come from `theme::Palette`; text needs a contrast of 4.5 to 1.
 - UI code asks for changes with `app.later(...)`, which runs after the frame is drawn.
-- The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `fsutil::write_atomically`, so a failed save never damages them.
+- The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `files::save`, so a failed save never damages them.
+- **What a tab must remember after a restart is in `Record`** (`src/app/saved.rs`, which also says which files are written and in what order), and its change is in `App::fingerprint` (`src/app/session.rs`). A text leaves the disk when its tab is in neither `app.tabs` nor `app.closed`, so close tabs with `App::close_tab` only. A tab with `loading` set has no text yet.
 - Text on screen follows the `ui-ux` skill. Icons come from the Windows icon font.
 - Pin new crates to versions at least 48 hours old, and prefer a small amount of code to a new crate.
 

@@ -9,6 +9,7 @@ mod encoding;
 mod files;
 mod fsutil;
 pub mod instance;
+pub mod notepad;
 pub mod present;
 mod search;
 pub mod settings;

@@ -1,19 +1,39 @@
 //! The app's own files, in its data folder. They are written on a thread of their own, so the
 //! window never waits for the disk.
 
-use crate::fsutil::write_atomically;
+use crate::files::reason;
+use crate::fsutil::replace_own;
+use ropey::Rope;
 use serde::{Serialize, de::DeserializeOwned};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-/// Files for the thread to write, by name, with what goes in them.
-type Job = (PathBuf, Vec<u8>);
+/// What the thread does with a file.
+enum Work {
+    Write(Vec<u8>),
+    Text(Rope),
+    Delete,
+}
+
+type Job = (PathBuf, Work);
+type Problem = Arc<Mutex<Option<String>>>;
+
+/// How often a file is tried that another program, such as a virus scanner, holds for a moment.
+const TRIES: u32 = 5;
+/// After that, it is tried again this often,
+const TRY_AGAIN: Duration = Duration::from_secs(1);
+/// and for this long when the app closes.
+const LONGEST_CLOSE: Duration = Duration::from_secs(10);
 
 /// The data folder. Dropping it waits until everything is written.
 pub struct Store {
     folder: Option<PathBuf>,
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
+    problem: Problem,
 }
 
 impl Store {
@@ -24,11 +44,17 @@ impl Store {
 
     /// With `None`, nothing is read or written.
     pub fn new(folder: Option<PathBuf>) -> Self {
+        let problem = Problem::default();
         let writer = folder.is_some().then(|| {
             let (jobs, queue) = channel();
-            (jobs, std::thread::spawn(move || write_all(&queue)))
+            let problem = problem.clone();
+            (jobs, std::thread::spawn(move || write_all(&queue, &problem)))
         });
-        Self { folder, writer }
+        Self {
+            folder,
+            writer,
+            problem,
+        }
     }
 
     pub fn folder(&self) -> Option<&Path> {
@@ -37,17 +63,43 @@ impl Store {
 
     /// Reads a JSON file; `None` when it is missing or damaged.
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        let bytes = std::fs::read(self.folder.as_ref()?.join(name)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        serde_json::from_slice(&read(&self.folder.as_ref()?.join(name)).ok()?).ok()
     }
 
-    /// Writes a JSON file in the background.
-    pub fn save(&self, name: &str, value: &impl Serialize) {
-        if let (Some(folder), Some((jobs, _)), Ok(bytes)) =
-            (&self.folder, &self.writer, serde_json::to_vec_pretty(value))
-        {
-            let _ = jobs.send((folder.join(name), bytes));
+    /// What reads a text, on any thread. What is damaged in the text shows as "�".
+    pub fn text_reader(&self, name: &str) -> impl FnOnce() -> io::Result<String> + Send + use<> {
+        let path = self.folder.as_ref().map(|folder| folder.join(name));
+        move || {
+            let bytes = read(&path.ok_or(io::ErrorKind::NotFound)?)?;
+            Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
         }
+    }
+
+    /// Writes a JSON file in the background. Files are written in the order of the calls.
+    pub fn save(&self, name: &str, value: &impl Serialize) {
+        if let Ok(bytes) = serde_json::to_vec_pretty(value) {
+            self.send(name, Work::Write(bytes));
+        }
+    }
+
+    pub fn save_text(&self, name: &str, text: &Rope) {
+        self.send(name, Work::Text(text.clone()));
+    }
+
+    /// Deletes a file when all files before it are written.
+    pub fn delete(&self, name: &str) {
+        self.send(name, Work::Delete);
+    }
+
+    fn send(&self, name: &str, work: Work) {
+        if let (Some(folder), Some((jobs, _))) = (&self.folder, &self.writer) {
+            let _ = jobs.send((folder.join(name), work));
+        }
+    }
+
+    /// Why files could not be written the last time. They are tried again until they are.
+    pub fn problem(&self) -> Option<String> {
+        self.problem.lock().ok()?.clone()
     }
 }
 
@@ -60,19 +112,81 @@ impl Drop for Store {
     }
 }
 
-fn write_all(queue: &Receiver<Job>) {
-    while let Ok(first) = queue.recv() {
-        // Of several versions of one file, only the newest is written.
-        let mut jobs = vec![first];
-        while let Ok((path, bytes)) = queue.try_recv() {
+fn write_all(queue: &Receiver<Job>, problem: &Problem) {
+    // What is not done yet, because writing failed.
+    let mut jobs: Vec<Job> = Vec::new();
+    // When the app closed.
+    let mut closed: Option<Instant> = None;
+    loop {
+        let next = if jobs.is_empty() {
+            queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            queue.recv_timeout(TRY_AGAIN)
+        };
+        let is_closed = matches!(next, Err(RecvTimeoutError::Disconnected));
+        for (path, work) in next.ok().into_iter().chain(queue.try_iter()) {
+            // Of several versions of one file, only the newest is written.
             jobs.retain(|(other, _)| *other != path);
-            jobs.push((path, bytes));
+            jobs.push((path, work));
         }
-        for (path, bytes) in jobs {
-            if let Some(folder) = path.parent() {
-                let _ = std::fs::create_dir_all(folder);
+        if !jobs.is_empty() {
+            let why = work_off(&mut jobs);
+            if let Ok(mut problem) = problem.lock() {
+                *problem = why;
             }
-            let _ = write_atomically(&path, &bytes);
+        }
+        if is_closed {
+            let since = *closed.get_or_insert_with(Instant::now);
+            if jobs.is_empty() || since.elapsed() > LONGEST_CLOSE {
+                return;
+            }
+            std::thread::sleep(TRY_AGAIN / 4);
+        }
+    }
+}
+
+/// Does the jobs and keeps those that failed. Returns why the last one failed. Files that are
+/// no longer needed are deleted when everything is written, so a crash in between, or a disk
+/// that is full, loses nothing.
+fn work_off(jobs: &mut Vec<Job>) -> Option<String> {
+    let mut why = None;
+    jobs.retain(|(path, work)| {
+        let done = match work {
+            Work::Write(bytes) => write(path, bytes),
+            Work::Text(text) => write(path, text.to_string().as_bytes()),
+            Work::Delete => return true,
+        };
+        done.map_err(|error| why = Some(reason(&error))).is_err()
+    });
+    if why.is_none() {
+        for (path, _) in jobs.drain(..) {
+            let _ = retry(|| std::fs::remove_file(&path));
+        }
+    }
+    why
+}
+
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    retry(|| std::fs::read(path))
+}
+
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    retry(|| replace_own(path, bytes))
+}
+
+/// Does it again a few times when another program holds the file for a moment.
+pub(crate) fn retry<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut tries = 1;
+    loop {
+        match work() {
+            Err(error) if error.kind() != io::ErrorKind::NotFound && tries < TRIES => {
+                std::thread::sleep(Duration::from_millis(10 << tries));
+                tries += 1;
+            }
+            done => return done,
         }
     }
 }
