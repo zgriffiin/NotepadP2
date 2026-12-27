@@ -5,7 +5,9 @@ use crate::commands::Menu;
 use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
-use crate::{commands, ui_ask, ui_commands, ui_go_to_line, ui_menu, ui_notice, ui_problem, ui_settings, ui_tabs};
+use crate::{
+    commands, ui_ask, ui_commands, ui_find, ui_go_to_line, ui_menu, ui_notice, ui_problem, ui_settings, ui_tabs,
+};
 use eframe::egui::{
     self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
 };
@@ -35,6 +37,7 @@ impl eframe::App for App {
         if self.questions.is_empty() {
             commands::shortcuts(self, ctx);
         }
+        self.find_work(ctx);
         self.keep_session(ctx);
         // Escape dismisses a message once nothing else is open that it closes.
         if self.message.as_ref().is_some_and(Message::can_dismiss)
@@ -53,6 +56,7 @@ impl eframe::App for App {
         let p = theme::palette(ui);
         let ctx = ui.ctx().clone();
         ui_tabs::tabs(self, ui, &p);
+        ui_find::panel(self, ui, &p);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface))
             .show(ui, |ui| {
@@ -84,6 +88,7 @@ impl eframe::App for App {
         ui_commands::commands_box(self, &ctx, &p);
         ui_go_to_line::go_to_line(self, &ctx, &p);
         ui_settings::settings(self, &ctx, &p);
+        ui_find::question(self, &ctx, &p);
         ui_ask::question(self, &ctx, &p);
         message(self, &ctx, &p);
         self.do_later(&ctx);
@@ -113,6 +118,7 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let in_view = (app.tab().id, app.tab().doc.version());
     let Some(message) = &mut app.message else { return };
     let now = ctx.input(|i| i.time);
+    let above = -20.0 - app.find.height;
     let time = if message.about.is_some() {
         LONG_TIME
     } else {
@@ -124,7 +130,7 @@ fn message(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let mut close = is_over || (!stays && now >= until);
     let mut accepted = false;
     egui::Area::new(Id::unique("message"))
-        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -20.0))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, above))
         .show(ctx, |ui| {
             Frame::new()
                 .fill(p.surface)

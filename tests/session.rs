@@ -4,7 +4,7 @@
 mod common;
 
 use common::data::{note, session_file, session_json, start_on, text_file, texts};
-use common::{TestApp, file, folder, start_in};
+use common::{TestApp, file, folder, says, start_in};
 use egui::Key;
 use notepadp2::present::Kind;
 use std::path::Path;
@@ -306,9 +306,15 @@ fn a_file_that_cannot_be_opened_keeps_its_tab() {
         assert!(!path.exists(), "nothing is saved in place of the file");
     }
     let mut app = start_on(&data);
+    app.ctrl_shift(Key::F);
+    app.type_text("text");
+    says(&mut app, "No matches");
     std::fs::rename(&away, &path).unwrap();
     app.click("Try again");
     app.wait("the file", |app| !app.app().is_busy());
+    // The search over all tabs takes in the text that came late.
+    says(&mut app, "1 match in 1 tab");
+    app.press(Key::Escape);
     app.type_text("!");
     assert_eq!(app.text(), "text!");
 }
@@ -372,4 +378,43 @@ fn a_file_that_changed_while_the_app_was_closed_is_not_overwritten() {
     app.ctrl(Key::S);
     app.wait("the save", |app| !app.app().is_busy());
     assert_eq!(std::fs::read_to_string(&gone).unwrap(), "!old");
+}
+
+/// Also in tabs that nobody looked at since the start.
+#[test]
+fn a_replace_in_all_tabs_is_kept() {
+    let data = folder();
+    let paths = [file("clean.md", "one permit"), file("changed.md", "two permits")];
+    let mut app = start_in(Some(data.clone()), paths.to_vec());
+    app.wait("the files", |app| app.tabs().len() == 2);
+    app.click("changed.md");
+    app.type_text("My ");
+    note(&mut app, "Note permit");
+    note(&mut app, "Last permit");
+    drop(app);
+
+    let mut app = start_on(&data);
+    app.ctrl_shift(Key::H);
+    app.type_text("permit");
+    app.press(Key::Tab);
+    app.type_text("licence");
+    says(&mut app, "4 matches in 4 tabs");
+    app.click("Replace all");
+    says(&mut app, "Replace 4 matches in 4 tabs?");
+    app.press(Key::Enter);
+    says(&mut app, "Replaced 4 matches in 4 tabs");
+    let new = ["one licence", "My two licences", "Note licence", "Last licence"];
+    // They are on disk a moment later, so a crash does not lose them.
+    app.wait("the texts", |_| {
+        let kept: Vec<_> = texts(&data).iter().flat_map(std::fs::read_to_string).collect();
+        new.iter().all(|text| kept.iter().any(|kept| kept == text))
+    });
+    drop(app);
+
+    let mut app = start_on(&data);
+    let names = ["clean.md", "changed.md", "Note licence", "Last licence"];
+    let expected = std::iter::zip(names, new).map(|(name, text)| (name.to_owned(), text.to_owned()));
+    assert_eq!(all_shown(&mut app), expected.collect::<Vec<_>>());
+    assert!(app.sees("clean.md (unsaved changes)") && app.sees("changed.md (unsaved changes)"));
+    assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), "one permit");
 }

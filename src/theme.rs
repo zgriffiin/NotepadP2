@@ -21,6 +21,8 @@ pub mod icon {
     pub const SAVE: &str = "\u{E74E}";
     pub const MORE: &str = "\u{E712}";
     pub const CLOSE: &str = "\u{E711}";
+    pub const UP: &str = "\u{E70E}";
+    pub const DOWN: &str = "\u{E70D}";
     /// Beside a section that is collapsed or expanded.
     pub const COLLAPSED: &str = "\u{E76C}";
     pub const EXPANDED: &str = "\u{E70D}";
@@ -151,7 +153,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
         color: Color32::from_black_alpha(if dark { 110 } else { 35 }),
     };
     v.selection.bg_fill = p.accent.gamma_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    v.selection.stroke = Stroke::new(1.0, p.text);
     v.hyperlink_color = p.accent;
     v.weak_text_color = Some(p.text_weak);
 

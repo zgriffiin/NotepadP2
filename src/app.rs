@@ -4,6 +4,7 @@
 pub mod arrange;
 mod closed;
 pub mod files;
+pub mod find;
 pub mod import;
 pub mod look;
 pub mod outside;
@@ -27,6 +28,7 @@ use crate::window_place::{self, WindowPlace};
 use closed::Closed;
 use eframe::egui;
 use files::Files;
+use find::Find;
 use outside::Watcher;
 use session::Session;
 use std::collections::VecDeque;
@@ -47,6 +49,7 @@ pub struct App {
     /// After the store, which still writes when the app ends and the session is unlocked.
     pub(crate) session: Session,
     pub(crate) files: Files,
+    pub(crate) find: Find,
     watcher: Watcher,
     /// The files that were open lately, the latest first.
     recent: Vec<PathBuf>,
@@ -78,6 +81,8 @@ pub(crate) enum Front {
     GoToLine(GoToLine),
     /// With true once it was drawn.
     Settings(bool),
+    /// The question before so many matches in so many tabs are replaced.
+    Replace(usize, usize),
 }
 
 impl Message {
@@ -116,6 +121,7 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             recent: store.load(recent::FILE).unwrap_or_default(),
             store,
+            find: Find::default(),
             session: Session::default(),
             watcher: Watcher::new(files_work.reply.clone()),
             files: files_work,

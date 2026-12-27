@@ -77,6 +77,7 @@ pub fn groups() -> impl Iterator<Item = &'static [Command]> {
         crate::app::arrange::COMMANDS,
         crate::app::import::COMMANDS,
         crate::app::text::COMMANDS,
+        crate::app::find::COMMANDS,
         crate::app::structure::COMMANDS,
         crate::app::look::COMMANDS,
         crate::ui_settings::COMMANDS,
@@ -95,7 +96,7 @@ pub fn shortcuts(app: &mut App, ctx: &Context) {
     let mut shortcuts: Vec<(&KeyboardShortcut, &Command)> = all().flat_map(keys).collect();
     // Ctrl+Shift+S also matches Ctrl+S, so the shortcuts with more keys go first.
     shortcuts.sort_by_key(|(k, _)| !(k.modifiers.shift || k.modifiers.alt));
-    let in_field = ctx.text_edit_focused();
+    let in_field = ctx.text_edit_focused() && !app.find.undo_is_for_text;
     for (keys, command) in shortcuts {
         if !belongs_to_field(keys, in_field) && (command.when)(app) && ctx.input_mut(|i| i.consume_shortcut(keys)) {
             app.run_shortcut(command, ctx);

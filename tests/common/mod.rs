@@ -90,6 +90,19 @@ pub fn open(name: &str, content: &str) -> TestApp {
     app
 }
 
+/// Waits until the find panel says `status`.
+pub fn says(app: &mut TestApp, status: &str) {
+    app.wait(status, |app| app.sees(status));
+}
+
+/// The app with a note that holds `text`, with the caret at its start.
+pub fn note(text: &str) -> TestApp {
+    let mut app = start();
+    app.paste(text);
+    app.ctrl(Key::Home);
+    app
+}
+
 /// Notes with these texts, the last in view.
 pub fn notes(texts: &[&str]) -> TestApp {
     let mut app = start();
