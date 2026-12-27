@@ -18,9 +18,7 @@ const SOON: Duration = Duration::from_secs(15);
 fn a_second_start_hands_its_file_to_the_window_or_brings_it_to_the_front() {
     let data = Data::new("hand-over");
     let mut open = Process::start(&data, &[file("first.txt", "first")]);
-    if !a_window_shows(std::slice::from_mut(&mut open)) {
-        return;
-    }
+    a_window_shows(std::slice::from_mut(&mut open));
     wait_until("the first file", SOON, || open.windows() == ["first.txt – NotepadP2"]);
     ends_without_a_window(&mut Process::start(&data, &[file("second.txt", "second")]));
     wait_until("the second file", SOON, || open.windows() == ["second.txt – NotepadP2"]);
@@ -42,9 +40,7 @@ fn files_opened_together_open_one_window() {
     let files = ["p.txt", "q.txt", "r.txt"].map(|name| file(name, name));
     // As Explorer does for three selected files: one process per file, at the same moment.
     let mut processes = files.map(|file| Process::start(&data, &[file]));
-    if !a_window_shows(&mut processes) {
-        return;
-    }
+    a_window_shows(&mut processes);
     let mut running = 3;
     wait_until("two of the three to end", WINDOW_LIMIT, || {
         running = processes
@@ -66,9 +62,7 @@ fn files_opened_together_open_one_window() {
 fn a_file_opened_while_the_window_closes_gets_a_new_window() {
     let data = Data::new("closing");
     let mut old = Process::start(&data, &[]);
-    if !a_window_shows(std::slice::from_mut(&mut old)) {
-        return;
-    }
+    a_window_shows(std::slice::from_mut(&mut old));
     // SAFETY: the window belongs to the process that this test started.
     unsafe { PostMessageW(old.window().unwrap(), WM_CLOSE, 0, 0) };
     let new = Process::start(&data, &[file("next.txt", "next")]);
@@ -141,9 +135,7 @@ fn a_file_goes_to_the_window_also_while_closed_ones_still_print() {
 fn another_program_that_writes_to_the_pipe_does_no_harm() {
     let data = Data::new("pipe");
     let mut open = Process::start(&data, &[]);
-    if !a_window_shows(std::slice::from_mut(&mut open)) {
-        return;
-    }
+    a_window_shows(std::slice::from_mut(&mut open));
     let end = format!("-{}", open.pid());
     let is_ours = |path: &PathBuf| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -183,9 +175,7 @@ fn another_program_that_writes_to_the_pipe_does_no_harm() {
 fn a_process_that_is_ended_comes_back_with_its_tabs() {
     let data = Data::new("ended");
     let mut old = Process::start(&data, &[file("kept.txt", "kept")]);
-    if !a_window_shows(std::slice::from_mut(&mut old)) {
-        return;
-    }
+    a_window_shows(std::slice::from_mut(&mut old));
     wait_until("the tab to be kept", SOON, || data.has_kept("kept.txt"));
     drop(old);
     let new = Process::start(&data, &[]);
