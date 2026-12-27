@@ -73,6 +73,26 @@ fn nothing_is_lost_at_the_edges_of_the_paper() {
 }
 
 #[test]
+fn without_a_foot_the_text_stays_where_the_printer_can_print() {
+    let lines = "line\n".repeat(120);
+    let mut app = start_with(vec![file("lines.txt", &lines)]);
+    app.ctrl(Key::Comma);
+    app.click("Print footer: None");
+    app.press(Key::Escape);
+    let mut paper = letter();
+    paper.printable.max.y -= 100.0;
+    let answer = Answer {
+        paper,
+        ..Answer::default()
+    };
+    let pages = print(&mut app, answer);
+    assert_eq!(pages.iter().flat_map(all_rows).count(), 120);
+    let mut inks = pages.iter().flat_map(|page| &page.inks);
+    let is_in = |ink: &Ink| matches!(ink, Ink::Text(text) if text.at.y < paper.printable.bottom());
+    assert!(inks.all(is_in));
+}
+
+#[test]
 fn headings_stay_with_their_text_and_table_rows_stay_whole() {
     let long = "The fire department reviews the plans again. ".repeat(6);
     for before in 30..60 {

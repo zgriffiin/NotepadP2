@@ -9,8 +9,6 @@ use eframe::egui::{self, Align, Align2, FontId, Key, Layout, Rect, RichText, Sen
 
 /// The width of the names.
 const NAMES: f32 = 138.0;
-/// The title and the options.
-const ROWS: f32 = 7.0;
 
 pub const COMMANDS: &[Command] = &[Command {
     name: "Settings",
@@ -112,9 +110,7 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
 }
 
 fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    // In the smallest window the rows are lower, so that all of them are in view.
-    let height = ((ui.ctx().content_rect().height() - 90.0) / ROWS).clamp(32.0, 38.0);
-    let size = vec2(ui.available_width(), height);
+    let size = vec2(ui.available_width(), 38.0);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), contents);
 }
 

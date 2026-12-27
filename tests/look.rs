@@ -134,10 +134,18 @@ fn settings_apply_at_once() {
     app.harness.set_size(vec2(480.0, 320.0));
     app.settle();
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(480.0, 320.0)).shrink(10.0);
-    for label in app.labels() {
-        if label.starts_with("Theme: ") || label.starts_with("Print footer: ") || label.starts_with("Show line") {
-            assert!(window.contains_rect(app.rect(&label)), "{label}");
-        }
+    for label in [
+        "Close settings",
+        "Tabs: Right",
+        "Theme: Same as Windows",
+        "Larger text",
+        "Wrap long lines",
+        "Show line numbers",
+        "Print footer: File name and page",
+        "Print footer: Page only",
+        "Print footer: None",
+    ] {
+        assert!(window.contains_rect(app.rect(label)), "{label}");
     }
     app.press(Key::Escape);
     app.type_text("!");
