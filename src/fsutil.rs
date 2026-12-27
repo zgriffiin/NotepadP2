@@ -29,7 +29,8 @@ pub fn follow_link(path: &Path) -> io::Result<PathBuf> {
     }
     match std::fs::canonicalize(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let folder = path.parent().unwrap_or(path);
+            // Windows starts at the real folder too, when a link leads to that.
+            let folder = std::fs::canonicalize(path.parent().unwrap_or(path))?;
             let target = folder.join(std::fs::read_link(path)?);
             if target.is_symlink() {
                 return follow_link(&target);

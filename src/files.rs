@@ -314,7 +314,11 @@ fn unchanged(
         return Err(NotSaved::Changed);
     };
     let loaded = read(path).map_err(NotSaved::Failed)?;
-    if same(&loaded.base, base) {
+    // A stamp that is the same makes up for a problem in the text, and for a format that reads
+    // in another way since the last save.
+    let edges = |base: &Base| (base.start.clone(), base.end.clone());
+    let is_kept = seen == Some(loaded.stamp) && loaded.base.text == base.text && edges(&loaded.base) == edges(base);
+    if is_kept || same(&loaded.base, base) {
         Ok(Some(loaded.stamp))
     } else {
         Err(NotSaved::Changed)

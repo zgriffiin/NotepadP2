@@ -177,6 +177,47 @@ fn a_link_to_a_folder_that_is_away_stays_a_link() {
 }
 
 #[test]
+fn a_save_through_a_link_asks_only_when_another_program_wrote() {
+    let (real, link) = (file("real.txt", "one\ntwo"), folder().join("link.txt"));
+    std::os::windows::fs::symlink_file(&real, &link).unwrap();
+    let mut app = start_with(vec![link]);
+    // What is left has no line end, so the file no longer shows which kind it has.
+    app.ctrl(Key::A);
+    app.type_text("three");
+    save(&mut app);
+    app.type_text("!");
+    save(&mut app);
+    assert!(!app.sees("Keep my version"), "{:?}", app.labels());
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "three!");
+    // What another program wrote is no text, and one answer is enough.
+    std::fs::write(&real, b"\x00\x01\xff\x00\x02").unwrap();
+    app.type_text("?");
+    save(&mut app);
+    app.wait("the question", |app| app.sees("Keep my version"));
+    app.click("Keep my version");
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "three!?");
+}
+
+/// The links form a circle only when ".." starts at the folder as it is written.
+#[test]
+fn a_link_in_a_linked_folder_is_followed_from_the_real_folder() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let base = folder();
+    let deep = base.join("a").join("b");
+    std::fs::create_dir_all(&deep).unwrap();
+    symlink_dir(&deep, base.join("short")).unwrap();
+    symlink_file("..\\x", deep.join("up")).unwrap();
+    symlink_file("short\\up", base.join("x")).unwrap();
+    let mut app = start();
+    app.type_text("a note");
+    choose(&mut app, base.join("short").join("up"));
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(deep.join("up")).unwrap(), "a note");
+    assert!(base.join("x").is_symlink());
+}
+
+#[test]
 fn a_save_through_a_link_writes_the_file_that_the_link_leads_to() {
     use std::os::windows::fs::symlink_file;
     let (real, links) = (file("real.txt", "old"), folder());
