@@ -187,6 +187,15 @@ impl View {
         self.anchor
     }
 
+    /// The anchor in the text as it is now, also when the view did not follow it yet.
+    pub fn anchor_in(&self, doc: &Document) -> Anchor {
+        let changes = doc.changes_since(self.version).into_iter().flatten();
+        Anchor {
+            start: changes.fold(self.anchor.start, |at, change| change.moved(at)),
+            ..self.anchor
+        }
+    }
+
     pub fn scroll_to(&mut self, anchor: Anchor) {
         self.anchor = anchor;
     }

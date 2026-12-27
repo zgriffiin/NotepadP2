@@ -306,9 +306,39 @@ fn a_file_that_cannot_be_opened_keeps_its_tab() {
         assert!(!path.exists(), "nothing is saved in place of the file");
     }
     let mut app = start_on(&data);
-    app.ctrl_shift(Key::F);
+    // A file that is not there is not searched, and the app says so.
+    app.ctrl(Key::H);
     app.type_text("text");
-    says(&mut app, "No matches");
+    says(&mut app, "on-the-network.txt is not open yet, so it was not searched");
+    // Also not with a pattern that an empty text would match.
+    app.click("Regular expression");
+    app.ctrl(Key::H);
+    app.type_text("^");
+    app.click("Replace all");
+    says(&mut app, "on-the-network.txt is not open yet, so it was not searched");
+    app.click("Regular expression");
+    app.ctrl(Key::N);
+    app.type_text("A text");
+    app.ctrl_shift(Key::H);
+    app.type_text("text");
+    says(
+        &mut app,
+        "1 match in 1 tab. 1 tab that is not open yet was not searched",
+    );
+    app.click("Replace all");
+    says(&mut app, "Replace 1 match in 1 tab?");
+    let question = app.labels().into_iter().find(|l| l.starts_with("Every match"));
+    assert!(
+        question
+            .unwrap()
+            .ends_with(" 1 tab that is not open yet is not searched.")
+    );
+    app.press(Key::Enter);
+    says(
+        &mut app,
+        "Replaced 1 match in 1 tab. 1 tab that is not open yet was not searched",
+    );
+    app.click("on-the-network.txt");
     std::fs::rename(&away, &path).unwrap();
     app.click("Try again");
     app.wait("the file", |app| !app.app().is_busy());
@@ -417,4 +447,30 @@ fn a_replace_in_all_tabs_is_kept() {
     assert_eq!(all_shown(&mut app), expected.collect::<Vec<_>>());
     assert!(app.sees("clean.md (unsaved changes)") && app.sees("changed.md (unsaved changes)"));
     assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), "one permit");
+}
+
+#[test]
+fn a_replace_in_a_tab_out_of_view_keeps_its_place() {
+    let data = folder();
+    let lines: String = (0..400).map(|i| format!("Line {i}\n")).collect();
+    let mut app = start_in(Some(data.clone()), Vec::new());
+    note(&mut app, &format!("Long\n{lines}"));
+    let top = app.shown().lines().next().unwrap().to_owned();
+    assert!(top.starts_with("Line 3"), "scrolled: {top}");
+    note(&mut app, "Other");
+    app.ctrl_shift(Key::H);
+    app.type_text("Line");
+    app.press(Key::Tab);
+    app.type_text("A longer line");
+    says(&mut app, "400 matches in 1 tab");
+    app.click("Replace all");
+    says(&mut app, "Replace 400 matches in 1 tab?");
+    app.press(Key::Enter);
+    says(&mut app, "Replaced 400 matches in 1 tab");
+    drop(app);
+
+    let mut app = start_on(&data);
+    app.click("Long");
+    let expected = top.replace("Line", "A longer line");
+    assert_eq!(app.shown().lines().next(), Some(&*expected));
 }

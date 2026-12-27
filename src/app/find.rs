@@ -401,6 +401,8 @@ impl App {
         let centre = self.find.centre.take().unwrap_or(caret);
         self.find.start(ctx, move |stop| {
             let result = search::find(&text, &query, centre, stop);
+            // An empty text can have a match, but this one is not the text of the tab.
+            let result = result.map(|found| if of.1.is_some() { found } else { Found::default() });
             goes_on(stop).then_some(Done::Here(Here { of, query, result }))
         });
     }
@@ -425,8 +427,9 @@ impl App {
         self.find.start(ctx, move |stop| {
             let tabs = tabs.into_iter().take_while(|_| goes_on(stop)).map(|tab| {
                 tab.unwrap_or_else(|(of, text)| {
+                    let found = of.1.map(|_| search::list(&text, &query, stop));
                     // A wrong pattern is told by the search in the tab in view.
-                    let (total, hits) = search::list(&text, &query, stop).unwrap_or_default();
+                    let (total, hits) = found.and_then(Result::ok).unwrap_or_default();
                     Arc::new(InTab { of, total, hits })
                 })
             });

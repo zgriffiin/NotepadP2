@@ -255,6 +255,7 @@ impl App {
                 self.close_now(id);
                 // There is nothing left to open again.
                 self.closed.retain(|c| c.record().id != id);
+                self.find.moved_to(self.tab().id);
             }
         }
         if self.session.is_missing {
@@ -405,7 +406,7 @@ impl Tab {
     }
 
     pub(super) fn record(&self) -> Record {
-        let (selection, top) = (self.doc.selection(), self.view.anchor());
+        let (selection, top) = (self.doc.selection(), self.view.anchor_in(&self.doc));
         let record = Record {
             id: self.id,
             path: self.path.as_deref().map(saved::path_text),

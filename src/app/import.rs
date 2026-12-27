@@ -90,6 +90,8 @@ impl App {
         if let Some(id) = in_view {
             self.activate(id);
         }
+        // The user may be typing in the find field, which keeps the keyboard.
+        self.find.moved_to(self.tab().id);
         let is_problem = !failed.is_empty();
         self.tell(summary(count, &failed), is_problem);
     }

@@ -119,7 +119,9 @@ impl App {
                         count(left, "read-only tab", "read-only tabs")
                     ),
                 };
-                format!("{text} in {}{left}", count(tabs, "tab", "tabs"))
+                let unread = self.unread("was not searched", "were not searched");
+                let unread = unread.map_or(String::new(), |unread| format!(". {unread}"));
+                format!("{text} in {}{left}{unread}", count(tabs, "tab", "tabs"))
             }
             _ => text,
         };

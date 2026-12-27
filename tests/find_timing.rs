@@ -98,9 +98,11 @@ fn a_question_that_opens_while_the_user_searches_does_no_harm() {
     let mut app = start_with(vec![file("export.txt", b"Caf\xE9 permit\n")]);
     app.type_text("\u{4E2D}");
     let before = app.text();
-    app.harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
-    app.harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
-    app.harness.event(egui::Event::Text("per".into()));
+    // The field is open before the save starts, because a question that is there first ignores
+    // Ctrl+F.
+    app.ctrl(Key::F);
+    app.type_text("per");
+    app.ctrl(Key::S);
     app.wait("the question", |app| app.sees("Save as UTF-8"));
     app.press(Key::Escape);
     app.type_text("permit");

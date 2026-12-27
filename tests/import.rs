@@ -258,3 +258,21 @@ fn without_tabs_of_notepad_plus_plus_nothing_is_offered() {
         assert_eq!(app.tabs(), ["New note"]);
     }
 }
+
+#[test]
+fn an_import_leaves_the_keyboard_with_the_find_field() {
+    let notepad = notepad_folder();
+    let selected = entry(&notepad, "new 1", Some("Shopping list"), "startPos=\"0\" endPos=\"8\"");
+    write_session(&notepad, &[selected], 0);
+    let mut app = start_beside(folder(), notepad);
+    app.click("Not now");
+    app.type_text("My note");
+    app.ctrl(Key::F);
+    app.type_text("li");
+    app.app_mut().import();
+    wait(&mut app);
+    assert_eq!(app.text(), "Shopping list");
+    app.type_text("st");
+    assert_eq!(app.text(), "Shopping list", "what is typed goes into the field");
+    common::says(&mut app, "1 of 1");
+}
