@@ -225,15 +225,20 @@ Open-EveryType 'user' "$($copies.HKCU)\notepadp2.exe"
 
 # When the notes cannot be written, closing NotepadP2 could lose text: setup leaves it open.
 $app = Get-App
-foreach ($folder in $data, "$data\session") {
-    $null = icacls $folder /deny "$(whoami):(WD,AD)"
-    $run = Start-Program "user-4-no-write-$(Split-Path $folder -Leaf)" $Setup '/SILENT /SUPPRESSMSGBOXES'
-    Wait-For "setup gives up when it cannot write in $folder" { $run.HasExited } 60
+$denied = @{ 'new files' = $data, '(WD,AD)'; 'new notes' = "$data\session", '(WD,AD)'; 'deleting notes' = "$data\session", '(OI)(DE,DC)' }
+foreach ($what in $denied.Keys) {
+    $folder, $rights = $denied[$what]
+    $null = icacls $folder /deny "$(whoami):$rights"
+    $run = Start-Program "user-4-denied-$what" $Setup '/SILENT /SUPPRESSMSGBOXES'
+    Wait-For "setup gives up when Windows denies $what" { $run.HasExited } 60
     Test-Refused $run
     Check 'NotepadP2 was not closed' (-not $app.HasExited)
     $null = icacls $folder /remove:d "$(whoami)"
+    # Only where deleting is denied, setup cannot take its own test file away.
+    $left = @(Get-ChildItem $data -Recurse -Filter *.tmp)
+    Check "setup left $($left.Count) files" ($left.Count -eq [int]($what -eq 'deleting notes'))
+    $left | Remove-Item
 }
-Check 'setup leaves no file of its own with the notes' (-not (Get-ChildItem $data -Recurse -Filter *.tmp))
 
 # A NotepadP2 that does not answer: setup changes nothing and says so.
 [Win]::Suspend($app.Handle)

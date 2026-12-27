@@ -18,6 +18,8 @@
 #dim Kind[Count] {"Text document", "Log file", "Markdown document", "Markdown document", "XML file", "XML schema", "XSLT stylesheet", "XSLT stylesheet", "Configuration file", "JSON file", "JSON file", "ION API file", "SQL file", "YAML file", "YAML file", "Settings file", "Settings file", "Settings file", "Settings file", "Settings file", "Settings file", "C# source file", "Java source file", "CSS file"}
 #define I 0
 [Setup]
+; Setup follows no link that a program without admin rights made. Needs Inno Setup 6.7.
+RedirectionGuard=yes
 AppId={{60C78FA5-F787-43AE-BAFA-EBD48156E67A}
 AppName=NotepadP2
 AppVersion={#AppVersion}
@@ -136,32 +138,35 @@ begin
   end;
 end;
 
-{ Whether the folder takes a new file of 1 MB. }
+{ Whether files of 1 MB can come and go in the folder, or the folder itself when it is missing. }
 function CanWrite(const Folder: String): Boolean;
 var
   Probe: String;
 begin
-  Probe := GenerateUniqueName(Folder, '.tmp');
-  Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
-  DeleteFile(Probe);
+  if DirExists(Folder) then begin
+    Probe := GenerateUniqueName(Folder, '.tmp');
+    Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
+    Result := DeleteFile(Probe) and Result;
+  end else
+    Result := CreateDir(Folder) and RemoveDir(Folder);
 end;
 
-{ Whether NotepadP2 can keep its text when it closes: in its folder and in the folders in that,
-  which hold the notes. Without a folder, it could not make one, or it runs for another user. }
+{ Whether NotepadP2 can keep its text when it closes: in its folder, and in the session folders in
+  that, which hold the notes. Without a folder, it could not make one, or it runs for another user. }
 function CanKeepText: Boolean;
 var
   Folder: String;
   Found: TFindRec;
 begin
   Folder := ExpandConstant('{userappdata}\NotepadP2');
-  if not DirExists(Folder) then
-    Folder := ExpandConstant('{userappdata}');
   Result := CanWrite(Folder);
-  if Result and FindFirst(ExpandConstant('{userappdata}\NotepadP2\session*'), Found) then
+  if not DirExists(Folder) then
+    Exit;
+  Result := Result and CanWrite(Folder + '\session');
+  if FindFirst(Folder + '\session-*', Found) then
     try
       repeat
-        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
-          Result := Result and CanWrite(ExpandConstant('{userappdata}\NotepadP2\') + Found.Name);
+        Result := Result and CanWrite(Folder + '\' + Found.Name);
       until not FindNext(Found);
     finally
       FindClose(Found);
