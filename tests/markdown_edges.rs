@@ -260,6 +260,20 @@ fn a_second_word_goes_where_the_first_one_is() {
         // Only one letter goes, also where the line goes on below.
         ("one‸\ntwo", &[Type(" "), BACK], "one‸\ntwo", "one\ntwo"),
         ("one‸\ntwo", &[Type("  "), BACK, BACK], "one‸\ntwo", "one\ntwo"),
+        ("a | b\n--|--\nc‸ | d", &[BACK], "a | b\n--|--\n| ‸ | d", "a\tb\n\n\td"),
+        (
+            "| **a**‸ | **`f` g** |\n|---|---|",
+            &[DELETE],
+            "| **a**‸ | **`f` g** |\n|---|---|",
+            "a\tf g\n",
+        ),
+        // What is typed over a selection goes where that starts.
+        (
+            "a | b\n--|--\nc | d«\ne» | f",
+            &[Type("x")],
+            "a | b\n--|--\nc | dx‸\n|  | f",
+            "a\tb\n\nc\tdx\n\tf",
+        ),
         // Home can leave the caret after the space of an empty cell.
         (
             "| ‸  | `f` |\n|---|---|",
@@ -297,6 +311,12 @@ fn a_row_with_too_many_cells_shows_all_of_them() {
             "| a | b |\n|--|--|\n«| c | d | e |»",
             &[BACK, Type("x")],
             "| a | b |\n|--|--|\n| x‸ |  |",
+            "a\tb\n\nx\t",
+        ),
+        (
+            "| a | b |\n|--|--|\n  «c | d | e»",
+            &[BACK, Type("x")],
+            "| a | b |\n|--|--|\n  | x‸ |  |",
             "a\tb\n\nx\t",
         ),
     ]);

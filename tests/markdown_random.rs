@@ -101,6 +101,8 @@ struct Letters {
     /// What shows right before and right after the caret: a letter, a space or a line end.
     beside: (Option<char>, Option<char>),
     in_table: bool,
+    /// True after the last sign of a row, where the caret shows in the last cell.
+    after_row: bool,
     in_heading: bool,
     /// True when only signs and spaces are between the caret and a tab.
     before_tab: bool,
@@ -118,22 +120,22 @@ impl Letters {
         // The signs of a heading are before the caret, even when it is at the start of the line.
         // The same goes for the spaces before the text of a line or a cell.
         let signs = after.iter().take_while(|c| **c == '#').count();
-        let in_table = line
+        // A row below others can do without the sign.
+        let above = before.split(|c| *c == '\n').rev().nth(1).unwrap_or_default();
+        let is_row_below = above.contains(&'|') && !(start.trim().is_empty() && after.first() == Some(&'\n'));
+        let has_sign = line
             .clone()
             .chain(after.iter().take_while(|c| **c != '\n'))
             .any(|c| *c == '|');
-        let at_start = start.trim().is_empty();
+        let in_table = has_sign || is_row_below;
+        let signs_before = |c: char| " >-.".contains(c) || c.is_ascii_digit();
+        let at_start = start.trim_matches(signs_before).is_empty();
         let spaces = after[signs..]
             .iter()
             .take_while(|c| **c == ' ' && (in_table || signs > 0 || at_start));
         let signs = signs + spaces.count();
-        let mut shown_before = letters(&before.iter().collect::<String>());
-        if in_table && !at_start && after.iter().take_while(|c| **c != '\n').all(|c| *c == ' ') {
-            // After the last sign of a row, the caret is in its last cell.
-            shown_before = shown_before.trim_end_matches(END).to_owned();
-        }
         Self {
-            before: shown_before,
+            before: letters(&before.iter().collect::<String>()),
             selected: !range.is_empty(),
             after: letters(&after.iter().collect::<String>()),
             beside: (
@@ -141,6 +143,8 @@ impl Letters {
                 after.iter().skip(signs).find(shows).copied(),
             ),
             in_table,
+            after_row: start.trim_end().ends_with('|')
+                && after.iter().take_while(|c| **c != '\n').all(|c| c.is_whitespace()),
             before_tab: after.iter().find(|c| c.is_alphabetic() || "\n\t".contains(**c)) == Some(&'\t'),
             in_heading: start.trim_start_matches([' ', '>', '-']).starts_with('#'),
             text,
@@ -165,6 +169,8 @@ fn moved_letters(what: usize, typed: &str, old: &Letters, new: &Letters) -> Opti
     // A heading is one line, so lines that become part of one are joined.
     let is_after =
         |after: &str| ends.1 == right(after) || ((old.in_heading || new.in_heading) && plain(&ends.1) == plain(after));
+    let typed_after = |before: &str| new.before == before.to_owned() + typed;
+    let is_typed = typed_after(&old.before) || (old.after_row && typed_after(&left(&old.before)));
     let is_right = match what {
         // A space, and the Backspace that deletes it.
         1 => plain(&ends.0) == plain(&old.before) && plain(&ends.1) == plain(&old.after),
@@ -179,8 +185,7 @@ fn moved_letters(what: usize, typed: &str, old: &Letters, new: &Letters) -> Opti
             is_same || (ends.0 == left(&before) && is_after(&after))
         }
         3 | 4 | 13 if typed == " " => ends.0 == left(&old.before) && is_after(&old.after),
-        3 | 4 | 13 if old.selected => ends.0 == old.before.clone() + typed && is_after(&old.after),
-        3 | 4 | 13 => new.before == old.before.clone() + typed && new.after == old.after,
+        3 | 4 | 13 => is_typed && (new.after == old.after || (old.selected && is_after(&old.after))),
         // A new row comes after the cells beside this one.
         7 | 9 if typed == "\n" && old.in_table => plain(&whole(new)) == plain(&(old.before.clone() + &old.after)),
         7 | 9 if typed == "\n" => {

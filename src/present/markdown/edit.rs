@@ -15,7 +15,7 @@ use std::ops::Range;
 
 /// A row with too many cells shows as it is written, and stays one line of the table.
 fn put_in_wide_row(doc: &mut Document, here: &Here, range: Range<usize>, text: &str, kind: doc::Kind) {
-    if text.trim().is_empty() && range.start <= here.text_start() && range.end == here.end() {
+    if text.trim().is_empty() && here.is_row_start(range.start) && range.end == here.end() {
         let caret = range.start + 2;
         make(doc, vec![Edit::new(range, here.empty_row())], caret, kind);
         return;
@@ -274,7 +274,8 @@ impl Markdown {
     }
 
     /// The change that deletes all of the text of a block that is something else without it: the
-    /// line under a heading would be a rule, and a row without a `|` would end its table.
+    /// line under a heading would be a rule, a row without a `|` would end its table, and the first `|`
+    /// would be the start of the row.
     fn emptied(&self, doc: &Document, para: &Para, part: Range<usize>) -> Option<Change> {
         if before_spaces(para, part.start) > 0 || after_spaces(para, part.end) < para.text.len() {
             return None;
@@ -282,7 +283,10 @@ impl Markdown {
         let (start, mut end, mut row) = (para.start(), para.end(), "");
         if para.place == Place::Cell {
             let here = self.here_at(doc, start);
-            row = Some("|  |").filter(|_| !here.chars.contains(&'|'))?;
+            let has_sign = here.chars.contains(&'|');
+            row = here
+                .is_row_start(start)
+                .then_some(if has_sign { "| " } else { "|  |" })?;
         } else {
             end = self
                 .heading_end(doc, para)

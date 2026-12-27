@@ -351,7 +351,7 @@ impl Markdown {
         let (mut edits, mut caret) = (Vec::new(), None);
         for line in block.clone().filter(|&l| self.lines.kind(l) != Kind::TableRule) {
             let here = self.here(doc, line);
-            if here.end() <= range.start || here.start >= range.end {
+            if here.end() < range.start || here.start >= range.end {
                 continue;
             }
             for cell in signs::cells(&here.chars, here.read.text.clone()) {

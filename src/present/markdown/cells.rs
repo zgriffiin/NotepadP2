@@ -25,9 +25,15 @@ impl Here {
         format!("|{}", "  |".repeat(columns))
     }
 
+    /// True when only spaces are between the start of this row and `pos`.
+    pub fn is_row_start(&self, pos: usize) -> bool {
+        let before = self.chars.get(self.read.text.start..pos.saturating_sub(self.start));
+        before.is_none_or(|before| before.iter().all(|c| c.is_whitespace()))
+    }
+
     /// Text for `range` of this row. A list or a quote at its start would end the table.
     pub fn kept_as_row(&self, doc: &Document, range: &Range<usize>, mut text: String) -> String {
-        if range.start <= self.text_start() && is_block(&(text.clone() + &doc.slice(range.end..self.end()))) {
+        if self.is_row_start(range.start) && is_block(&(text.clone() + &doc.slice(range.end..self.end()))) {
             text.insert(0, '|');
         }
         text
@@ -117,13 +123,14 @@ impl Markdown {
         }
     }
 
-    /// True for the caret in the spaces after the text of a cell, where Home can leave it in an empty
-    /// one. The view takes that place for the start of the next cell, and Delete deletes nothing.
+    /// True for the caret after all of a cell, with another one beside it. The view can take that place
+    /// for the start of the next cell, and Delete deletes nothing.
     pub fn is_past_cell(&self, doc: &Document) -> bool {
         let at = doc.selection().head;
         let here = self.here_at(doc, at);
         let is_row = matches!(here.read.kind, Kind::TableHead | Kind::TableRow);
-        is_row && here.cells().get(here.column(at)).is_some_and(|cell| cell.end < at)
+        let (column, cells) = (here.column(at), here.cells());
+        is_row && column + 1 < cells.len() && cells[column].end <= at
     }
 
     /// Backspace at the start of an empty row deletes the row.
