@@ -23,18 +23,6 @@ public static class Win
         return text.ToString();
     }
 
-    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int length);
-
-    /// True when a process runs with admin rights.
-    public static bool HasAdminRights(IntPtr process)
-    {
-        IntPtr token; int elevated, length;
-        if (!OpenProcessToken(process, 8 /* TOKEN_QUERY */, out token) || !GetTokenInformation(token, 20 /* TokenElevation */, out elevated, 4, out length))
-            throw new System.ComponentModel.Win32Exception();
-        return elevated != 0;
-    }
-
     /// The visible windows whose title starts with `title`.
     public static IntPtr[] Find(string title)
     {
@@ -96,7 +84,8 @@ public static class Shell
         var names = new List<string>();
         IEnumAssocHandlers handlers; IAssocHandler handler; uint fetched;
         SHAssocEnumHandlers(extension, 0, out handlers);
-        while (handlers.Next(1, out handler, out fetched) == 0 && fetched == 1) { string name; if (handler.GetName(out name) == 0) names.Add(name); } // A Store app has no path.
+        // GetName fails for a Store app, which has no path.
+        while (handlers.Next(1, out handler, out fetched) == 0 && fetched == 1) { string name; if (handler.GetName(out name) == 0) names.Add(name); }
         return names.ToArray();
     }
 }
