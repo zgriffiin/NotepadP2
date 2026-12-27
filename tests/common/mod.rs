@@ -12,8 +12,10 @@ use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use notepadp2::app::App;
+use notepadp2::app::outside::Differs;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -194,6 +196,34 @@ impl TestApp {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.settle();
+    }
+
+    /// Gives the window the focus again, so it looks at all files at once.
+    pub fn focus_again(&mut self) {
+        self.harness.input_mut().focused = false;
+        self.settle();
+        self.harness.input_mut().focused = true;
+    }
+
+    /// Waits for what a change on disk brings. The window gets the focus first, so the test does
+    /// not wait for the look that comes every second.
+    pub fn wait_for_news(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        self.focus_again();
+        self.wait(what, done);
+    }
+
+    /// Waits until the app knows the version of the file in view that is on disk now.
+    pub fn wait_until_seen(&mut self, path: &Path) {
+        let file = std::fs::metadata(path).unwrap();
+        let on_disk = (file.last_write_time(), file.len());
+        self.wait_for_news("a look at the file", |app| {
+            let tab = app.app().tab();
+            let seen = match &tab.outside.news {
+                Some(Differs::Changed(new)) => Some(new.stamp),
+                _ => tab.disk,
+            };
+            seen.is_some_and(|seen| (seen.modified, seen.size) == on_disk)
+        });
     }
 
     /// Waits until XML, JSON and the like is checked, and laid out when that was asked for.

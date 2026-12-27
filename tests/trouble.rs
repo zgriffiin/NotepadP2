@@ -307,22 +307,22 @@ fn a_damaged_list_of_tabs_leads_to_no_other_file() {
 
 #[test]
 fn ctrl_w_during_a_save_does_not_touch_the_next_tab() {
-    // Writing this takes a moment.
-    let large = "A line of a large file\n".repeat(400_000);
-    let (next, slow) = (file("next.txt", "old"), file("slow.txt", &large));
+    let (next, slow) = (file("next.txt", "old"), file("slow.txt", "old"));
     let mut app = start_with(vec![next.clone(), slow.clone()]);
     app.click("next.txt");
     app.type_text("!");
     app.click("slow.txt");
     app.type_text("!");
+    let hanging = Hanging::new(&slow);
     app.ctrl(Key::W);
     app.press(Key::Enter);
     app.ctrl(Key::W);
     assert!(app.app().is_busy() && !app.sees("Don't save"), "the save still runs");
+    drop(hanging);
     wait(&mut app);
     assert_eq!(app.tabs(), ["next.txt"]);
     assert_eq!(std::fs::read_to_string(&next).unwrap(), "old");
-    assert!(std::fs::read_to_string(&slow).unwrap().starts_with("!A line"));
+    assert_eq!(std::fs::read_to_string(&slow).unwrap(), "!old");
 }
 
 /// Asks Windows to tell when another program opens the file, and does not answer. Until this is

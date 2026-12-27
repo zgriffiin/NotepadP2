@@ -212,10 +212,17 @@ fn a_file_with_long_lines_offers_format_and_is_not_changed_without_it() {
     app.ctrl(Key::Z);
     assert!(app.text() == before, "undo brings the one line back");
 
-    // The text changes while a thread formats it.
-    app.harness
-        .key_press_modifiers(Modifiers::ALT | Modifiers::SHIFT, Key::F);
-    app.harness.event(egui::Event::Text(" ".into()));
+    // The text changes while a thread formats it: both keys come in one frame, and the formatted
+    // text is taken in at the start of a later one.
+    let format = egui::Event::Key {
+        key: Key::F,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::ALT | Modifiers::SHIFT,
+    };
+    let typed = egui::Event::Text(" ".into());
+    app.harness.input_mut().events.extend([format, typed]);
     app.harness.step();
     let says = "The text changed in the meantime, so it was not formatted. Try again.";
     app.wait("the message", |app| app.sees(says));

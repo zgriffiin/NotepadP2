@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 # The quality gate: the dependency check, formatting, lints (including function size and complexity limits),
 # the 500-line file limit, and all tests. CI runs this same script.
 $root = Split-Path $PSScriptRoot -Parent
+# Not a script named cargo that comes first in PATH, as in some Git Bash setups: PowerShell cannot run it.
+Set-Alias cargo cargo.exe
 Push-Location $root
 try {
     & "$PSScriptRoot\check-deps.ps1"
