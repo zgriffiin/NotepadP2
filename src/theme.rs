@@ -13,6 +13,9 @@ pub const ICONS: &str = "icons";
 pub const BOLD_ITALIC: &str = "bold-italic";
 pub const ITALIC: &str = "italic";
 pub const CODE_BOLD: &str = "code-bold";
+/// Code inside other text, on the same baseline.
+pub const TEXT_CODE: &str = "text-code";
+pub const TEXT_CODE_BOLD: &str = "text-code-bold";
 
 /// Glyphs from Segoe Fluent Icons (Windows 11) or Segoe MDL2 Assets (Windows 10).
 pub mod icon {
@@ -49,9 +52,8 @@ pub struct Palette {
     pub text_weak: Color32,
     pub success: Color32,
     pub danger: Color32,
-    /// Behind text that a search found, and behind the match it is at.
+    /// Behind text that a search found. All text stays readable on it, links and weak text too.
     pub mark: Color32,
-    pub mark_current: Color32,
     pub code: Code,
 }
 
@@ -86,7 +88,6 @@ const LIGHT: Palette = Palette {
     success: Color32::from_rgb(21, 128, 61),
     danger: Color32::from_rgb(200, 30, 30),
     mark: Color32::from_rgb(255, 236, 153),
-    mark_current: Color32::from_rgb(255, 196, 77),
     code: Code {
         sign: Color32::from_rgb(82, 89, 101),
         comment: Color32::from_rgb(92, 112, 92),
@@ -112,8 +113,7 @@ const DARK: Palette = Palette {
     text_weak: Color32::from_rgb(154, 161, 171),
     success: Color32::from_rgb(34, 197, 94),
     danger: Color32::from_rgb(248, 113, 113),
-    mark: Color32::from_rgb(92, 78, 22),
-    mark_current: Color32::from_rgb(150, 105, 20),
+    mark: Color32::from_rgb(66, 52, 14),
     code: Code {
         sign: Color32::from_rgb(176, 183, 193),
         comment: Color32::from_rgb(142, 160, 142),
@@ -251,8 +251,24 @@ fn install_fonts(ctx: &egui::Context) {
     // Signs that the code font does not have come from Segoe UI.
     let code = add(FontFamily::Monospace, &["consola.ttf"], &regular);
     add(named(CODE_BOLD), &["consolab.ttf"], &code);
+    for (family, file) in [(TEXT_CODE, "consola.ttf"), (TEXT_CODE_BOLD, "consolab.ttf")] {
+        add_lowered(&mut fonts, family, file, &code);
+    }
     ctx.set_fonts(fonts);
     ctx.add_font_provider(Arc::new(egui_system_font_provider::SystemFontProvider::new()));
+}
+
+/// A font that is there already, moved down. A row centers the height of each font, which puts
+/// the letters of the code font higher than those beside them.
+fn add_lowered(fonts: &mut FontDefinitions, family: &str, file: &str, rest: &[String]) {
+    let mut names = rest.to_vec();
+    if let Some(data) = fonts.font_data.get(file) {
+        let mut data = FontData::clone(data);
+        data.tweak.y_offset_factor = 0.18;
+        fonts.font_data.insert(family.to_owned(), Arc::new(data));
+        names.insert(0, family.to_owned());
+    }
+    fonts.families.insert(FontFamily::Name(family.into()), names);
 }
 
 pub fn bold(size: f32) -> FontId {

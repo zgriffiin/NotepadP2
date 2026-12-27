@@ -2,10 +2,11 @@
 //! click as a user does, and read what is on screen through the accessibility tree.
 #![allow(dead_code)] // Each test file uses some of them.
 
-use eframe::CreationContext;
 pub mod data;
+pub mod marks;
 pub mod process;
 
+use eframe::CreationContext;
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};

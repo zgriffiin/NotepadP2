@@ -302,3 +302,19 @@ fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
         .chain([0])
         .collect())
 }
+
+/// A file name for a note with this title.
+pub fn file_name(title: &str, extension: &str) -> String {
+    let name: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(60)
+        .collect();
+    format!("{}.{extension}", name.trim().trim_end_matches('.'))
+}

@@ -5,17 +5,19 @@
 
 mod colored;
 mod kind;
+mod markdown;
 mod plain;
 
 pub use colored::Colored;
 pub use kind::Kind;
 pub use plain::Plain;
 
-use crate::doc::{Change, Document};
+use crate::doc::{self, Change, Document};
 use crate::theme::Palette;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Align, Color32, Context, FontId, Key, Modifiers, Painter, Rect};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The sizes and colors to show text with.
 #[derive(Clone)]
@@ -26,6 +28,8 @@ pub struct Look {
     pub size: f32,
     /// The width to wrap at; infinite when lines do not wrap.
     pub width: f32,
+    /// To measure text with.
+    pub ctx: Context,
 }
 
 impl Look {
@@ -75,6 +79,63 @@ pub struct Shown {
     /// Good places to start a row when a text of one part wraps, in shown characters. Without
     /// them, rows end at spaces and signs.
     pub breaks: Vec<usize>,
+    /// What the backdrop means, for screen readers, such as the number of a list item.
+    pub says: String,
+    /// Colors behind some of the text.
+    pub fills: Vec<Fill>,
+    /// Places that do something when they are clicked.
+    pub targets: Vec<Target>,
+    /// Where the room of each part starts, when it is wider than its text.
+    pub columns: Vec<f32>,
+    /// The caret goes over the piece, because there is nothing to edit in it.
+    pub skip: bool,
+}
+
+/// A color behind the characters `range`, relative to the start of the piece.
+pub struct Fill {
+    pub range: Range<usize>,
+    pub color: Color32,
+    /// Only a line under the characters.
+    pub is_line: bool,
+}
+
+/// What a click on the characters `range`, relative to the start of the piece, does.
+pub struct Target {
+    pub range: Range<usize>,
+    pub action: Action,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Opens an address, when Ctrl is held.
+    Open(Arc<str>),
+    /// Checks the box left of the text, or takes the check away, by its place in the piece.
+    Check(usize),
+}
+
+/// A change of how the selected text looks, for a presenter that can make it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    /// The level, from 1; 0 for normal text.
+    Heading(u8),
+    Bullets,
+    Numbers,
+    Checks,
+    Quote,
+    /// Checks the box of the selected items, or takes the check away.
+    Check,
+    Link(Link),
+}
+
+/// A link, and the text it is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    pub text: String,
+    pub address: String,
 }
 
 pub type Backdrop = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
@@ -124,15 +185,22 @@ impl SourceMap {
     }
 
     pub fn to_source(&self, shown: usize, side: Side) -> usize {
-        let touches = |r: &&Run| r.shown <= shown && shown <= r.shown + r.len;
         let run = match side {
-            Side::Before => self.runs.iter().find(touches),
-            Side::After => self.runs.iter().rev().find(touches),
+            Side::Before => self.runs.iter().rev().find(|r| r.shown < shown).or(self.runs.first()),
+            Side::After => {
+                let next = self.runs.iter().find(|r| r.shown + r.len > shown);
+                next.or(self.runs.last())
+            }
         };
-        match run.or(self.runs.last()) {
+        match run {
             Some(run) => run.source + (shown.saturating_sub(run.shown)).min(run.len),
             None => shown,
         }
+    }
+
+    /// True when every character is shown.
+    pub fn is_whole(&self) -> bool {
+        self.runs.is_empty()
     }
 }
 
@@ -171,5 +239,41 @@ pub trait Presenter {
     /// Returns true when it did.
     fn key(&mut self, _doc: &mut Document, _key: Key, _modifiers: Modifiers) -> bool {
         false
+    }
+
+    /// Puts `text` in place of `range` in a way of its own, when that would otherwise damage
+    /// what is not shown. Called for all that is typed, pasted and deleted. Returns true when it
+    /// did.
+    fn replace(&mut self, _doc: &mut Document, _range: Range<usize>, _text: &str, _kind: doc::Kind) -> bool {
+        false
+    }
+
+    /// The text to copy for `range`, when it is not just what the document has there.
+    fn copied(&mut self, _doc: &Document, _range: Range<usize>) -> Option<String> {
+        None
+    }
+
+    /// Changes how the selected text looks.
+    fn format(&mut self, _doc: &mut Document, _format: Format) {}
+
+    /// True when the selected text, or the text typed next, looks like this.
+    fn is_on(&self, _doc: &Document, _format: &Format) -> bool {
+        false
+    }
+
+    /// True when an item with a check box is selected, or has the caret in it.
+    fn has_check(&self, _doc: &Document) -> bool {
+        false
+    }
+
+    /// The link at the caret, or the selected text to make one of; `None` where there cannot be
+    /// a link.
+    fn link(&mut self, _doc: &Document) -> Option<Link> {
+        None
+    }
+
+    /// What is at the caret, such as "Heading 2", for screen readers.
+    fn name_here(&self, _doc: &Document) -> String {
+        String::new()
     }
 }

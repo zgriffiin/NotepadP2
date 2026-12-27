@@ -1,9 +1,10 @@
 //! Where the caret goes: by character, word, row and page. It moves over what is shown, so it
 //! never stops at characters a presenter leaves out.
 
+use super::index::At;
 use super::{Cx, View};
 use crate::doc::Document;
-use eframe::egui::pos2;
+use eframe::egui::{pos2, vec2};
 
 /// Characters that belong together when the caret moves by words.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -72,34 +73,61 @@ pub fn prev_word(doc: &Document, from: usize) -> usize {
     at
 }
 
+/// How far the word at the start of `text` goes, with the spaces after it.
+pub fn word_end(text: &[char]) -> usize {
+    let Some(&first) = text.first() else { return 0 };
+    let word = text.iter().take_while(|&&c| class(c) == class(first)).count();
+    word + text[word..].iter().take_while(|&&c| class(c) == Class::Space).count()
+}
+
+/// Where the word at the end of `text` starts, when spaces after it do not count.
+pub fn word_start(text: &[char]) -> usize {
+    let spaces = text.iter().rev().take_while(|&&c| class(c) == Class::Space).count();
+    let text = &text[..text.len() - spaces];
+    let Some(&last) = text.last() else { return 0 };
+    text.len() - text.iter().rev().take_while(|&&c| class(c) == class(last)).count()
+}
+
 /// The word, or the run of spaces or signs, around `at`.
-pub fn word_around(doc: &Document, at: usize) -> std::ops::Range<usize> {
-    let text = doc.text();
-    let after = text.get_char(at).filter(|&c| !ends_line(c));
-    let before = at
-        .checked_sub(1)
-        .and_then(|b| text.get_char(b))
-        .filter(|&c| !ends_line(c));
+pub fn around(text: &[char], at: usize) -> std::ops::Range<usize> {
+    let after = text.get(at).copied();
+    let before = at.checked_sub(1).and_then(|b| text.get(b)).copied();
     // At the end of a word, the word counts and not what follows it.
     let ends_word = before.map(class) == Some(Class::Word);
     let beside = if ends_word { before } else { after.or(before) };
     let Some(kind) = beside.map(class) else {
         return at..at;
     };
-    let same = |c: &char| class(*c) == kind && !ends_line(*c);
-    let mut back = text.chars_at(at);
-    back.reverse();
-    at - back.take_while(same).count()..at + text.chars_at(at).take_while(same).count()
+    let same = |c: &&char| class(**c) == kind;
+    at - text[..at].iter().rev().take_while(same).count()..at + text[at..].iter().take_while(same).count()
 }
 
 impl View {
+    /// The next piece, or the one before, that the caret can stand in.
+    pub(super) fn beside(&mut self, cx: Cx<'_>, at: At, down: bool) -> Option<At> {
+        let mut at = at;
+        loop {
+            at = if down {
+                self.index.next_shown(at)
+            } else {
+                self.index.prev_shown(at)
+            }?;
+            if !self.laid(cx, at).skip {
+                return Some(at);
+            }
+        }
+    }
+
     pub(super) fn char_after(&mut self, cx: Cx<'_>, from: usize) -> usize {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         if let Some(next) = laid.next(from - at.start) {
             return at.start + next;
         }
-        self.index.next_shown(at).map_or(from, |next| next.start)
+        match self.beside(cx, at, true) {
+            Some(next) => next.start + self.laid(cx, next).start(),
+            None => from,
+        }
     }
 
     pub(super) fn char_before(&mut self, cx: Cx<'_>, from: usize) -> usize {
@@ -108,8 +136,8 @@ impl View {
         if let Some(before) = laid.prev(from - at.start) {
             return at.start + before;
         }
-        let Some(before) = self.index.prev_shown(at) else {
-            return 0;
+        let Some(before) = self.beside(cx, at, false) else {
+            return at.start + laid.start().min(from - at.start);
         };
         let ends_line = self.index.piece(before).ends_line;
         let laid = self.laid(cx, before);
@@ -117,6 +145,35 @@ impl View {
         // A cut inside a long line is not a character to stop at.
         let stop = if ends_line { end } else { laid.prev(end).unwrap_or(end) };
         before.start + stop
+    }
+
+    /// The start of the next word, or of the one before.
+    pub(super) fn word_beside(&mut self, cx: Cx<'_>, from: usize, forward: bool) -> usize {
+        let at = self.index.at_char(from);
+        let laid = self.laid(cx, at);
+        if !laid.is_whole() {
+            let to = laid.word(from - at.start, forward).map(|to| at.start + to);
+            return to.unwrap_or_else(|| {
+                if forward {
+                    self.char_after(cx, from)
+                } else {
+                    self.char_before(cx, from)
+                }
+            });
+        }
+        let to = if forward {
+            next_word(cx.doc, from)
+        } else {
+            prev_word(cx.doc, from)
+        };
+        self.out_of_hidden(to, forward)
+    }
+
+    /// The word around `from`.
+    pub(super) fn word_around(&mut self, cx: Cx<'_>, from: usize) -> std::ops::Range<usize> {
+        let at = self.index.at_char(from);
+        let word = self.laid(cx, at).word_around(from - at.start);
+        at.start + word.start..at.start + word.end
     }
 
     /// The position `to`, or the nearest one in view on the way there when it is hidden.
@@ -139,30 +196,38 @@ impl View {
         let caret = laid.caret(from - at.start);
         let x = *self.goal_x.get_or_insert(caret.left());
         let y = if down { caret.bottom() + 1.0 } else { caret.top() - 1.0 };
-        let rows = laid.text_rows();
+        let rows = laid.text_rows(from - at.start);
         if y > *rows.start() && y < *rows.end() {
             return at.start + laid.hit(pos2(x, y));
         }
-        let beside = if down {
-            self.index.next_shown(at)
-        } else {
-            self.index.prev_shown(at)
-        };
-        let Some(beside) = beside else {
-            return if down { cx.doc.len() } else { 0 };
+        let Some(beside) = self.beside(cx, at, down) else {
+            return at.start + if down { laid.end() } else { laid.start() };
         };
         let laid = self.laid(cx, beside);
         let y = if down { 0.0 } else { laid.height };
         beside.start + laid.hit(pos2(x, y))
     }
 
-    /// The position a page up or down.
+    /// The position a page up or down: the caret stays where it is on screen, and the text moves.
     pub(super) fn page_beside(&mut self, cx: Cx<'_>, from: usize, down: bool) -> usize {
-        let row = cx.look.row_height();
-        let rows = ((cx.area.height() / row) as usize).saturating_sub(1).max(1);
-        let page = rows as f32 * row;
-        self.anchor.below += if down { page } else { -page };
-        (0..rows).fold(from, |at, _| self.row_beside(cx, at, down))
+        let at = self.index.at_char(from);
+        let caret = self.laid(cx, at).caret(from - at.start);
+        let height = cx.area.height();
+        let page = (height - caret.height()).max(caret.height()) * if down { 1.0 } else { -1.0 };
+        let x = *self.goal_x.get_or_insert(caret.left());
+        let y = self.y_of(cx, at).unwrap_or(0.0) + caret.center().y;
+        self.anchor.below += page;
+        self.settle(cx, 0.0);
+        // At the end of the text the view moves less than a page, and the caret goes further.
+        let moved = self.y_of(cx, at).map_or(page, |new| y - caret.center().y - new);
+        let y = y + page - moved;
+        let to = self.hit(cx, cx.area.min + vec2(x - self.left, y));
+        let is_further = if down { to > from } else { to < from };
+        if is_further {
+            to
+        } else {
+            self.row_beside(cx, from, down)
+        }
     }
 
     /// The end of the row the caret is on.
@@ -170,7 +235,7 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let y = laid.caret(from - at.start).center().y;
-        at.start + laid.hit(pos2(f32::INFINITY, y))
+        at.start + laid.hit(pos2(laid.room(from - at.start).1, y))
     }
 
     /// The start of the row, or, on the first row of a line, the first character that is not a
@@ -179,8 +244,10 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let y = laid.caret(from - at.start).center().y;
-        let start = at.start + laid.hit(pos2(0.0, y));
-        if start != at.start + laid.hit(pos2(0.0, 0.0)) {
+        // In a table, a cell has rows of its own.
+        let left = laid.room(from - at.start).0;
+        let start = at.start + laid.hit(pos2(left, y));
+        if start != at.start + laid.hit(pos2(left, 0.0)) {
             return start;
         }
         let spaces = cx.doc.text().chars_at(start).take_while(|c| *c == ' ' || *c == '\t');

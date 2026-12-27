@@ -215,7 +215,7 @@ impl Presenter for Colored {
     }
 }
 
-fn color(p: &Palette, token: Token) -> Color32 {
+pub(super) fn color(p: &Palette, token: Token) -> Color32 {
     match token {
         Token::Plain => p.text,
         Token::Sign => p.code.sign,

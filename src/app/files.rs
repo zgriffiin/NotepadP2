@@ -7,8 +7,9 @@ use crate::diff;
 use crate::doc::{Document, Edit};
 use crate::encoding::{Encoding, Format};
 use crate::files::{self, Expect, Loaded, News, NotSaved, Opened, Stamp};
-use crate::fsutil::same_path;
+use crate::fsutil::{self, same_path};
 use crate::notepad;
+use crate::present::Kind;
 use crate::ui_ask::{Choice, Question};
 use crate::view::View;
 use eframe::egui::{self, Key};
@@ -48,6 +49,8 @@ pub(super) enum Done {
         loaded: Box<Loaded>,
         edits: Vec<Edit>,
     },
+    /// The file of a link, to open here, or why it does not open.
+    Found(Result<Option<PathBuf>, String>),
 }
 
 /// Why a file did not open, and whether it is no longer there.
@@ -106,6 +109,8 @@ pub struct Files {
     reading: usize,
     /// The tabs that are being saved, one save at a time, so the last one is what the file holds.
     saving: HashMap<u64, Next>,
+    /// How many links are being followed.
+    pub(super) links: usize,
     /// How many looks at files were started.
     pub(super) looks: u64,
 }
@@ -123,6 +128,7 @@ impl Files {
             opening: Vec::new(),
             reading: 0,
             saving: HashMap::new(),
+            links: 0,
             looks: 0,
         }
     }
@@ -164,9 +170,10 @@ impl App {
         self.files.dialogs = dialogs;
     }
 
-    /// True while a file is being opened or saved.
+    /// True while a file is being opened or saved, or a link is followed.
     pub fn is_busy(&self) -> bool {
-        !self.files.opening.is_empty() || self.files.reading > 0 || !self.files.saving.is_empty()
+        let files = &self.files;
+        !files.opening.is_empty() || files.reading > 0 || !files.saving.is_empty() || files.links > 0
     }
 
     pub fn ask_open(&mut self) {
@@ -216,7 +223,12 @@ impl App {
             return self.save_tab(id, path, false);
         }
         let title = tab.title();
-        let name = if tab.path.is_some() { title } else { file_name(&title) };
+        let extension = if tab.kind == Kind::Markdown { "md" } else { "txt" };
+        let name = if tab.path.is_some() {
+            title
+        } else {
+            fsutil::file_name(&title, extension)
+        };
         if let Some(path) = (self.files.dialogs.save)(&name) {
             self.save_tab(id, path, true);
         }
@@ -317,6 +329,7 @@ impl App {
                 loaded,
                 edits,
             } => self.replace_version(tab, state, *loaded, edits),
+            Done::Found(found) => self.link_found(found),
         }
     }
 
@@ -479,20 +492,4 @@ impl App {
             });
         });
     }
-}
-
-/// A file name for a note with this title.
-fn file_name(title: &str) -> String {
-    let name: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || "\\/:*?\"<>|".contains(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .take(60)
-        .collect();
-    format!("{}.txt", name.trim().trim_end_matches('.'))
 }

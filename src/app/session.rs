@@ -168,6 +168,10 @@ impl App {
             Some(path) => tab.set_path(path),
             None => tab.set_kind(record.kind),
         }
+        if record.shows_source {
+            tab.shows_source = true;
+            tab.present();
+        }
         match kept {
             Some((name, _)) => {
                 tab.doc.format = record.format;
@@ -195,7 +199,7 @@ impl App {
             Ok(opened) => {
                 let Some(loading) = tab.loading.take() else { return };
                 tab.doc = Document::from_rope(opened.loaded.base.text.clone());
-                tab.view = View::with(opened.prepared, &tab.doc, tab.kind.presenter());
+                tab.view = View::with(opened.prepared, &tab.doc, tab.presenter());
                 tab.adopt(opened.loaded);
                 tab.show_place(&loading.record);
             }
@@ -319,7 +323,8 @@ impl App {
             let (selection, top) = (tab.doc.selection(), tab.view.anchor());
             (tab.id, tab.doc.version(), tab.doc.state(), tab.doc.is_modified()).hash(&mut hash);
             (selection.anchor, selection.head, top.start, top.below.to_bits()).hash(&mut hash);
-            (tab.pinned, tab.kind, tab.loading.is_some(), &tab.path).hash(&mut hash);
+            (tab.pinned, tab.kind, tab.shows_source).hash(&mut hash);
+            (tab.loading.is_some(), &tab.path).hash(&mut hash);
             tab.origin.hash(&mut hash);
         }
         hash.finish()
@@ -385,6 +390,7 @@ impl Tab {
         if let Some(path) = record.path() {
             tab.set_path(path);
         }
+        tab.shows_source = record.shows_source;
         tab.wait_for(record, problem);
         tab
     }
@@ -413,6 +419,7 @@ impl Tab {
             name: self.name.clone(),
             text: self.kept.as_ref().map(|kept| kept.name.clone()),
             kind: self.kind,
+            shows_source: self.shows_source,
             format: self.doc.format,
             pinned: self.pinned,
             anchor: selection.anchor,
@@ -426,6 +433,7 @@ impl Tab {
             // The place in the text is not used yet.
             Some(loading) => Record {
                 pinned: self.pinned,
+                shows_source: self.shows_source,
                 ..loading.record.clone()
             },
             None => record,

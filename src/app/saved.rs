@@ -37,6 +37,8 @@ pub struct Record {
     /// The file with its text; `None` when the text is in `path`, or when there is none.
     pub text: Option<String>,
     pub kind: Kind,
+    /// Markdown shows with its signs.
+    pub shows_source: bool,
     pub format: Format,
     pub pinned: bool,
     /// Where the selection starts, and the caret.

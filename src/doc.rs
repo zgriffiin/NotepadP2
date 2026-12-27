@@ -117,6 +117,8 @@ struct Step {
     at: Instant,
     /// How the file stored the text before and after, when another program changed that too.
     formats: Option<(Format, Format)>,
+    /// It is undone and redone together with the step before it.
+    goes_on: bool,
 }
 
 impl Step {
@@ -254,7 +256,8 @@ impl Document {
         let selection_before = self.selection;
         self.text = made.text;
         self.note(made.changes);
-        self.selection = Selection::new(after.anchor.min(self.len()), after.head.min(self.len()));
+        // A change can put the two characters of a line end together.
+        self.selection = Selection::new(self.stop(after.anchor), self.stop(after.head));
         let state_before = self.state;
         self.state = self.next_state;
         self.next_state += 1;
@@ -268,6 +271,7 @@ impl Document {
             kind,
             at: Instant::now(),
             formats: None,
+            goes_on: false,
         };
         // A saved state keeps its own step, so undo can come back to it.
         let joined = state_before != self.saved_state && self.undo.last_mut().is_some_and(|last| join(last, &step));
@@ -335,8 +339,20 @@ impl Document {
         !self.read_only && !self.redo.is_empty()
     }
 
+    /// How many steps can be undone.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Makes one step of those after the first `before`.
+    pub fn join_steps(&mut self, before: usize) {
+        for step in self.undo.iter_mut().skip(before + 1) {
+            step.goes_on = true;
+        }
+    }
+
     pub fn undo(&mut self) {
-        if let Some(mut step) = self.undo.pop() {
+        while let Some(mut step) = self.undo.pop() {
             self.replace(&step.inverse);
             self.selection = step.selection_before;
             self.state = step.state_before;
@@ -345,11 +361,14 @@ impl Document {
                 *after = std::mem::replace(&mut self.format, *before);
             }
             self.redo.push(step);
+            if !self.redo.last().is_some_and(|step| step.goes_on) {
+                break;
+            }
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(mut step) = self.redo.pop() {
+        while let Some(mut step) = self.redo.pop() {
             self.replace(&step.edits);
             self.selection = step.selection_after;
             self.state = step.state_after;
@@ -357,6 +376,9 @@ impl Document {
                 *before = std::mem::replace(&mut self.format, *after);
             }
             self.undo.push(step);
+            if !self.redo.last().is_some_and(|step| step.goes_on) {
+                break;
+            }
         }
     }
 
@@ -400,6 +422,8 @@ fn join(last: &mut Step, step: &Step) -> bool {
             old.text.push_str(&new.text);
             old_inverse.range.end = new_inverse.range.end;
         }
+        // A deletion that also writes something, as in formatted text, is a step of its own.
+        Kind::Deleting if !old.text.is_empty() || !new.text.is_empty() => return false,
         Kind::Deleting if new.range.end == old.range.start => {
             old.range.start = new.range.start;
             old_inverse.range = new.range.start..new.range.start;

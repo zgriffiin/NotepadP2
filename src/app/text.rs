@@ -3,7 +3,6 @@
 use super::App;
 use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, Menu, key};
 use crate::doc::Selection;
-use crate::edits;
 use eframe::egui::{Key, ViewportCommand};
 
 const HAS_SELECTION: fn(&App) -> bool = |app| !app.tab().doc.selection().is_empty();
@@ -37,8 +36,8 @@ pub const COMMANDS: &[Command] = &[
         when: HAS_SELECTION,
         menu: Menu::Text,
         run: |app, ctx| {
-            edits::cut(ctx, &mut app.tab_mut().doc);
-            app.tab_mut().view.reveal_caret();
+            let tab = app.tab_mut();
+            tab.view.cut(ctx, &mut tab.doc);
         },
         ..BASE
     },
@@ -48,7 +47,10 @@ pub const COMMANDS: &[Command] = &[
         words: "clipboard",
         when: HAS_SELECTION,
         menu: Menu::Text,
-        run: |app, ctx| edits::copy(ctx, &app.tab().doc),
+        run: |app, ctx| {
+            let tab = app.tab_mut();
+            tab.view.copy(ctx, &tab.doc);
+        },
         ..BASE
     },
     Command {

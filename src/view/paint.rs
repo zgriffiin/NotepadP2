@@ -1,6 +1,7 @@
 //! Draws the text area: marks and the selection, then the text, the line numbers and the caret.
 
-use super::{Cx, Layer, Mark, Marks, Placed, View, sections};
+use super::{Cx, Layer, Mark, Marks, Placed, View, sections, unseen};
+use crate::present::Fill;
 use crate::theme::Palette;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
 use std::ops::Range;
@@ -26,11 +27,11 @@ impl View {
         // The match a search is at has a color of its own, which stays clear without this one.
         let found = &self.marks[Layer::CurrentMatch as usize];
         let is_match = !focused && found.first().is_some_and(|(range, _)| *range == selection.range());
-        let selected = p.accent.gamma_multiply(match (focused, is_match) {
-            (true, _) => 0.30,
-            (false, true) => 0.0,
-            (false, false) => 0.18,
-        });
+        let selected = if is_match {
+            Color32::TRANSPARENT
+        } else {
+            selection_color(p, focused)
+        };
         for placed in &self.placed {
             let origin = pos2(cx.area.left() - self.left, cx.area.top() + placed.y);
             let piece = self.piece_range(placed);
@@ -38,11 +39,16 @@ impl View {
                 let room = Rect::from_min_size(origin, vec2(cx.area.width(), placed.laid.height));
                 backdrop(&text, room);
             }
+            fills(&text, placed, origin);
             for (range, mark) in self.marks.iter().flat_map(|marks| marks_in(marks, &piece)) {
                 if *mark == Mark::Problem {
                     underline(&text, placed, origin, range, p.danger);
                 } else {
-                    fill(&text, placed, origin, range, mark_color(p, *mark));
+                    let rects = unseen::mark_rects(placed, range, &piece);
+                    if *mark == Mark::CurrentMatch {
+                        outline(&text, &rects, origin, p.code.warning);
+                    }
+                    fill_rects(&text, rects, origin, mark_color(p, *mark));
                 }
             }
             fill(&text, placed, origin, &selection.range(), selected);
@@ -140,7 +146,19 @@ fn number_font(size: f32) -> FontId {
 
 /// Fills the part of `range` that `placed` shows.
 fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Range<usize>, color: Color32) {
-    for rect in rects(placed, range) {
+    fill_rects(painter, rects(placed, range), origin, color);
+}
+
+/// Around the match a search is at. A stronger color behind it would make its text hard to read.
+fn outline(painter: &egui::Painter, rects: &[Rect], origin: egui::Pos2, color: Color32) {
+    for rect in rects {
+        let rect = rect.translate(origin.to_vec2());
+        painter.rect_stroke(rect, 2.0, Stroke::new(1.5, color), egui::StrokeKind::Outside);
+    }
+}
+
+fn fill_rects(painter: &egui::Painter, rects: Vec<Rect>, origin: egui::Pos2, color: Color32) {
+    for rect in rects {
         let rect = rect.translate(origin.to_vec2());
         // Without wrapping, most of a long line is beside the view.
         if painter.clip_rect().intersects(rect) {
@@ -158,7 +176,7 @@ fn underline(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range
     }
 }
 
-fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
+pub(super) fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
     if range.end <= placed.at.start || range.is_empty() {
         return Vec::new();
     }
@@ -170,9 +188,32 @@ fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
 
 fn mark_color(p: &Palette, mark: Mark) -> Color32 {
     match mark {
-        Mark::Match => p.mark,
-        Mark::CurrentMatch => p.mark_current,
+        Mark::Match | Mark::CurrentMatch => p.mark,
         Mark::Pair => p.accent.gamma_multiply(0.22),
         Mark::Problem => p.danger,
+    }
+}
+
+/// Behind selected text. Weak text on it keeps a contrast of 4.5 to 1.
+fn selection_color(p: &Palette, focused: bool) -> Color32 {
+    p.accent.gamma_multiply(if focused { 0.15 } else { 0.1 })
+}
+
+fn fills(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2) {
+    for Fill { range, color, is_line } in &placed.laid.fills {
+        for rect in placed.laid.rects(range) {
+            let rect = rect.translate(origin.to_vec2());
+            if *is_line {
+                let y = rect.center().y + rect.height() * 0.33;
+                painter.hline(
+                    rect.x_range(),
+                    painter.round_to_pixel_center(y),
+                    Stroke::new(1.0, *color),
+                );
+            } else {
+                // A little wider than the text, and lower than the row.
+                painter.rect_filled(rect.expand2(vec2(2.5, -rect.height() * 0.1)), 4.0, *color);
+            }
+        }
     }
 }

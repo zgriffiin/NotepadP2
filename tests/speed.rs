@@ -18,6 +18,11 @@ fn a_large_file_costs_only_what_is_on_screen() {
     let many_lines: String = (0..200_000)
         .map(|i| format!("2026-10-08 07:{:02}:12 event {i}\n", i % 60))
         .collect();
+    let markdown = include_str!("files/guide.md")
+        .split_once("---\n\n")
+        .unwrap()
+        .1
+        .repeat(900);
     let rows = "\n  <Row id=\"7\">\n    <!-- a, b -->\n    <Number>42</Number>\n  </Row>".repeat(30_000);
     let many_rows = format!("<Rows>{rows}\n</Rows>");
     let items = "{\"number\": \"BLD-2026-0042\", \"fees\": [125.00, true]}, ".repeat(36_000);
@@ -29,6 +34,7 @@ fn a_large_file_costs_only_what_is_on_screen() {
         ("many-lines.xml", many_rows),
         ("one-line.json", one_list),
         ("many-lines.sql", statements),
+        ("many-blocks.md", markdown),
         ("one-word.sql", "aGVsbG8".repeat(260_000)),
         ("dashes.yaml", "-".repeat(1_800_000)),
     ];

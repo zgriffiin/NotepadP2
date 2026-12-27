@@ -2,7 +2,7 @@
 //! shortcuts and right-click menus come from here, so a feature is one entry in a list and
 //! needs no button.
 
-use crate::app::{App, Later};
+use crate::app::{App, Front, Later};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
 
 pub struct Command {
@@ -77,6 +77,7 @@ pub fn groups() -> impl Iterator<Item = &'static [Command]> {
         crate::app::arrange::COMMANDS,
         crate::app::import::COMMANDS,
         crate::app::text::COMMANDS,
+        crate::app::markdown::COMMANDS,
         crate::app::find::COMMANDS,
         crate::app::structure::COMMANDS,
         crate::app::look::COMMANDS,
@@ -92,13 +93,23 @@ pub fn all() -> impl Iterator<Item = &'static Command> {
 
 /// Runs the commands whose shortcuts were pressed.
 pub fn shortcuts(app: &mut App, ctx: &Context) {
+    if matches!(app.front, Some(Front::Link(_))) {
+        // What was typed there would be lost, and the text behind it would change.
+        return;
+    }
     let keys = |c: &'static Command| c.keys.iter().map(move |k| (k, c));
     let mut shortcuts: Vec<(&KeyboardShortcut, &Command)> = all().flat_map(keys).collect();
     // Ctrl+Shift+S also matches Ctrl+S, so the shortcuts with more keys go first.
     shortcuts.sort_by_key(|(k, _)| !(k.modifiers.shift || k.modifiers.alt));
     let in_field = ctx.text_edit_focused() && !app.find.undo_is_for_text;
     for (keys, command) in shortcuts {
-        if !belongs_to_field(keys, in_field) && (command.when)(app) && ctx.input_mut(|i| i.consume_shortcut(keys)) {
+        // `when` can take a while, so it is only asked for the keys that are pressed.
+        let is_pressed = ctx.input(|i| i.key_pressed(keys.logical_key));
+        if is_pressed
+            && !belongs_to_field(keys, in_field)
+            && (command.when)(app)
+            && ctx.input_mut(|i| i.consume_shortcut(keys))
+        {
             app.run_shortcut(command, ctx);
         }
     }

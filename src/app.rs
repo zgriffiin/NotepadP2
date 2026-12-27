@@ -7,6 +7,7 @@ pub mod files;
 pub mod find;
 pub mod import;
 pub mod look;
+pub mod markdown;
 pub mod outside;
 pub mod recent;
 mod saved;
@@ -23,6 +24,7 @@ use crate::theme;
 use crate::ui_ask::Question;
 use crate::ui_commands::CommandsBox;
 use crate::ui_go_to_line::GoToLine;
+use crate::ui_link::LinkBox;
 use crate::ui_menu::OpenMenu;
 use crate::window_place::{self, WindowPlace};
 use closed::Closed;
@@ -49,6 +51,8 @@ pub struct App {
     /// After the store, which still writes when the app ends and the session is unlocked.
     pub(crate) session: Session,
     pub(crate) files: Files,
+    /// Opens an address or a document in the program that Windows has for it.
+    pub(crate) show: fn(&std::ffi::OsStr),
     pub(crate) find: Find,
     watcher: Watcher,
     /// The files that were open lately, the latest first.
@@ -79,6 +83,7 @@ pub struct App {
 pub(crate) enum Front {
     Commands(CommandsBox),
     GoToLine(GoToLine),
+    Link(LinkBox),
     /// With true once it was drawn.
     Settings(bool),
     /// The question before so many matches in so many tabs are replaced.
@@ -121,6 +126,7 @@ impl App {
             settings: store.load(settings::FILE).unwrap_or_default(),
             recent: store.load(recent::FILE).unwrap_or_default(),
             store,
+            show: markdown::show,
             find: Find::default(),
             session: Session::default(),
             watcher: Watcher::new(files_work.reply.clone()),

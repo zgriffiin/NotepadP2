@@ -22,6 +22,7 @@ mod ui_ask;
 mod ui_commands;
 mod ui_find;
 mod ui_go_to_line;
+mod ui_link;
 mod ui_menu;
 mod ui_notice;
 mod ui_problem;

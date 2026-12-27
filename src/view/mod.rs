@@ -1,14 +1,17 @@
 //! The text area: shows a document and edits it. Only the pieces of text in view are laid out,
 //! so the size of the document does not matter for how fast it scrolls and types.
 
+mod hover;
 mod index;
 mod input;
 mod laid;
+mod looks;
 mod motion;
 mod paint;
 mod rows;
 mod scroll;
 mod sections;
+mod unseen;
 
 use crate::doc::{Change, Document, Selection};
 use crate::present::{Look, Presenter, Source};
@@ -112,6 +115,8 @@ pub struct View {
     /// True while line numbers show.
     numbered: bool,
     last_input: f64,
+    /// The address of a link that was clicked.
+    asked: Option<Arc<str>>,
     /// How many pieces are laid out now, and how many the last frame laid out.
     laid_now: usize,
     laid_out: usize,
@@ -165,6 +170,7 @@ impl View {
             shown_selection: None,
             numbered: false,
             last_input: 0.0,
+            asked: None,
             laid_now: 0,
             laid_out: 0,
         }
@@ -176,6 +182,11 @@ impl View {
         self.look = None;
         self.sections.clear();
         self.hide();
+    }
+
+    /// The address of the link that was clicked since the last call.
+    pub fn take_asked(&mut self) -> Option<Arc<str>> {
+        self.asked.take()
     }
 
     /// Scrolls to the caret in the next frame.
@@ -274,6 +285,7 @@ impl View {
         self.settle(cx, options.foot);
         self.place(cx);
         self.paint(cx, frame, &p, ui.memory(|m| m.has_focus(id)));
+        self.unseen_match(cx, &p, options.foot);
         let clicked = self.section_signs(cx, frame, &p);
         if clicked.is_some() {
             ui.ctx().request_repaint();
@@ -281,7 +293,7 @@ impl View {
         self.section_clicked(doc, clicked);
         self.tidy();
         self.describe(ui, doc, &response);
-        response.on_hover_cursor(egui::CursorIcon::Text)
+        self.hover(ui, area, response)
     }
 
     /// The room for the text, beside the line numbers, and how it is to look there.
@@ -307,6 +319,7 @@ impl View {
             } else {
                 f32::INFINITY
             },
+            ctx: ui.ctx().clone(),
         };
         (area, look)
     }
@@ -438,7 +451,10 @@ impl View {
         let (id, line) = (response.id, self.index.at_char(doc.selection().head).line + 1);
         ui.ctx().accesskit_node_builder(id, |node| {
             node.set_role(egui::accesskit::Role::MultilineTextInput);
-            node.set_description(format!("Line {line} of {}", self.index.lines()));
+            let place = format!("Line {line} of {}", self.index.lines());
+            let name = self.presenter.name_here(doc);
+            let separator = if name.is_empty() { "" } else { ". " };
+            node.set_description(name + separator + &place);
         });
     }
 

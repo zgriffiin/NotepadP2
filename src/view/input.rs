@@ -1,10 +1,11 @@
 //! The mouse and the keyboard in the text area.
 
-use super::{Cx, View, motion};
-use crate::doc::{Document, Selection};
+use super::{Cx, View};
+use crate::doc::{Document, Kind, Selection};
 use crate::edits;
-use crate::present::Look;
-use eframe::egui::{Event, EventFilter, Id, ImeEvent, Key, Modifiers, Pos2, Rect, Response, Ui, pos2};
+use crate::present::{Action, Look};
+use eframe::egui::{Context, Event, EventFilter, Id, ImeEvent, Key, Modifiers, Pos2, Rect, Response, Ui, pos2};
+use std::ops::Range;
 
 const KEPT_KEYS: EventFilter = EventFilter {
     tab: true,
@@ -36,11 +37,15 @@ impl View {
             return;
         }
         self.goal_x = None;
+        if pressed && self.act(ui, doc, area, pos) {
+            response.request_focus();
+            return;
+        }
         let at = self.hit(Cx { ui, doc, look, area }, pos);
         if response.triple_clicked() {
             doc.select(edits::line_around(doc, at));
         } else if response.double_clicked() {
-            let word = motion::word_around(doc, at);
+            let word = self.word_around(Cx { ui, doc, look, area }, at);
             doc.select(Selection::new(word.start, word.end));
         } else if pressed {
             response.request_focus();
@@ -62,15 +67,65 @@ impl View {
     }
 
     /// The position in the text nearest to a point on screen.
-    fn hit(&mut self, cx: Cx<'_>, pos: Pos2) -> usize {
+    pub(super) fn hit(&mut self, cx: Cx<'_>, pos: Pos2) -> usize {
         self.place(cx);
         let y = pos.y - cx.area.top();
         let below = self.placed.iter().rev().find(|p| p.y <= y);
-        let Some(placed) = below.or(self.placed.first()) else {
+        let Some(placed) = below.or(self.placed.first()).cloned() else {
             return 0;
         };
+        if placed.laid.skip {
+            // The caret goes to the nearest place that it can stand in.
+            let down = y > placed.y + placed.laid.height / 2.0;
+            let beside = self.beside(cx, placed.at, down);
+            let Some(at) = beside.or_else(|| self.beside(cx, placed.at, !down)) else {
+                return placed.at.start;
+            };
+            let laid = self.laid(cx, at);
+            let y = if at.start > placed.at.start { 0.0 } else { laid.height };
+            return at.start + laid.hit(pos2(pos.x - cx.area.left() + self.left, y));
+        }
         let inside = pos2(pos.x - cx.area.left() + self.left, y - placed.y);
         placed.at.start + placed.laid.hit(inside)
+    }
+
+    /// Where the caret goes when it is in a piece that it cannot stand in, as at the start of a
+    /// file that starts with a sign.
+    fn leave_hidden(&mut self, cx: Cx<'_>) -> Option<usize> {
+        let selection = cx.doc.selection();
+        let at = self.index.at_char(selection.head);
+        if !selection.is_empty() || !self.index.piece(at).laid.as_ref().is_some_and(|l| l.skip) {
+            return None;
+        }
+        if let Some(next) = self.beside(cx, at, true) {
+            return Some(next.start + self.laid(cx, next).start());
+        }
+        let before = self.beside(cx, at, false)?;
+        Some(before.start + self.laid(cx, before).end())
+    }
+
+    /// What is at a point on screen, other than text to place the caret in.
+    pub(super) fn action_on(&self, area: Rect, pos: Pos2) -> Option<(usize, &Action)> {
+        let y = pos.y - area.top();
+        let placed = self.placed.iter().rev().find(|p| p.y <= y)?;
+        let inside = pos2(pos.x - area.left() + self.left, y - placed.y);
+        Some((placed.at.start, placed.laid.action(inside)?))
+    }
+
+    /// Does what a click here does, other than placing the caret. True when there was something.
+    fn act(&mut self, ui: &Ui, doc: &mut Document, area: Rect, pos: Pos2) -> bool {
+        let action = self.action_on(area, pos).map(|(start, action)| (start, action.clone()));
+        match action {
+            Some((start, Action::Check(at))) => {
+                edits::toggle_check(doc, start + at);
+                true
+            }
+            Some((_, Action::Open(address))) if ui.input(|i| i.modifiers.command) => {
+                self.asked = Some(address);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn keys(&mut self, ui: &Ui, doc: &mut Document, look: &Look, area: Rect, id: Id) {
@@ -82,6 +137,8 @@ impl View {
             return;
         }
         ui.memory_mut(|m| m.set_focus_lock_filter(id, KEPT_KEYS));
+        self.leave_hidden(Cx { ui, doc, look, area })
+            .inspect(|&at| doc.select(Selection::caret(at)));
         for event in ui.input(|i| i.filtered_events(&KEPT_KEYS)) {
             // Each key works on the text as the key before it left it.
             self.follow(doc);
@@ -99,17 +156,24 @@ impl View {
             self.goal_x = None;
         }
         match event {
-            Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) => edits::type_text(doc, text),
-            Event::Paste(text) => edits::paste(doc, text),
-            Event::Copy => edits::copy(ui.ctx(), doc),
-            Event::Cut => edits::cut(ui.ctx(), doc),
+            Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) => {
+                let kind = if doc.selection().is_empty() {
+                    Kind::Typing
+                } else {
+                    Kind::Whole
+                };
+                self.put(doc, doc.selection().range(), text, kind);
+            }
+            Event::Paste(text) => self.put(doc, doc.selection().range(), text, Kind::Whole),
+            Event::Copy => self.copy(ui.ctx(), doc),
+            Event::Cut => self.cut(ui.ctx(), doc),
             Event::Key {
                 key,
                 pressed: true,
                 modifiers,
                 ..
             } => {
-                let done = self.presenter.key(doc, *key, *modifiers)
+                let done = !doc.read_only && self.presenter.key(doc, *key, *modifiers)
                     || self.move_caret(ui, doc, look, area, *key, *modifiers)
                     || self.delete_key(ui, doc, look, area, *key, modifiers.command);
                 if !done {
@@ -118,6 +182,29 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// Puts `text` in place of `range`.
+    fn put(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: Kind) {
+        let text = edits::normalize(text);
+        let nothing = doc.read_only || (range.is_empty() && text.is_empty());
+        if !nothing && !self.presenter.replace(doc, range.clone(), &text, kind) {
+            edits::replace(doc, range, &text, kind);
+        }
+    }
+
+    /// Copies the selection, or the line when nothing is selected, and deletes it.
+    pub fn cut(&mut self, ctx: &Context, doc: &mut Document) {
+        self.copy(ctx, doc);
+        self.put(doc, edits::selected_or_line(doc), "", Kind::Whole);
+        self.reveal = true;
+    }
+
+    /// Copies the selection, or the line when nothing is selected.
+    pub fn copy(&mut self, ctx: &Context, doc: &Document) {
+        let range = edits::selected_or_line(doc);
+        let text = self.presenter.copied(doc, range.clone());
+        edits::copy(ctx, &text.unwrap_or_else(|| doc.slice(range)));
     }
 
     /// Moves the caret for a key that does that, and selects on the way when Shift is held.
@@ -150,8 +237,8 @@ impl View {
 
     fn target(&mut self, cx: Cx<'_>, from: usize, key: Key, command: bool) -> Option<usize> {
         Some(match key {
-            Key::ArrowLeft if command => self.out_of_hidden(motion::prev_word(cx.doc, from), false),
-            Key::ArrowRight if command => self.out_of_hidden(motion::next_word(cx.doc, from), true),
+            Key::ArrowLeft if command => self.word_beside(cx, from, false),
+            Key::ArrowRight if command => self.word_beside(cx, from, true),
             Key::ArrowLeft => self.char_before(cx, from),
             Key::ArrowRight => self.char_after(cx, from),
             Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown if command => return None,
@@ -183,7 +270,8 @@ impl View {
     /// Deletes the selection, or else the character or word beside the caret. True for a key
     /// that does that.
     fn delete_key(&mut self, ui: &Ui, doc: &mut Document, look: &Look, area: Rect, key: Key, word: bool) -> bool {
-        let Selection { head, .. } = doc.selection();
+        let selection = doc.selection();
+        let head = selection.head;
         // The character beside the caret may be the last or the first of a collapsed section.
         match key {
             Key::Backspace => self.show_position(head.saturating_sub(1)),
@@ -192,12 +280,16 @@ impl View {
         }
         let cx = Cx { ui, doc, look, area };
         let to = match key {
-            Key::Backspace if word => motion::prev_word(doc, head),
+            Key::Backspace if word => self.word_beside(cx, head, false),
             Key::Backspace => self.char_before(cx, head),
-            Key::Delete if word => motion::next_word(doc, head),
+            Key::Delete if word => self.word_beside(cx, head, true),
             _ => self.char_after(cx, head),
         };
-        edits::delete(doc, head.min(to)..head.max(to));
+        if selection.is_empty() {
+            self.put(doc, head.min(to)..head.max(to), "", Kind::Deleting);
+        } else {
+            self.put(doc, selection.range(), "", Kind::Whole);
+        }
         true
     }
 }

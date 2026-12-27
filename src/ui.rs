@@ -6,7 +6,8 @@ use crate::theme::{self, Palette};
 use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
 use crate::{
-    commands, ui_ask, ui_commands, ui_find, ui_go_to_line, ui_menu, ui_notice, ui_problem, ui_settings, ui_tabs,
+    commands, ui_ask, ui_commands, ui_find, ui_go_to_line, ui_link, ui_menu, ui_notice, ui_problem, ui_settings,
+    ui_tabs,
 };
 use eframe::egui::{
     self, Align2, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
@@ -80,6 +81,9 @@ impl eframe::App for App {
                 let room = ui.available_rect_before_wrap();
                 let tab = self.tab_mut();
                 let text = tab.view.show(ui, &mut tab.doc, options);
+                if let Some(address) = tab.view.take_asked() {
+                    self.later(move |app, _| app.open_link(&address));
+                }
                 text_menu(self, ui, &text);
                 self.follow_structure(&ctx);
                 ui_problem::problem(self, ui, room, &p);
@@ -87,6 +91,7 @@ impl eframe::App for App {
         ui_menu::menu(self, &ctx, &p);
         ui_commands::commands_box(self, &ctx, &p);
         ui_go_to_line::go_to_line(self, &ctx, &p);
+        ui_link::link_box(self, &ctx, &p);
         ui_settings::settings(self, &ctx, &p);
         ui_find::question(self, &ctx, &p);
         ui_ask::question(self, &ctx, &p);

@@ -67,6 +67,7 @@ impl Kind {
     /// The presenter for this kind of text.
     pub fn presenter(self) -> Box<dyn Presenter> {
         match self.language() {
+            _ if self == Self::Markdown => Box::<super::markdown::Markdown>::default(),
             Some(language) => Box::new(Colored::new(language)),
             None => Box::new(Plain),
         }

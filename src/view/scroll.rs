@@ -22,11 +22,13 @@ impl View {
 
     fn scroll_sideways(&mut self, cx: Cx<'_>, by: f32) {
         let most = if cx.look.width.is_finite() {
-            0.0
+            // Lines wrap, but a table in view can be wider than the view.
+            let widest = self.placed.iter().map(|p| p.laid.width).fold(0.0, f32::max);
+            widest - cx.area.width()
         } else {
-            (self.widest + 40.0 - cx.area.width()).max(0.0)
+            self.widest + 40.0 - cx.area.width()
         };
-        self.left = (self.left + by).clamp(0.0, most);
+        self.left = (self.left + by).clamp(0.0, most.max(0.0));
     }
 
     /// Brings the caret into view, above the part at the foot that can be covered.
@@ -66,7 +68,7 @@ impl View {
 
     /// The top of the piece `target`, from the top of the view; `None` when it is more than one
     /// view away.
-    fn y_of(&mut self, cx: Cx<'_>, target: At) -> Option<f32> {
+    pub(super) fn y_of(&mut self, cx: Cx<'_>, target: At) -> Option<f32> {
         let limit = cx.area.height();
         let mut at = self.index.at_char(self.anchor.start);
         let mut y = -self.anchor.below;

@@ -86,7 +86,8 @@ fn unsaved_changes_of_a_file_come_back_until_they_are_saved() {
     app.ctrl(Key::S);
     // The window closes while the file is still being written.
     drop(app);
-    assert_eq!(std::fs::read(&path).unwrap(), b"My own # Plan\r\n");
+    // The formatted view has the caret in the heading, after its hidden sign.
+    assert_eq!(std::fs::read(&path).unwrap(), b"# My own Plan\r\n");
     let app = start_on(&data);
     assert!(app.sees("plan.md"), "it has no unsaved changes: {:?}", app.labels());
     assert!(texts(&data).is_empty(), "its text is in the file");

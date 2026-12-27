@@ -27,6 +27,8 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// What kind of text it holds. Change it with `set_kind`.
     pub kind: Kind,
+    /// Shows Markdown with its signs, until the tab is closed.
+    pub shows_source: bool,
     /// The version of the file that the text comes from.
     pub disk: Option<Stamp>,
     pub outside: Outside,
@@ -54,6 +56,7 @@ impl Tab {
             doc,
             path: None,
             kind: Kind::Plain,
+            shows_source: false,
             disk: None,
             outside: Outside::default(),
             pinned: false,
@@ -77,7 +80,8 @@ impl Tab {
 
     pub fn set_kind(&mut self, kind: Kind) {
         self.kind = kind;
-        self.view.present(kind.presenter());
+        self.shows_source = false;
+        self.present();
         self.forget_structure();
     }
 
@@ -227,7 +231,10 @@ impl App {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        let tab = self.tabs.remove(index);
+        let mut tab = self.tabs.remove(index);
+        if tab.shows_source {
+            tab.show_source(false);
+        }
         self.keep_closed(tab);
         if self.active > index || self.active == self.tabs.len() {
             self.active = self.active.saturating_sub(1);

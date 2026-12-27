@@ -40,6 +40,40 @@ fn pictures() {
 
 #[test]
 #[ignore = "makes pictures to look at"]
+fn markdown() {
+    for theme in ["light", "dark"] {
+        let mut app = start_with(vec![file("guide.md", include_bytes!("files/guide.md"))]);
+        app.command(&format!("Use the {theme} theme"));
+        for page in 1..=6 {
+            app.picture(&format!("markdown-{page}-{theme}"));
+            app.press(Key::PageDown);
+        }
+        app.ctrl(Key::A);
+        app.picture(&format!("markdown-selected-{theme}"));
+        app.ctrl(Key::Home);
+        for _ in 0..6 {
+            app.press(Key::ArrowDown);
+        }
+        app.press(Key::End);
+        app.ctrl(Key::K);
+        app.type_text("Handbook");
+        app.press(Key::Tab);
+        app.type_text("https://example.org");
+        app.picture(&format!("markdown-link-{theme}"));
+        app.press(Key::Escape);
+        app.ctrl(Key::F);
+        app.type_text("org/fees");
+        app.wait("the match", |app| app.sees("1 of 1"));
+        app.picture(&format!("markdown-find-{theme}"));
+        app.press(Key::Escape);
+        app.press(Key::F1);
+        app.type_text("format");
+        app.picture(&format!("markdown-commands-{theme}"));
+    }
+}
+
+#[test]
+#[ignore = "makes pictures to look at"]
 fn find_pictures() {
     let log: String = (0..300)
         .map(|i| format!("07:{:02}:12  INFO  permit BLD-2026-{i:04} was issued\n", i % 60))
