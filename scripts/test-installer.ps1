@@ -121,6 +121,8 @@ function Test-Result([string]$name, $run) {
     Check "$name has no problem (code $($run.ExitCode))" ($run.ExitCode -eq 0)
     if ($script:failed) { throw "Stopped after $name" }
 }
+# Code 7: setup stopped before it changed anything.
+function Test-Refused($run) { Check "it reports that (code $($run.ExitCode)), and the installed version stays" ($run.ExitCode -eq 7 -and (Get-Uninstall 'HKCU').DisplayVersion -eq '0.0.1') }
 function Invoke-Setup([string]$name, [string]$exe, [string]$arguments) {
     $run = Start-Program $name $exe $arguments
     Wait-For "$name ends" { $run.HasExited } 180
@@ -223,18 +225,21 @@ Open-EveryType 'user' "$($copies.HKCU)\notepadp2.exe"
 
 # When the notes cannot be written, closing NotepadP2 could lose text: setup leaves it open.
 $app = Get-App
-$null = icacls $data /deny "$(whoami):(WD,AD)"
-$run = Start-Program 'user-4-no-write' $Setup '/SILENT /SUPPRESSMSGBOXES'
-Wait-For 'setup gives up when the notes cannot be written' { $run.HasExited } 60
-Check "it reports that (code $($run.ExitCode)), and the installed version stays" ($run.ExitCode -ne 0 -and (Get-Uninstall 'HKCU').DisplayVersion -eq '0.0.1')
-Check 'NotepadP2 was not closed' (-not $app.HasExited)
-$null = icacls $data /remove:d "$(whoami)"
+foreach ($folder in $data, "$data\session") {
+    $null = icacls $folder /deny "$(whoami):(WD,AD)"
+    $run = Start-Program "user-4-no-write-$(Split-Path $folder -Leaf)" $Setup '/SILENT /SUPPRESSMSGBOXES'
+    Wait-For "setup gives up when it cannot write in $folder" { $run.HasExited } 60
+    Test-Refused $run
+    Check 'NotepadP2 was not closed' (-not $app.HasExited)
+    $null = icacls $folder /remove:d "$(whoami)"
+}
+Check 'setup leaves no file of its own with the notes' (-not (Get-ChildItem $data -Recurse -Filter *.tmp))
 
 # A NotepadP2 that does not answer: setup changes nothing and says so.
 [Win]::Suspend($app.Handle)
 $run = Start-Program 'user-4-stuck' $Setup '/SILENT /SUPPRESSMSGBOXES'
 Wait-For 'setup gives up on a NotepadP2 that does not answer' { $run.HasExited } 60
-Check "it reports that (code $($run.ExitCode)), and the installed version stays" ($run.ExitCode -ne 0 -and (Get-Uninstall 'HKCU').DisplayVersion -eq '0.0.1')
+Test-Refused $run
 [Win]::Resume($app.Handle)
 Wait-For 'NotepadP2 closes once it answers again' { -not (Get-App) }
 Start-Process "$($copies.HKCU)\notepadp2.exe"

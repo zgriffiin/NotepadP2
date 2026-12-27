@@ -121,7 +121,7 @@ begin
     Found := Wmi.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = ''notepadp2.exe''');
     for I := 0 to Found.Count - 1 do begin
       Process := Found.ItemIndex(I);
-      { The path is Null for a process of another user. }
+      { The path is Null for a process that setup may not look into. }
       if not VarIsNull(Process.ExecutablePath) then
         if CompareText(Process.ExecutablePath, Exe) = 0 then begin
           Result := Result + 1;
@@ -136,18 +136,36 @@ begin
   end;
 end;
 
-{ Whether NotepadP2 can keep its text when it closes: the folder takes a file of 1 MB. }
-function CanKeepText: Boolean;
+{ Whether the folder takes a new file of 1 MB. }
+function CanWrite(const Folder: String): Boolean;
 var
   Probe: String;
 begin
-  Probe := ExpandConstant('{userappdata}\NotepadP2');
-  Result := not DirExists(Probe);
-  if Result then
-    Exit;
-  Probe := Probe + '\setup-test.tmp';
+  Probe := GenerateUniqueName(Folder, '.tmp');
   Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
   DeleteFile(Probe);
+end;
+
+{ Whether NotepadP2 can keep its text when it closes: in its folder and in the folders in that,
+  which hold the notes. Without a folder, it could not make one, or it runs for another user. }
+function CanKeepText: Boolean;
+var
+  Folder: String;
+  Found: TFindRec;
+begin
+  Folder := ExpandConstant('{userappdata}\NotepadP2');
+  if not DirExists(Folder) then
+    Folder := ExpandConstant('{userappdata}');
+  Result := CanWrite(Folder);
+  if Result and FindFirst(ExpandConstant('{userappdata}\NotepadP2\session*'), Found) then
+    try
+      repeat
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+          Result := Result and CanWrite(ExpandConstant('{userappdata}\NotepadP2\') + Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
 end;
 
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can
@@ -171,7 +189,8 @@ begin
       Exit;
     Sleep(1000);
   end;
-  Result := 'NotepadP2 is still open. Close it, and then try again.';
+  if CountOpen(Exe, False) > 0 then
+    Result := 'NotepadP2 is still open. Close it, and then try again.';
 end;
 
 { The program that opens files in NotepadP2 now: '"C:\folder\notepadp2.exe" "%1"' without the rest. }
