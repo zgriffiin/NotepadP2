@@ -39,6 +39,7 @@ fn run_and_end(data: &Path, lasts: u64) -> Vec<(Instant, usize)> {
         .spawn()
         .unwrap();
     let mut typed: Vec<(Instant, usize)> = Vec::new();
+    let mut is_ended = false;
     let output = BufReader::new(child.stdout.take().unwrap());
     for line in output.lines().map_while(Result::ok) {
         if let Some(number) = line.split("typed ").nth(1) {
@@ -49,14 +50,11 @@ fn run_and_end(data: &Path, lasts: u64) -> Vec<(Instant, usize)> {
             .is_some_and(|(at, _)| at.elapsed() > Duration::from_millis(lasts))
         {
             child.kill().unwrap();
+            is_ended = true;
         }
     }
     child.wait().unwrap();
-    let ran = typed.first().map(|(at, _)| at.elapsed());
-    assert!(
-        ran > Some(Duration::from_millis(lasts)),
-        "it ended by itself after {ran:?}"
-    );
+    assert!(is_ended, "it ended by itself after {} numbers", typed.len());
     typed
 }
 
