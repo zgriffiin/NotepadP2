@@ -59,8 +59,10 @@ fn keys_that_come_before_a_replace_is_done_do_no_harm() {
     let long = "red ".repeat(300_000);
     for frames in 0..4 {
         let mut app = start_with(vec![file("other.txt", "red one")]);
-        app.app_mut().open(vec![file("long.txt", &long)]);
-        app.wait("the long file", |app| app.tabs().len() == 2);
+        // A note, which closes without a question also when the replace is done first.
+        app.ctrl(Key::N);
+        app.paste(&long);
+        app.ctrl(Key::Home);
         app.ctrl(Key::H);
         app.type_text("red");
         app.press(Key::Tab);

@@ -3,11 +3,7 @@
 //! Each test has its own data folder (`APPDATA`). There is one window for each data folder, so
 //! no window and no notes of the user are touched, and each test ends only the processes it
 //! started. They send no input to any window.
-//!
-//! A PC without a graphics card, such as a CI runner, may not be able to create NotepadP2's OpenGL
-//! window. A process test then ends early and prints "SKIPPED"; see `a_window_shows`.
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -105,79 +101,20 @@ impl Drop for Process {
     }
 }
 
-/// True when a process that ended with `code` and printed `stderr` could not create the OpenGL
-/// window it needs, as on a PC without a graphics card (a CI runner). Then eframe's error
-/// ends `main`, which makes Rust print `Error: {error:?}` and exit with code 1. eframe 0.37 can
-/// also panic (exit code 101) at the places `is_opengl_panic` names. A crash ends with a code of
-/// 0xC0000000 or more, and other errors and panics are no OpenGL failure.
-pub fn is_opengl_failure(code: Option<i32>, stderr: &str) -> bool {
-    let variants = ["NoGlutinConfigs(", "Glutin(", "OpenGL("];
-    match code {
-        Some(1) => variants.iter().any(|v| {
-            stderr
-                .trim_start()
-                .strip_prefix("Error: ")
-                .is_some_and(|e| e.starts_with(v))
-        }),
-        Some(101) => stderr
-            .lines()
-            .zip(stderr.lines().skip(1))
-            .any(|(place, message)| is_opengl_panic(place, message)),
-        _ => false,
-    }
-}
-
-/// True for the panics of eframe's `glow_integration.rs` that a missing or broken OpenGL causes:
-/// no matching configuration (`expect`, line 1247), and the `Result::unwrap`s that make the
-/// OpenGL context current (lines 1156 to 1162). `place` is the line "... panicked at
-/// file:line:column:", and `message` the line after it. Other panics in that file, such as a
-/// missing viewport or an `Option::unwrap`, are bugs.
-fn is_opengl_panic(place: &str, message: &str) -> bool {
-    let Some((_, place)) = place.split_once(" panicked at ") else {
-        return false;
-    };
-    let mut parts = place.trim_end_matches(':').rsplitn(3, ':');
-    let (_column, line, file) = (parts.next(), parts.next(), parts.next());
-    let (Some(line), Some(file)) = (line.and_then(|l| l.parse::<u32>().ok()), file) else {
-        return false;
-    };
-    file.ends_with("glow_integration.rs")
-        && (message == "failed to find a matching configuration for creating glutin config"
-            || ((1156..=1162).contains(&line) && message.starts_with("called `Result::unwrap()` on an `Err` value")))
-}
-
-/// Waits until one of `processes` shows a window; true then. False, after saying so on the real
-/// error output (a passing test's own output is not shown), when the first process to end did
-/// so with the exit of a failed OpenGL window (`is_opengl_failure`): the test cannot run on this PC. Any
-/// other end without a window, such as a crash, and a wait that is too long, fail the test.
-/// A process that ended after it handed its files over is no failure.
-pub fn a_window_shows(processes: &mut [Process]) -> bool {
-    let deadline = Instant::now() + WINDOW_LIMIT;
-    loop {
-        for process in processes.iter_mut() {
-            if !process.windows().is_empty() {
-                return true;
-            }
-            let Some(status) = process.child.try_wait().expect("the process can be asked") else {
-                continue;
-            };
-            if status.success() {
-                continue;
-            }
-            let stderr = std::fs::read_to_string(&process.stderr).unwrap_or_default();
-            if !is_opengl_failure(status.code(), &stderr) {
+/// Waits until one of `processes` shows a window. A process that ends with an error before that
+/// fails the test. One that ended after it handed its files over is no failure.
+pub fn a_window_shows(processes: &mut [Process]) {
+    wait_until("a window", WINDOW_LIMIT, || {
+        processes.iter_mut().any(|process| {
+            if let Some(status) = process.child.try_wait().expect("the process can be asked")
+                && !status.success()
+            {
+                let stderr = std::fs::read_to_string(&process.stderr).unwrap_or_default();
                 panic!("NotepadP2 ended with {status} before it showed a window: {stderr}");
             }
-            let _ = writeln!(
-                std::io::stderr(),
-                "SKIPPED: this PC cannot create the OpenGL window NotepadP2 needs ({status}, {})",
-                stderr.trim_end()
-            );
-            return false;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for a window");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+            !process.windows().is_empty()
+        })
+    });
 }
 
 fn visible_windows() -> Vec<(HWND, u32)> {
