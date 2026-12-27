@@ -171,9 +171,9 @@ begin
   end;
 end;
 
-{ Whether the open NotepadP2 surely keeps its text when it closes: it uses one or more of the folders
-  "session", "session-2" and so on, and can write in each. If it uses none, it could not start one, or
-  it runs for another user than setup, whose notes setup cannot check. }
+{ Whether the open NotepadP2 surely keeps its text when it closes: it uses one of the folders "session",
+  "session-2" and so on, and all of them can be written. If it uses none, it could not start one, or it
+  runs for another user than setup, whose notes setup cannot check. }
 function CanKeepText: Boolean;
 var
   Data: String;
@@ -186,8 +186,8 @@ begin
   if FindFirst(Data + 'session*', Found) then
     try
       repeat
-        if IsInUse(Data + Found.Name) then begin
-          InUse := True;
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
+          InUse := InUse or IsInUse(Data + Found.Name);
           Result := Result and CanWrite(Data + Found.Name);
         end;
       until not FindNext(Found);
