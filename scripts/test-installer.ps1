@@ -2,9 +2,10 @@ param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Older
 $ErrorActionPreference = 'Stop'
 # Installs, updates and uninstalls NotepadP2 for real, for the current user and for all users, and
 # checks the files, the registry, opening files, and that no note is lost. Run by the workflow
-# .github/workflows/installer.yml. $OlderSetup has a lower version number, and a program that differs in its last byte.
-# Logs and pictures of the wizard go to the folder $Out. The account of these machines always has
-# admin rights, so a standard user is made to prove that an install for one user needs none.
+# .github/workflows/installer.yml. $OlderSetup has a lower version number, and a program that
+# differs in its last byte. Logs and pictures of the wizard go to the folder $Out. The account of
+# these machines always has admin rights, so a standard user is made to prove that an install for
+# one user needs none.
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This changes the registry and the notes of the user, so it only runs on a GitHub machine.' }
 Add-Type -Path "$PSScriptRoot\test-installer.cs"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
