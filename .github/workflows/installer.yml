@@ -1,0 +1,40 @@
+name: Installer
+
+# Builds the setup wizard and proves it on a machine that is thrown away: install, open files,
+# update and uninstall (scripts/test-installer.ps1). Started by hand only, because it takes many
+# minutes: gh workflow run installer.yml --ref <branch>
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025 # has Inno Setup 6 and 7-Zip
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - name: Build
+        # Windows PowerShell 5.1, the same shell AGENTS.md documents.
+        shell: powershell
+        run: |
+          ./scripts/build-installer.ps1
+          # A lower version to update from. One more byte tells its program from the real one.
+          Add-Content target\x86_64-pc-windows-msvc\release\notepadp2.exe ([byte]0) -Encoding Byte
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DAppVersion=0.0.1 /Otarget\older installer\notepadp2.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup could not build the older installer' }
+      - name: Install, open files, update and uninstall
+        shell: powershell
+        run: ./scripts/test-installer.ps1 -Setup (Resolve-Path target\installer\*.exe) -OlderSetup (Resolve-Path target\older\*.exe) -Out target\proof
+      - name: Keep the setup wizard, and the logs and pictures of the test
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installer
+          path: |
+            target/installer
+            target/proof
+          retention-days: 7
