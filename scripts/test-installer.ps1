@@ -198,7 +198,8 @@ foreach ($hive in 'HKCU', 'HKLM') { $keysBefore[$hive] = @($types | Where-Object
 # --- For the current user, over a copy that was registered by hand and is open --------------------
 
 Write-Host "`n== For the current user"
-$null = New-Item -ItemType Directory -Force "$data\session"
+# NotepadP2 also holds the folder of a second window that ended, but writes only in the first.
+$null = New-Item -ItemType Directory -Force "$data\session", "$data\session-2"
 Set-Content "$data\session\1-1.txt" 'A note from last year'
 Invoke-Setup 'user-1-unpack' $OlderSetup '/CURRENTUSER /VERYSILENT'  # only to get the program
 Copy-Item "$($copies.HKCU)\notepadp2.exe" $byHand
@@ -216,6 +217,7 @@ Test-Running 'after setup closed the copy registered by hand' "$($copies.HKCU)\n
 Wait-For 'the note is in view again' { Test-Title 'Typed before setup' }
 Check 'the last words are kept' (Test-Kept 'the last words before setup')
 Check 'the note from last year is kept' (Test-Kept 'A note from last year')
+Check 'NotepadP2 holds both folders for notes' (Test-Path "$data\session-2\lock")
 Test-Registered 'after setup' 'HKCU' "$($copies.HKCU)\notepadp2.exe"
 Check 'nothing is installed for all users' (-not (Get-Entries 'HKLM') -and -not (Test-Path $copies.HKLM))
 Check 'the Start menu has NotepadP2' (Test-Path "$($startMenus.HKCU)\NotepadP2.lnk")

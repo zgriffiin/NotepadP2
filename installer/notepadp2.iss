@@ -171,25 +171,30 @@ begin
   end;
 end;
 
-{ Whether the open NotepadP2 surely keeps its text when it closes: it uses one of the folders
-  "session", "session-2" and so on, and can write there. If not, it could not start one, or it runs
-  for another user than setup, whose notes setup cannot check. }
+{ Whether the open NotepadP2 surely keeps its text when it closes: it uses one or more of the folders
+  "session", "session-2" and so on, and can write in each. If it uses none, it could not start one, or
+  it runs for another user than setup, whose notes setup cannot check. }
 function CanKeepText: Boolean;
 var
   Data: String;
   Found: TFindRec;
+  InUse: Boolean;
 begin
-  Result := False;
+  InUse := False;
   Data := ExpandConstant('{userappdata}\NotepadP2\');
-  if CanWrite(Data) and FindFirst(Data + 'session*', Found) then
+  Result := CanWrite(Data);
+  if FindFirst(Data + 'session*', Found) then
     try
       repeat
-        if IsInUse(Data + Found.Name) then
-          Result := CanWrite(Data + Found.Name);
-      until Result or not FindNext(Found);
+        if IsInUse(Data + Found.Name) then begin
+          InUse := True;
+          Result := Result and CanWrite(Data + Found.Name);
+        end;
+      until not FindNext(Found);
     finally
       FindClose(Found);
     end;
+  Result := Result and InUse;
 end;
 
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can
