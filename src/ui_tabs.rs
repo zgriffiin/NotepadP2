@@ -1,5 +1,7 @@
 //! The one bar of the window: the tabs with a few buttons, on the right or at the top.
 
+mod strip;
+
 use crate::app::{App, Tab};
 use crate::commands::{CTRL, Menu};
 use crate::settings::TabsAt;
@@ -10,20 +12,18 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, EventFilter, FontId, Frame, Id, Key, Layout, Margin,
     Modifiers, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use egui::scroll_area::ScrollBarVisibility;
 
 /// The height of a tab on the right, and at the top.
 const ROW: f32 = 27.0;
 const HEIGHT: f32 = 32.0;
 const GAP: f32 = 1.0;
-/// The width of a tab at the top. When not all of them fit, none is wider than `CROWDED`.
-const WIDEST_TAB: f32 = 220.0;
-const CROWDED: f32 = 150.0;
+/// The room between the tabs and the "New note" button.
+const BEFORE_NEW: f32 = 4.0;
 /// The width of the bar on the right. It takes at most half of the window.
 const NARROWEST_BAR: f32 = 150.0;
 const WIDEST_BAR: f32 = 480.0;
-/// The room for the four buttons.
-const BUTTONS: f32 = 4.0 * 34.0;
+/// The room for the three buttons.
+const BUTTONS: f32 = 3.0 * 34.0;
 /// The room for the pin, and for the close button.
 const PIN: f32 = 18.0;
 const CLOSE: f32 = 24.0;
@@ -55,11 +55,20 @@ fn on_the_right(app: &mut App, ui: &mut Ui, p: &Palette) {
         .show(ui, |ui| {
             ui.horizontal(|ui| buttons(app, ui));
             ui.add_space(4.0);
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let size = vec2(ui.available_width(), ROW);
+            ui.spacing_mut().item_spacing.y = BEFORE_NEW;
+            let room = ui.available_height() - BEFORE_NEW - ROW;
+            let length = strip::length(app, ROW * app.tabs.len() as f32);
+            let bar = if length > room {
+                ui.spacing().scroll.allocated_width()
+            } else {
+                0.0
+            };
+            let size = vec2(ui.available_width() - bar, ROW);
+            strip::scroll_area(ui, false, length, room).show(ui, |ui| {
                 let list = List::new(app, p, vec![size; app.tabs.len()], false);
                 list.show(app, ui);
             });
+            strip::new_note(app, ui, p, Some(size.x));
         });
     let rect = panel.response.rect;
     ui.painter()
@@ -113,16 +122,17 @@ fn at_the_top(app: &mut App, ui: &mut Ui, p: &Palette) {
         .frame(frame)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let room = ui.available_width() - BUTTONS - 8.0;
-                let sizes = widths(app, ui, room);
-                let strip = egui::ScrollArea::horizontal()
-                    .max_width(room)
-                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| List::new(app, p, sizes, true).show(app, ui));
-                    });
+                ui.spacing_mut().item_spacing.x = BEFORE_NEW;
+                let room = ui.available_width() - BUTTONS - 8.0 - BEFORE_NEW - strip::NEW_NOTE;
+                let widths = strip::widths(app, ui, room);
+                let length = strip::length(app, widths.iter().sum());
+                let sizes = widths.into_iter().map(|width| vec2(width, HEIGHT)).collect();
+                let strip = strip::scroll_area(ui, true, length, room).show(ui, |ui| {
+                    ui.horizontal(|ui| List::new(app, p, sizes, true).show(app, ui));
+                });
                 let (left, all) = (strip.state.clamped_offset().x, strip.content_size.x.max(1.0));
                 in_view = left / all..=(left + strip.inner_rect.width()) / all;
+                strip::new_note(app, ui, p, None);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let size = vec2(BUTTONS, HEIGHT);
                     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| buttons(app, ui));
@@ -141,27 +151,8 @@ fn at_the_top(app: &mut App, ui: &mut Ui, p: &Palette) {
     }
 }
 
-/// How wide each tab is at the top: as wide as its title, within limits.
-fn widths(app: &App, ui: &Ui, room: f32) -> Vec<Vec2> {
-    let natural: Vec<f32> = app
-        .tabs
-        .iter()
-        .map(|tab| {
-            let title = one_line(ui, &tab.title(), title_font(), Color32::PLACEHOLDER, WIDEST_TAB);
-            let beside = if tab.pinned { PIN } else { CLOSE };
-            (title.size().x + 2.0 * PAD + beside).ceil().min(WIDEST_TAB)
-        })
-        .collect();
-    let all: f32 = natural.iter().map(|w| w + GAP).sum();
-    let widest = if all > room { CROWDED } else { WIDEST_TAB };
-    natural.into_iter().map(|w| vec2(w.min(widest), HEIGHT)).collect()
-}
-
 fn buttons(app: &mut App, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 2.0;
-    if icon_button(ui, icon::NEW, "New note (Ctrl+N)", true).clicked() {
-        app.later(|app, _| app.new_note());
-    }
     if icon_button(ui, icon::OPEN, "Open file (Ctrl+O)", true).clicked() {
         app.later(|app, _| app.ask_open());
     }
@@ -258,9 +249,9 @@ impl<'a> List<'a> {
     fn divider(&self, ui: &mut Ui) {
         let length = self.sizes[0];
         let size = if self.across {
-            vec2(7.0, length.y)
+            vec2(strip::DIVIDER, length.y)
         } else {
-            vec2(length.x, 7.0)
+            vec2(length.x, strip::DIVIDER)
         };
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let stroke = Stroke::new(1.0, self.p.border);
@@ -298,9 +289,16 @@ impl<'a> List<'a> {
         } else {
             ui.painter().hline(rects[0].x_range(), edge, stroke);
         }
-        // Near an end, the list scrolls on.
-        let by =
-            6.0 * (f32::from(along(pos) < along(view.min) + 20.0) - f32::from(along(pos) > along(view.max) - 20.0));
+        // Near an end, the list scrolls on, as far as there are more tabs.
+        let before = along(view.min) - along(rects[0].min);
+        let after = along(rects[rects.len() - 1].max) - along(view.max);
+        let by = if along(pos) < along(view.min) + 20.0 {
+            before.clamp(0.0, 6.0)
+        } else if along(pos) > along(view.max) - 20.0 {
+            -after.clamp(0.0, 6.0)
+        } else {
+            0.0
+        };
         if by != 0.0 {
             let by = if self.across { vec2(by, 0.0) } else { vec2(0.0, by) };
             ui.scroll_with_delta_animation(by, egui::style::ScrollAnimation::none());
