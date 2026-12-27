@@ -11,6 +11,7 @@ mod fsutil;
 pub mod instance;
 pub mod notepad;
 pub mod present;
+pub mod print;
 mod search;
 pub mod settings;
 pub mod store;

@@ -4,6 +4,7 @@
 
 pub mod data;
 pub mod marks;
+pub mod printer;
 pub mod process;
 
 use eframe::CreationContext;

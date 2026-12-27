@@ -11,6 +11,10 @@ use crate::present::{Action, Look, Part, Run, Shown, Source, SourceMap, Target};
 use eframe::egui::{Align2, CornerRadius, FontId, Painter, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use std::ops::Range;
 
+/// How small the type of a wide table gets on paper. In one that is still too wide, long words
+/// wrap. One with so many columns that not even a letter fits in each shows its signs.
+const SMALLEST: f32 = 0.55;
+
 type Paint = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
 
 pub struct Shower<'a> {
@@ -177,6 +181,7 @@ impl Shower<'_> {
                 (above * self.body()).round()
             },
             below: (self.body() * if tight { 0.4 } else { 0.0 }).round(),
+            keep: true,
             ..self.with(text, left)
         }
     }
@@ -278,20 +283,35 @@ impl Shower<'_> {
         if chars.len() > crate::present::markdown::LONGEST_ROW || !source.starts_line {
             return self.quiet(line, left);
         }
-        let table = self.tables.at(self.lines, source.doc, source.line, self.look, width);
+        let mut look = self.look;
+        let mut table = self.tables.at(self.lines, source.doc, source.line, look, width, false);
+        let small;
+        if look.fits && table.width > width {
+            // Smaller type, a little more so than the width asks for, because of rounding.
+            let factor = (width / table.width * 0.97).max(SMALLEST);
+            small = Look {
+                size: look.size * factor,
+                ..look.clone()
+            };
+            if table.columns.len() as f32 * small.size > width * 0.65 {
+                return self.quiet(line, left);
+            }
+            look = &small;
+            table = self.tables.at(self.lines, source.doc, source.line, look, width, true);
+        }
         let is_head = line.kind == Kind::TableHead;
-        let mut base = Base::text(self.look);
+        let mut base = Base::text(look);
         base.bold = is_head;
         let mut shown = Shown {
-            above: (self.body() * 0.35).round(),
-            below: (self.body() * 0.35).round(),
+            above: (body(look.size) * 0.35).round(),
+            below: (body(look.size) * 0.35).round(),
             ..Shown::default()
         };
         let cells = signs::cells(&chars, line.text.clone());
         for (cell, column) in cells.into_iter().zip(&table.columns) {
             let para = Para::new(self.lines, &chars, cell, source.start);
-            let mut text = style::text(&para, 0..para.text.len(), base, self.look, column.width, source.start);
-            let spare = column.width - style::widths_of(&text, self.look).0;
+            let mut text = style::text(&para, 0..para.text.len(), base, look, column.width, source.start);
+            let spare = column.width - style::widths_of(&text, look).0;
             shown.columns.push(left + column.left);
             shown.fills.append(&mut text.fills);
             shown.targets.append(&mut text.targets);

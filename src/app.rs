@@ -9,6 +9,7 @@ pub mod import;
 pub mod look;
 pub mod markdown;
 pub mod outside;
+pub mod print;
 pub mod recent;
 mod saved;
 pub mod session;
@@ -61,6 +62,7 @@ pub struct App {
     inbox: Option<Inbox>,
     pub(crate) questions: VecDeque<Question>,
     pub(crate) structure: structure::Work,
+    printing: print::Printing,
     pub(crate) front: Option<Front>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) window: WindowPlace,
@@ -134,6 +136,7 @@ impl App {
             inbox: None,
             questions: VecDeque::new(),
             structure: structure::Work::default(),
+            printing: print::Printing::new(cc),
             front: None,
             menu: None,
             window: WindowPlace::default(),

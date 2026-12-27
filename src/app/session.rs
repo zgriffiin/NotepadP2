@@ -376,6 +376,11 @@ impl Drop for App {
             self.write_session();
             self.session.not_saved = self.finish_saves();
             self.write_session();
+            // A save that hangs must end with the process. Later, it could replace what another
+            // window has saved since.
+            if !self.files.saving.is_empty() {
+                crate::print::stop();
+            }
         }
     }
 }

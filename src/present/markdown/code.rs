@@ -23,6 +23,8 @@ pub struct Last {
     version: u64,
     line: usize,
     language: Option<Language>,
+    /// What the lines before it leave open.
+    before: State,
     state: State,
 }
 
@@ -30,15 +32,17 @@ pub struct Last {
 fn colored(lines: &Lines, last: &mut Option<Last>, source: &Source<'_>, text: &str, look: &Look) -> LayoutJob {
     let base = Base::code(look);
     let version = source.doc.version();
-    let goes_on = last.filter(|last| last.version == version && last.line + 1 == source.line && source.line > 0);
-    let (language, before) = match goes_on {
-        Some(last) => (last.language, last.state),
-        None => before(lines, source),
+    let (language, before) = match last.filter(|last| last.version == version) {
+        Some(last) if last.line + 1 == source.line => (last.language, last.state),
+        // The next part of a very long line.
+        Some(last) if last.line == source.line => (last.language, last.before),
+        _ => before(lines, source),
     };
     let mut now = Last {
         version,
         line: source.line,
         language,
+        before,
         state: before,
     };
     let mut job = base.plain(look, if language.is_some() { "" } else { text });

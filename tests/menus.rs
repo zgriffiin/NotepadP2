@@ -58,7 +58,7 @@ fn the_menu_of_the_text_edits_it() {
     let word = |app: &TestApp| app.rect("Text").min + vec2(100.0, 16.0);
     let at = word(&app);
     app.right_click_at(at);
-    assert_eq!(app.menu(), ["Paste", "Select all"], "nothing is selected");
+    assert_eq!(app.menu(), ["Paste", "Select all", "Print…"], "nothing is selected");
     app.click("Select all");
     app.right_click_at(app.rect("Text").min + vec2(60.0, 16.0));
     let entries = app.menu();
@@ -190,7 +190,7 @@ fn a_menu_makes_way_for_the_text() {
     assert_eq!(app.text(), "x");
 
     // The Tab key closes it, from the first entry and from the last.
-    for (key, entry) in [(Key::ArrowDown, "Paste"), (Key::ArrowUp, "Select all")] {
+    for (key, entry) in [(Key::ArrowDown, "Paste"), (Key::ArrowUp, "Print…")] {
         app.press_with(Modifiers::SHIFT, Key::F10);
         while app.focused().as_deref() != Some(entry) {
             app.press(key);
