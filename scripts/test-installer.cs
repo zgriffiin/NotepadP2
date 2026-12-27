@@ -39,6 +39,11 @@ public static class Win
         mouse_event(4 /* and up */, 0, 0, 0, IntPtr.Zero);
     }
 
+    [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr process);
+    public static void Suspend(IntPtr process) { NtSuspendProcess(process); }
+    public static void Resume(IntPtr process) { NtResumeProcess(process); }
+
     /// The visible windows whose title starts with `title`.
     public static IntPtr[] Find(string title)
     {

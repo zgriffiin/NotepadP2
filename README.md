@@ -10,7 +10,7 @@ The setup wizard, `NotepadP2-setup-<version>.exe`, installs NotepadP2 for you on
 
 To update, run the newer setup. It closes NotepadP2 and opens it again with all tabs and text. To change between "for you only" and "for all users", uninstall first.
 
-Uninstalling keeps your notes and settings, in `%APPDATA%\NotepadP2`. They come back when you install NotepadP2 again.
+Uninstalling keeps your settings, and the notes and changes that you have not saved to a file, in `%APPDATA%\NotepadP2`. They are restored when you install NotepadP2 again.
 
 ## Building the setup wizard
 

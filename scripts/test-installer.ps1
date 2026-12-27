@@ -220,8 +220,22 @@ Check 'there is no desktop shortcut, because nobody asked for one' (-not (Test-P
 Check 'no default changed' (-not (Compare-Object $defaults @(Get-Defaults)))
 Open-EveryType 'user' "$($copies.HKCU)\notepadp2.exe"
 
+# A NotepadP2 that does not answer: setup changes nothing and says so.
+$app = Get-App
+[Win]::Suspend($app.Handle)
+$run = Start-Program 'user-4-stuck' $Setup '/SILENT /SUPPRESSMSGBOXES'
+Wait-For 'setup gives up on a NotepadP2 that does not answer' { $run.HasExited } 60
+Check "it reports that (code $($run.ExitCode)), and the installed version stays" ($run.ExitCode -ne 0 -and (Get-Uninstall 'HKCU').DisplayVersion -eq '0.0.1')
+[Win]::Resume($app.Handle)
+Wait-For 'NotepadP2 closes once it answers again' { -not (Get-App) }
+Start-Process "$($copies.HKCU)\notepadp2.exe"
+Test-Running 'after starting it again' "$($copies.HKCU)\notepadp2.exe"
+
 Send-Text '^n'
 Send-Text 'Typed before the update'
+Wait-For 'typing works again' { Test-Title 'Typed before the update' }
+Send-Text '^o'
+Wait-For 'the window for choosing a file is open' { [Win]::Find('Open') }
 Invoke-Setup 'user-4-update' $Setup '/SILENT'
 Test-Running 'after the update' "$($copies.HKCU)\notepadp2.exe"
 Wait-For 'the text typed before the update is in view again' { Test-Title 'Typed before the update' }
@@ -259,6 +273,7 @@ Send-Text '^n'
 Send-Text 'Typed before the wizard'
 Invoke-Wizard 'all-2-update' $Setup '' @('Next', 'Install', 'Finish')
 Test-Running 'after the wizard' "$($copies.HKLM)\notepadp2.exe"
+Check 'an update does not open Windows Settings by itself' (-not (Get-Process SystemSettings -ErrorAction SilentlyContinue))
 Wait-For 'the text typed before the wizard is in view again' { Test-Title 'Typed before the wizard' }
 Check "the list of installed apps has the new version, $((Get-Uninstall 'HKLM').DisplayVersion)" ((Get-Uninstall 'HKLM').DisplayVersion -eq $version)
 
