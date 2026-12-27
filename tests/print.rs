@@ -4,8 +4,9 @@
 mod common;
 
 use common::printer::{Answer, Wrong, all_rows, answer, check, letter, print, rows, text};
-use common::{TestApp, file, folder, note, open, start, start_with};
+use common::{TestApp, file, folder, note, open, start, start_in, start_with};
 use egui::{Key, Modifiers, Rect, pos2};
+use egui_kittest::kittest::{NodeT, Queryable};
 use notepadp2::print::{Choice, GdiPrinter, Ink, Paper, Which};
 use std::sync::mpsc::channel;
 
@@ -14,7 +15,7 @@ fn is_told(app: &TestApp, text: &str) -> bool {
 }
 
 #[test]
-fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
+fn a_file_prints_as_text_dark_on_white_with_page_numbers() {
     let lines: Vec<String> = (1..=200)
         .map(|i| format!("UPDATE fees SET amount = {i}; -- \tline {i}"))
         .collect();
@@ -32,7 +33,7 @@ fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
     assert_eq!(pages.len(), 4, "about 57 rows on a page, and no empty page at the end");
     for (index, page) in pages.iter().enumerate() {
         let foot = all_rows(page).split_off(rows(page).len());
-        assert_eq!(foot, ["fees.sql".to_owned(), format!("Page {}", index + 1)]);
+        assert_eq!(foot, [format!("Page {}", index + 1)]);
     }
     let fonts = pages.iter().flat_map(|p| &p.inks).filter_map(|ink| match ink {
         Ink::Text(text) => Some(text.font.family.clone()),
@@ -42,6 +43,65 @@ fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
     assert_eq!(fixed, 200, "each line is one text in the fixed-width font");
     assert_eq!(std::fs::read_to_string(path).unwrap(), content);
     assert!(!app.app().tab().doc.is_modified());
+}
+
+#[test]
+fn the_foot_of_the_page_is_as_chosen_in_the_settings() {
+    let lines: Vec<String> = (1..=70).map(|i| format!("Line {i}")).collect();
+    let path = file("fees.txt", lines.join("\n"));
+    let data = folder();
+    // Settings from before the footer could be chosen.
+    std::fs::write(data.join("settings.json"), r#"{"wrap": false}"#).unwrap();
+    let mut ends = Vec::new();
+    let mut choice = "Print footer: Page only";
+    for (next, foot) in [
+        ("Print footer: File name and page", &["Page "][..]),
+        ("Print footer: None", &["fees.txt", "Page "]),
+        ("Print footer: Page only", &[]),
+        ("", &["Page "]),
+    ] {
+        let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+        assert!(!app.app().settings.wrap, "the other settings stay");
+        for words in ["footer", "page number"] {
+            app.press(Key::Escape);
+            app.press(Key::F1);
+            app.type_text(words);
+            app.press(Key::Enter);
+            assert!(app.sees(choice), "{words}");
+        }
+        let chosen = app.harness.get_by_label(choice).accesskit_node().toggled();
+        assert_eq!(chosen, Some(egui::accesskit::Toggled::True), "{choice}");
+        app.press(Key::Escape);
+        let pages = print(&mut app, Answer::default());
+        check(&pages, letter());
+        let mut printed = Vec::new();
+        for page in &pages {
+            let mut rows = all_rows(page);
+            let number = format!("Page {}", page.number);
+            for expected in foot.iter().rev() {
+                let expected = if *expected == "Page " { &number } else { *expected };
+                assert_eq!(rows.pop().as_deref(), Some(expected), "{choice}");
+            }
+            printed.extend(rows);
+        }
+        assert_eq!(printed, lines, "{choice}");
+        let last = pages[0].inks.iter().filter_map(|ink| match ink {
+            Ink::Text(text) if text.text.starts_with("Line") => Some(text.at.y),
+            _ => None,
+        });
+        ends.push(last.fold(0.0, f32::max));
+        if !next.is_empty() {
+            app.ctrl(Key::Comma);
+            app.click(next);
+            choice = next;
+        }
+    }
+    assert!(
+        ends[2] > ends[0] + 10.0,
+        "without a foot, its room is for the text: {ends:?}"
+    );
+    assert!(ends[2] < letter().sheet.bottom() - 50.0, "the margin stays: {ends:?}");
+    assert!(ends[1] == ends[0] && ends[3] == ends[0], "{ends:?}");
 }
 
 #[test]

@@ -4,7 +4,7 @@ mod common;
 
 use common::printer::{Answer, all_rows, check, letter, print, rows, text};
 use common::{file, start_with};
-use egui::{Rect, pos2};
+use egui::{Key, Rect, pos2};
 use notepadp2::print::{Ink, Page, Paper};
 
 #[test]
@@ -65,6 +65,9 @@ fn nothing_is_lost_at_the_edges_of_the_paper() {
     }
     let name = format!("{}.txt", "long name ".repeat(18));
     let mut app = start_with(vec![file(&name, "text")]);
+    app.ctrl(Key::Comma);
+    app.click("Print footer: File name and page");
+    app.press(Key::Escape);
     let foot = all_rows(&print(&mut app, Answer::default())[0]).join(" ");
     assert!(foot.contains('…'), "{foot}");
 }

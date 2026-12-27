@@ -18,9 +18,10 @@ pub use page::{Ink, Page, Text};
 pub use win::ask;
 
 use crate::present::Kind;
+use crate::settings::PrintFooter;
 use eframe::egui::Rect;
 use ropey::Rope;
-use sheets::Sheets;
+use sheets::{Foot, Sheets};
 use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -93,8 +94,9 @@ pub trait Printer: Send {
 
 /// What to print.
 pub struct Job {
-    /// It stands on each page.
+    /// The name of the file or note, for the foot of each page.
     pub name: String,
+    pub footer: PrintFooter,
     pub text: Rope,
     /// `Kind::Markdown` prints formatted.
     pub kind: Kind,
@@ -148,6 +150,7 @@ pub fn finish() {
 pub fn print(job: Job) -> Result<usize, String> {
     let Job {
         name,
+        footer,
         text,
         kind,
         selection,
@@ -165,7 +168,9 @@ pub fn print(job: Job) -> Result<usize, String> {
     let (sets, repeats) = if collate { (copies, 1) } else { (1, copies) };
     let sides = if two_sided && copies > 1 { 2 } else { 1 };
     let selection = selection.filter(|_| which == Which::Selection);
-    let mut sheets = Sheets::new(name, &text, kind, selection, printer.paper());
+    let name = (footer == PrintFooter::NameAndPage).then_some(name);
+    let foot = (footer != PrintFooter::Nothing).then_some(Foot { name });
+    let mut sheets = Sheets::new(foot, &text, kind, selection, printer.paper());
     let mut sent = 0;
     for _ in 0..sets {
         sheets.start();
