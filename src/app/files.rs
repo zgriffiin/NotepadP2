@@ -49,6 +49,8 @@ pub(super) enum Done {
         loaded: Box<Loaded>,
         edits: Vec<Edit>,
     },
+    /// A print job, by the name of its text, and how many pages it has.
+    Printed(String, Result<usize, String>),
     /// The file of a link, to open here, or why it does not open.
     Found(Result<Option<PathBuf>, String>),
 }
@@ -329,6 +331,7 @@ impl App {
                 loaded,
                 edits,
             } => self.replace_version(tab, state, *loaded, edits),
+            Done::Printed(name, result) => self.printed(&name, result),
             Done::Found(found) => self.link_found(found),
         }
     }

@@ -72,7 +72,20 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - Tabs can be pinned (they stay first and do not close by accident) and dragged to another place.
 - "Go to line" (Ctrl+G).
 
+### Printing
+
+- "Print…" (Ctrl+P, and on right-click) opens the Windows print dialog: printer, pages, copies, and only the selected text when there is a selection. The print dialog of Windows 11 cannot offer a selection, so with selected text the classic Windows dialog opens.
+- Markdown in the formatted view prints formatted, without its signs. A heading stays with the text below it, and a table that is too wide for the page prints in smaller type. Everything else, Markdown source included, prints as plain text in a fixed-width font.
+- Lines wrap at the page and nothing is cut off. Collapsed sections print in full.
+- Print is always dark on white, in one text size, whatever the theme and the zoom are. Each page has the name of the file or note and the page number at its foot.
+- The window stays usable while a long text prints. A job that was started also prints to its end when the window is closed meanwhile. When printing fails, the app says why.
+
+### Installer
+
+- A setup wizard installs NotepadP2 for one person, without admin rights, or for all users of the PC, and adds it to the Start menu and to "Open with" for the file types it is made for. It does not change which app opens them by default: its last page offers to open Windows Settings for that.
+- A newer setup updates the app: it closes NotepadP2 and opens it again with all tabs and text.
+- Uninstalling keeps the settings and all text that is not saved to a file. They are there again after the next install.
+
 ### Later in version 1
 
-- Printing with the Windows print dialog.
-- An installer and an optional update check, as in Folio.
+- An optional update check, as in Folio. It waits for a decision by the owner.

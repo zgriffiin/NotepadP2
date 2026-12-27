@@ -7,6 +7,7 @@ mod input;
 mod laid;
 mod looks;
 mod motion;
+mod on_paper;
 mod paint;
 mod rows;
 mod scroll;
@@ -19,6 +20,7 @@ use crate::theme::{self, Palette};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2};
 use index::{At, Estimate, Index};
 use laid::Laid;
+pub use on_paper::OnPaper;
 use ropey::Rope;
 pub use sections::Section;
 use sections::Sections;
@@ -143,6 +145,25 @@ impl Prepared {
         };
         Self(Index::new(text, estimate))
     }
+}
+
+/// Lays out the piece at `at`.
+fn lay_out(ui: &Ui, doc: &Document, index: &Index, at: At, presenter: &mut dyn Presenter, look: &Look) -> Laid {
+    let piece = index.piece(at);
+    let end = at.start + piece.chars - usize::from(piece.ends_line);
+    let mut text = doc.slice(at.start..end);
+    // In a text with several kinds of line ends, "\r" is a part of some of them.
+    if piece.ends_line && text.ends_with('\r') {
+        text.pop();
+    }
+    let source = Source {
+        doc,
+        text: &text,
+        start: at.start,
+        line: at.line,
+        starts_line: index.starts_line(at),
+    };
+    Laid::new(ui, presenter, &source, look)
 }
 
 impl View {
@@ -319,6 +340,7 @@ impl View {
             } else {
                 f32::INFINITY
             },
+            fits: false,
             ctx: ui.ctx().clone(),
         };
         (area, look)
@@ -387,24 +409,11 @@ impl View {
 
     /// How the piece at `at` looks; it is laid out when it is not yet.
     fn laid(&mut self, cx: Cx<'_>, at: At) -> Arc<Laid> {
-        let piece = self.index.piece(at);
-        if let Some(laid) = &piece.laid {
+        if let Some(laid) = &self.index.piece(at).laid {
             return laid.clone();
         }
-        let end = at.start + piece.chars - usize::from(piece.ends_line);
-        let mut text = cx.doc.slice(at.start..end);
-        // In a text with several kinds of line ends, "\r" is a part of some of them.
-        if piece.ends_line && text.ends_with('\r') {
-            text.pop();
-        }
-        let source = Source {
-            doc: cx.doc,
-            text: &text,
-            start: at.start,
-            line: at.line,
-            starts_line: self.index.starts_line(at),
-        };
-        let laid = Arc::new(Laid::new(cx.ui, self.presenter.as_mut(), &source, cx.look));
+        let presenter = self.presenter.as_mut();
+        let laid = Arc::new(lay_out(cx.ui, cx.doc, &self.index, at, presenter, cx.look));
         self.index.set_laid(at, laid.clone());
         self.widest = self.widest.max(laid.width);
         self.laid_now += 1;

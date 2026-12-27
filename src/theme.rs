@@ -74,7 +74,8 @@ pub struct Code {
     pub warning: Color32,
 }
 
-const LIGHT: Palette = Palette {
+/// Also the colors on paper.
+pub const LIGHT: Palette = Palette {
     accent: Color32::from_rgb(37, 99, 235),
     accent_hover: Color32::from_rgb(29, 78, 216),
     accent_soft: Color32::from_rgb(228, 236, 253),

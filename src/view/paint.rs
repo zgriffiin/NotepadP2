@@ -199,7 +199,7 @@ fn selection_color(p: &Palette, focused: bool) -> Color32 {
     p.accent.gamma_multiply(if focused { 0.15 } else { 0.1 })
 }
 
-fn fills(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2) {
+pub(super) fn fills(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2) {
     for Fill { range, color, is_line } in &placed.laid.fills {
         for rect in placed.laid.rects(range) {
             let rect = rect.translate(origin.to_vec2());

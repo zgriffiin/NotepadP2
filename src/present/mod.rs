@@ -28,6 +28,8 @@ pub struct Look {
     pub size: f32,
     /// The width to wrap at; infinite when lines do not wrap.
     pub width: f32,
+    /// True on paper, where nothing may be wider than `width`.
+    pub fits: bool,
     /// To measure text with.
     pub ctx: Context,
 }
@@ -89,6 +91,8 @@ pub struct Shown {
     pub columns: Vec<f32>,
     /// The caret goes over the piece, because there is nothing to edit in it.
     pub skip: bool,
+    /// On paper, it stays on one page with what follows it, as a heading does.
+    pub keep: bool,
 }
 
 /// A color behind the characters `range`, relative to the start of the piece.

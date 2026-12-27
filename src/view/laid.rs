@@ -16,6 +16,8 @@ pub struct Laid {
     pub fills: Vec<Fill>,
     /// The caret goes over the piece.
     pub skip: bool,
+    /// It stays on one page with what follows it.
+    pub keep: bool,
     targets: Vec<Target>,
     /// Where the room of each part starts, when it is wider than its text.
     columns: Vec<f32>,
@@ -61,6 +63,7 @@ impl Laid {
             backdrop: shown.backdrop,
             fills: shown.fills,
             skip: shown.skip,
+            keep: shown.keep,
             targets: shown.targets,
             columns: shown.columns,
             says: shown.says,
@@ -80,6 +83,26 @@ impl Laid {
             let at = origin + vec2(part.left, self.above);
             painter.galley(at, part.galley.clone(), Color32::PLACEHOLDER);
         }
+    }
+
+    /// True for several texts side by side.
+    pub fn is_table_row(&self) -> bool {
+        self.parts.len() > 1
+    }
+
+    /// The lowest place, at or above `y`, that is not in the middle of a row of text.
+    pub fn between_rows(&self, y: f32) -> f32 {
+        let rows = self.parts.iter().flat_map(|part| &part.galley.rows);
+        let mut rows: Vec<Rect> = rows.map(|row| row.rect().translate(vec2(0.0, self.above))).collect();
+        rows.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
+        let above = |y: f32, row: &Rect| {
+            if row.top() < y && y < row.bottom() {
+                row.top()
+            } else {
+                y
+            }
+        };
+        rows.iter().fold(y, above)
     }
 
     /// The caret for the source position `at`, relative to the piece.
