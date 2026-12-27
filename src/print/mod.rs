@@ -162,25 +162,31 @@ pub fn print(job: Job) -> Result<usize, String> {
         mut printer,
     } = choice;
     let copies = copies.max(1);
-    let (sets, repeats) = if collate || two_sided { (copies, 1) } else { (1, copies) };
+    let (sets, repeats) = if collate { (copies, 1) } else { (1, copies) };
+    let sides = if two_sided && copies > 1 { 2 } else { 1 };
     let selection = selection.filter(|_| which == Which::Selection);
     let mut sheets = Sheets::new(name, &text, kind, selection, printer.paper());
     let mut sent = 0;
     for _ in 0..sets {
-        if two_sided && sent % 2 == 1 {
-            let (number, inks) = (0, Vec::new());
-            printer.page(&Page { number, inks })?;
-        }
         sheets.start();
         sent = 0;
+        // The pages of one sheet, which repeat together.
+        let mut sheet = Vec::new();
         while let Some(page) = sheets.next().filter(|page| page.number <= last(&which)) {
             if is_wanted(&which, page.number) {
-                for _ in 0..repeats {
-                    printer.page(&page)?;
-                    SENT.fetch_add(1, Ordering::SeqCst);
-                }
                 sent += 1;
+                sheet.push(page);
+                if sheet.len() == sides {
+                    send(printer.as_mut(), &sheet, repeats)?;
+                    sheet.clear();
+                }
             }
+        }
+        if !sheet.is_empty() {
+            // The back of the last sheet stays empty, so the next copy starts on a new one.
+            let (number, inks) = (0, Vec::new());
+            sheet.push(Page { number, inks });
+            send(printer.as_mut(), &sheet, repeats)?;
         }
         if sent == 0 {
             return Err(match sheets.printed() {
@@ -192,6 +198,16 @@ pub fn print(job: Job) -> Result<usize, String> {
     printer.finish()?;
     drop(running);
     Ok(sent)
+}
+
+fn send(printer: &mut dyn Printer, sheet: &[Page], repeats: usize) -> Result<(), String> {
+    for _ in 0..repeats {
+        for page in sheet {
+            printer.page(page)?;
+            SENT.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    Ok(())
 }
 
 fn is_wanted(which: &Which, number: usize) -> bool {

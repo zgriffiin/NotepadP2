@@ -234,7 +234,10 @@ fn the_chosen_pages_and_copies_print() {
     let one_side = cases.map(|(which, copies, collate, expected)| (which, copies, collate, false, expected));
     // On both sides of the paper, an empty page (0) lets the next copy start on a new sheet.
     let both_sides = [
-        (Which::Pages(vec![1..=1]), 2, false, true, vec![1, 0, 1]),
+        (Which::Pages(vec![1..=1]), 2, false, true, vec![1, 0, 1, 0]),
+        (Which::All, 2, false, true, vec![1, 2, 1, 2, 3, 4, 3, 4, 5, 6, 5, 6]),
+        (Which::Pages(vec![1..=3]), 2, true, true, vec![1, 2, 3, 0, 1, 2, 3, 0]),
+        (Which::Pages(vec![1..=3]), 2, false, true, vec![1, 2, 1, 2, 3, 0, 3, 0]),
         (Which::Pages(vec![2..=3]), 2, false, true, vec![2, 3, 2, 3]),
         (Which::Pages(vec![1..=3]), 1, true, true, vec![1, 2, 3]),
     ];

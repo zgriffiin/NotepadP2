@@ -57,7 +57,7 @@ impl OnPaper {
         while range.end > range.start && doc.text().char(range.end - 1).is_whitespace() {
             range.end -= 1;
         }
-        while range.end < end && !matches!(doc.text().char(range.end), '\n' | '\r') {
+        while range.end < end && doc.text().char(range.end) != '\n' {
             range.end += 1;
         }
         let next = Some((index.at_char(range.start), 0.0));
@@ -87,9 +87,9 @@ impl OnPaper {
             if !(is_first && is_space) {
                 let free = room.height() - y;
                 if !is_first && laid.keep {
-                    let height = part.bottom - top + self.below_heading(ui, at, room.height());
-                    // What does not fit on one page anyway, such as a long list of headings, goes on.
-                    if height > free && height <= room.height() {
+                    let height = part.bottom - top + self.below_heading(ui, at, room.height() * 0.5);
+                    // A long list of headings goes on, so that no page stays almost empty.
+                    if height > free && height <= room.height() * 0.5 {
                         return;
                     }
                 }

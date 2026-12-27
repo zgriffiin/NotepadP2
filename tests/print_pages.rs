@@ -50,9 +50,11 @@ fn nothing_is_lost_at_the_edges_of_the_paper() {
             "{name}: {}",
             pages.len()
         );
-        let printed: String = pages.iter().flat_map(rows).collect();
-        let without_spaces = |text: &str| text.replace(char::is_whitespace, "");
-        assert_eq!(without_spaces(&printed), without_spaces(expected), "{name}");
+        let printed: Vec<String> = pages.iter().flat_map(rows).collect();
+        // `rows` takes signs that stand apart as words of their own.
+        let gap = if name == "signs.txt" { "" } else { " " };
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(gap);
+        assert_eq!(words(&printed.join(" ")), words(expected), "{name}");
         // The box of a task without a text.
         let boxes = pages[0]
             .inks
