@@ -48,11 +48,8 @@ function Get-App { Get-Process notepadp2 -ErrorAction SilentlyContinue }
 function Test-Title([string]$start) { @(Get-App | Where-Object MainWindowTitle -Like "$start*NotepadP2").Count -eq 1 }
 function Test-Kept([string]$text) { [bool](Get-ChildItem "$data\session*\*.txt" -ErrorAction SilentlyContinue | Select-String -SimpleMatch $text) }
 function Send-Text([string]$keys) {
-    $app = Get-App | Select-Object -First 1
-    $shell = New-Object -ComObject WScript.Shell
-    $until = (Get-Date).AddSeconds(20)
-    do { $null = $shell.AppActivate($app.Id); Start-Sleep -Milliseconds 700 }
-    until ([Win]::GetForegroundWindow() -eq $app.MainWindowHandle -or (Get-Date) -gt $until)
+    [Win]::ClickTitleBar((Get-App | Select-Object -First 1).MainWindowHandle)
+    Start-Sleep -Milliseconds 700
     [System.Windows.Forms.SendKeys]::SendWait($keys)
 }
 function Test-Running([string]$when, [string]$exe) {

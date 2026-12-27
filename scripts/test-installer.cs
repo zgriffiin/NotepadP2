@@ -8,7 +8,6 @@ using System.Text;
 public static class Win
 {
     delegate bool Each(IntPtr window, IntPtr data);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
@@ -22,6 +21,22 @@ public static class Win
         IntPtr result;
         SendMessageTimeoutW(window, 0x000D /* WM_GETTEXT */, (IntPtr)text.Capacity, text, 2, 2000, out result);
         return text.ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+
+    /// Clicks the title bar with the mouse, so what is typed next goes to this window. Windows lets
+    /// no program bring another one's window to the front without the user.
+    public static void ClickTitleBar(IntPtr window)
+    {
+        Rect rect;
+        GetWindowRect(window, out rect);
+        SetCursorPos(rect.Left + 400, rect.Top + 15);
+        mouse_event(2 /* left button down */, 0, 0, 0, IntPtr.Zero);
+        mouse_event(4 /* and up */, 0, 0, 0, IntPtr.Zero);
     }
 
     /// The visible windows whose title starts with `title`.
