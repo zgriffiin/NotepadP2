@@ -149,11 +149,15 @@ pub fn print(app: &mut TestApp, how: Answer) -> Vec<Page> {
     std::mem::take(&mut tray.pages)
 }
 
-/// The rows of text on a page, without the line at its foot. Signs from the icon font are left out.
+/// The rows of text on a page, without the page number at its foot. Signs from the icon font are left out.
 pub fn rows(page: &Page) -> Vec<String> {
     let mut rows = all_rows(page);
-    assert_eq!(rows.pop(), Some(format!("Page {}", page.number)));
-    rows.pop();
+    let last = rows.pop().unwrap();
+    let text = last.strip_suffix(&format!("Page {}", page.number)).expect(&last);
+    // On a very low sheet, the number stands beside the last row of the text.
+    if !text.is_empty() {
+        rows.push(text.trim_end().to_owned());
+    }
     rows
 }
 
