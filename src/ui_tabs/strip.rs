@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{focus_ring_inside, one_line};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, ScrollArea, Sense, Ui, Vec2, WidgetInfo, emath::GuiRounding, pos2,
-    vec2,
+    self, Align2, Color32, CornerRadius, FontId, IdSalt, ScrollArea, Sense, Ui, Vec2, WidgetInfo, emath::GuiRounding,
+    pos2, vec2,
 };
 use egui::scroll_area::{ScrollBarVisibility, State};
 
@@ -58,8 +58,10 @@ pub fn widths(app: &App, ui: &Ui, room: f32) -> Vec<f32> {
 /// they do not fit.
 pub fn scroll_area(ui: &Ui, across: bool, length: f32, room: f32) -> ScrollArea {
     let hidden = (length - room).max(0.0);
-    let salt = "tabs";
-    let state = State::load(ui.ctx(), ui.make_persistent_id(salt));
+    // The id that the area makes of its name.
+    let name = "tabs";
+    let id = ui.make_persistent_id(IdSalt::new(name));
+    let state = State::load(ui.ctx(), id);
     let offset = state.map_or(Vec2::ZERO, |state| state.clamped_offset());
     // An area that grows at its end would show empty room there for one frame.
     if across {
@@ -91,7 +93,7 @@ pub fn scroll_area(ui: &Ui, across: bool, length: f32, room: f32) -> ScrollArea 
             area
         }
     }
-    .id_salt(salt)
+    .id_salt(name)
 }
 
 /// The button after the last tab: a row with its name, or at the top only the icon. It is

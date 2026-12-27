@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{SIZE, TestApp, file, folder, notes, start, start_in, start_with, start_with_many_tabs};
+use common::{TestApp, file, folder, notes, start, start_in, start_with, start_with_many_tabs};
 use egui::{Key, Modifiers, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 
@@ -159,96 +159,98 @@ fn gap(app: &TestApp, top: bool) -> f32 {
 
 #[test]
 fn the_new_note_button_follows_the_last_tab() {
-    for side in SIDES {
-        for count in [1, 2, 35] {
-            let mut app = if count == 35 {
-                start_with_many_tabs(None)
-            } else {
-                notes(&["one", "two"][..count])
-            };
-            go_to_side(&mut app, side);
-            let what = format!("{} with {count} tabs", side.0);
-            let (new, last) = (app.rect(NEW), *places(&app).last().unwrap());
-            if count < 35 {
-                assert!((gap(&app, side.1) - 4.0).abs() < 0.1, "{what}: {new:?} after {last:?}");
-            }
-            if !side.1 {
-                assert_eq!(new.x_range(), last.x_range(), "{what}: as wide as a tab");
-                assert!(new.top() > app.rect("Save (Ctrl+S)").bottom(), "{what}");
-            } else {
-                assert!(new.right() < app.rect("Open file (Ctrl+O)").left(), "{what}");
-            }
-            app.right_click(NEW);
-            assert!(!app.sees("Pin tab"), "{what}: it is not a tab");
-            app.click(NEW);
-            app.harness.run_steps(20);
-            assert_eq!(app.tabs().len(), count + 1, "{what}");
-            assert!((gap(&app, side.1) - 4.0).abs() < 0.1, "{what}: the new note is in view");
-            app.type_text("Agenda");
-            assert_eq!(app.text(), "Agenda", "{what}: the caret is in the text");
+    for (command, top) in SIDES {
+        for texts in [&["one"][..], &["one", "two"]] {
+            let mut app = notes(texts);
+            go_to_side(&mut app, (command, top));
+            new_note_goes_to_the_end(&mut app, top);
         }
+        let mut app = start_with_many_tabs(None);
+        go_to_side(&mut app, (command, top));
+        new_note_goes_to_the_end(&mut app, top);
     }
+}
+
+/// Clicks the button, which is right after the last tab before and after that.
+fn new_note_goes_to_the_end(app: &mut TestApp, top: bool) {
+    let count = app.tabs().len();
+    let what = format!("top: {top}, {count} tabs");
+    let new = app.rect(NEW);
+    if top {
+        assert!(new.right() < app.rect("Open file (Ctrl+O)").left(), "{what}");
+    } else {
+        assert_eq!(new.x_range(), places(app)[0].x_range(), "{what}: as wide as a tab");
+        assert!(new.top() > app.rect("Save (Ctrl+S)").bottom(), "{what}");
+    }
+    let is_after_the_last = |app: &TestApp| (gap(app, top) - 4.0).abs() < 0.1;
+    assert!(count > 30 || is_after_the_last(app), "{what}");
+    app.right_click(NEW);
+    assert!(!app.sees("Pin tab"), "{what}: it is not a tab");
+    app.click(NEW);
+    app.harness.run_steps(20);
+    assert_eq!(app.tabs().len(), count + 1, "{what}");
+    assert!(is_after_the_last(app), "{what}: the new note is in view");
+    app.type_text("Agenda");
+    assert_eq!(app.text(), "Agenda", "{what}: the caret is in the text");
 }
 
 /// Each frame counts, because what is right only one frame later flickers.
 #[test]
 fn the_new_note_button_does_not_jump_while_the_window_is_resized() {
-    for side in SIDES {
-        let top = side.1;
-        // With 20 tabs, the limit is between the smallest and the largest window.
-        let texts: Vec<String> = (0..20).map(|i| format!("Note {i:02} {}", "x".repeat(i))).collect();
-        let mut app = notes(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    // With 20 tabs, the size where they just fit is between the smallest and the largest window.
+    let texts: Vec<String> = (0..20).map(|i| format!("Note {i:02} {}", "x".repeat(i))).collect();
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    // How much the window grows each time, and the room after the button.
+    for (side, by, after) in [(SIDES[0], vec2(0.0, 5.0), 8.0), (SIDES[1], vec2(30.0, 0.0), 118.0)] {
+        let mut app = notes(&texts);
         go_to_side(&mut app, side);
-        app.harness.set_size(vec2(480.0, 320.0));
-        app.harness.run_steps(20);
-        let end = |app: &TestApp| {
-            let new = app.rect(NEW);
-            if top { new.right() } else { new.bottom() }
-        };
-        let window = |step: i32| {
-            if top {
-                vec2(480.0 + 23.0 * step as f32, 320.0)
-            } else {
-                vec2(480.0, 320.0 + 5.0 * step as f32)
-            }
-        };
+        app.harness.set_size(SMALL);
         app.press(Key::F6);
-        app.press(Key::End);
         app.harness.run_steps(20);
         assert!(
             places(&app)[0].min.to_vec2().min_elem() < 0.0,
-            "{side:?}: it scrolls at first"
+            "{side:?}: it is scrolled to the end"
         );
-        let mut before: Option<f32> = None;
-        let mut limits = 0;
-        // From the end of the list, it grows until all tabs fit, and shrinks again.
+        let mut before = end_of_button(&app, side.1);
+        let mut fitting = 0;
+        // It grows until all tabs fit, and shrinks again.
         for step in (0..=100).chain((0..=100).rev()) {
-            app.harness.set_size(window(step));
+            let size = SMALL + by * step as f32;
+            app.harness.set_size(size);
             app.harness.step();
-            let (tabs, new) = (places(&app), app.rect(NEW));
-            let room = window(step) - Vec2::splat(8.0) - vec2(if top { 110.0 } else { 0.0 }, 0.0);
-            let room = if top { room.x } else { room.y };
-            let what = format!("{side:?}, window {:?}", window(step));
-            assert!(end(&app) <= room + 0.1, "{what}: {new:?}");
-            let fits = end(&app) < room - 0.5;
-            if fits {
-                assert!((gap(&app, top) - 4.0).abs() < 0.1, "{what}: {}", gap(&app, top));
-            } else {
-                assert!(gap(&app, top) < 4.1, "{what}: no empty room after the last tab");
-            }
-            if !top {
-                assert_eq!(new.x_range(), tabs[0].x_range(), "{what}");
-            }
-            if let Some(before) = before {
-                let by = (end(&app) - before).abs();
-                assert!(by <= if top { 23.5 } else { 5.5 }, "{what}: it jumped by {by}");
-            }
-            before = Some(end(&app));
-            limits += i32::from(fits);
+            let (end, what) = (end_of_button(&app, side.1), format!("{side:?}, {size:?}"));
+            let room = if side.1 { size.x } else { size.y } - after;
+            fitting += i32::from(is_placed(&app, side.1, room, &what));
+            assert!((end - before).abs() <= by.max_elem() + 0.5, "{what}: it jumped");
+            before = end;
         }
-        assert!((20..180).contains(&limits), "{side:?}: {limits} of the sizes had room");
-        app.harness.set_size(SIZE);
+        assert!(
+            (20..180).contains(&fitting),
+            "{side:?}: {fitting} of the sizes had room"
+        );
     }
+}
+
+const SMALL: Vec2 = Vec2::new(480.0, 320.0);
+
+fn end_of_button(app: &TestApp, top: bool) -> f32 {
+    let new = app.rect(NEW);
+    if top { new.right() } else { new.bottom() }
+}
+
+/// Checks the place of the button when the tabs and the button have `room`. Returns true when
+/// all tabs fit.
+fn is_placed(app: &TestApp, top: bool, room: f32, what: &str) -> bool {
+    let (end, gap) = (end_of_button(app, top), gap(app, top));
+    assert!(end <= room + 0.1, "{what}: it ends at {end}, not before {room}");
+    assert!(gap < 4.1, "{what}: {gap} of empty room after the last tab");
+    let fits = end < room - 0.5;
+    assert!(!fits || gap > 3.9, "{what}: it covers the last tab by {gap}");
+    assert!(
+        top || app.rect(NEW).x_range() == places(app)[0].x_range(),
+        "{what}: as wide as a tab"
+    );
+    fits
 }
 
 #[test]
@@ -297,6 +299,25 @@ fn the_keyboard_reaches_the_new_note_button() {
             assert_eq!(app.focused().as_deref(), Some("Text"), "{side:?}, {key:?}");
             app.type_text("three");
             assert_eq!(app.text(), "three", "{side:?}, {key:?}");
+        }
+    }
+}
+
+#[test]
+fn tabs_that_all_fit_stay_in_place_while_one_is_dragged_to_an_end() {
+    for side in SIDES {
+        let mut app = notes(&["a", "b", "c"]);
+        go_to_side(&mut app, side);
+        let before = places(&app);
+        app.harness.hover_at(before[1].center());
+        app.harness.drag_at(before[1].center());
+        app.harness.step();
+        for end in [app.rect(NEW).center(), before[0].center()] {
+            app.harness.hover_at(end);
+            for _ in 0..5 {
+                app.harness.step();
+                assert_eq!(places(&app), before, "{side:?}");
+            }
         }
     }
 }
