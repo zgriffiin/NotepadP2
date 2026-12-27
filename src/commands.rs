@@ -75,6 +75,7 @@ pub fn groups() -> impl Iterator<Item = &'static [Command]> {
         crate::app::tabs::COMMANDS,
         crate::ui_go_to_line::COMMANDS,
         crate::app::arrange::COMMANDS,
+        crate::app::import::COMMANDS,
         crate::app::text::COMMANDS,
         crate::app::find::COMMANDS,
         crate::app::structure::COMMANDS,

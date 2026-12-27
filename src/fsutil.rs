@@ -5,7 +5,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The ends of more names beside the temporary file, for the steps of `replace`.
+/// How the names of temporary files start.
+pub const TEMP: &str = ".notepadp2-";
+/// How they end: the new file, and the names that `put` needs beside it.
+const TEMPORARY: &str = "tmp";
 const NEXT: &str = "next";
 const OLD: &str = "old";
 const ASIDE: &str = "aside";
@@ -15,13 +18,6 @@ const ASIDE: &str = "aside";
 pub fn same_path(a: &Path, b: &Path) -> bool {
     let text = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
     text(a) == text(b)
-}
-
-/// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
-/// target with it.
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (temp, _) = write_temp(path, bytes)?;
-    put(path, &temp, |_| true).map(|_| ())
 }
 
 /// Writes a new temporary file in the folder of `path` and flushes it to disk. Returns it with
@@ -42,43 +38,76 @@ pub fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Metadata)> 
     }
 }
 
-/// How long a save waits for another program that has the file open to write to it.
+/// How long a save waits for another program that has the file open.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 /// Replaces the file at `path` with the temporary file, which is gone afterwards. When what is
 /// there is not `expected`, it stays as it is, and the answer is false: another program wrote
 /// it at the last moment.
 pub fn put(path: &Path, temp: &Path, expected: impl Fn(&Metadata) -> bool) -> io::Result<bool> {
-    let done = put_when_free(path, temp, expected);
-    for left in [temp, &temp.with_extension(NEXT), &temp.with_extension(OLD)] {
-        let _ = std::fs::remove_file(left);
+    let end = Instant::now() + PATIENCE;
+    let mut new = None;
+    let done = loop {
+        match attempt(path, temp, &mut new, &expected) {
+            Err(error) if passes(&error) && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => break done,
+        }
+    };
+    if done.is_ok() || path.exists() {
+        for end in [TEMPORARY, NEXT, OLD, ASIDE] {
+            let _ = std::fs::remove_file(temp.with_extension(end));
+        }
+        return done;
     }
-    done
+    // One of the files beside it may be the only copy, so they stay.
+    done.map_err(|error| {
+        let message = format!(
+            "{error} Look for the file under the name {}",
+            temp.with_extension("*").display()
+        );
+        io::Error::new(error.kind(), message)
+    })
 }
 
-fn put_when_free(path: &Path, temp: &Path, expected: impl Fn(&Metadata) -> bool) -> io::Result<bool> {
+/// True when another program is using the file, or created it just now.
+fn passes(error: &io::Error) -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_SHARING_VIOLATION};
-    let end = Instant::now() + PATIENCE;
-    loop {
-        let error = match hold(path) {
-            Ok(held) if !expected(&held.metadata()?) => return Ok(false),
-            Ok(held) => return replace(path, temp, &held),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => match move_to_free_name(temp, path) {
-                Ok(()) => return Ok(true),
-                Err(error) => error,
-            },
-            Err(error) => error,
-        };
-        // Another program is writing the file, or created it just now.
-        let passes = matches!(
-            code(&error),
-            Some(ERROR_SHARING_VIOLATION | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)
-        );
-        if !passes || Instant::now() > end {
-            return Err(error);
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    matches!(
+        code(error),
+        Some(ERROR_SHARING_VIOLATION | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)
+    )
+}
+
+/// Tries once. `new` is the name of the new file once it is ready to be moved to `path`.
+fn attempt(
+    path: &Path,
+    temp: &Path,
+    new: &mut Option<PathBuf>,
+    expected: impl Fn(&Metadata) -> bool,
+) -> io::Result<bool> {
+    if new.is_none() {
+        *new = prepare(path, temp)?;
     }
+    let held = match hold(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let new = new.as_deref().unwrap_or(temp);
+            // A link whose target is gone is replaced itself.
+            let done = if path.is_symlink() {
+                std::fs::rename(new, path)
+            } else {
+                move_to_free_name(new, path)
+            };
+            return done.map(|()| true);
+        }
+        held => held?,
+    };
+    // No one writes to the file from here on, so this is the time to compare it.
+    if !expected(&held.metadata()?) {
+        return Ok(false);
+    }
+    replace(path, temp, new.as_deref(), expected)
 }
 
 /// Opens the file so that no other program can write to it until the handle is closed. It
@@ -92,8 +121,64 @@ fn hold(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn code(error: &io::Error) -> Option<u32> {
-    error.raw_os_error().and_then(|code| u32::try_from(code).ok())
+/// Gives the new file what `take_over` takes from the old one, and returns its name then. The
+/// old file stays in place, because this works on a second name of it. The answer is `None`
+/// when it cannot have a second name, as on some drives and in some cloud folders.
+fn prepare(path: &Path, temp: &Path) -> io::Result<Option<PathBuf>> {
+    let next = temp.with_extension(NEXT);
+    match std::fs::hard_link(path, &next) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(temp.to_owned())),
+        Err(error) if passes(&error) => return Err(error),
+        Err(_) => return Ok(None),
+    }
+    let taken = take_over(&next, temp).inspect_err(|_| {
+        // The next try starts again.
+        let _ = std::fs::remove_file(&next);
+        let _ = std::fs::remove_file(temp.with_extension(OLD));
+    });
+    Ok(Some(if taken? { next } else { temp.to_owned() }))
+}
+
+/// Replaces the held file at `path` without overwriting anything: the old file moves aside, and
+/// then the new one moves in. The answer is false when another program puts its own file at
+/// `path` just before or in between. That file stays.
+fn replace(path: &Path, temp: &Path, new: Option<&Path>, expected: impl Fn(&Metadata) -> bool) -> io::Result<bool> {
+    let (aside, old) = (temp.with_extension(ASIDE), temp.with_extension(OLD));
+    move_to_free_name(path, &aside)?;
+    // A program that saves by renaming can do so while the file is held.
+    if !std::fs::metadata(&aside).is_ok_and(|old| expected(&old)) {
+        return match move_to_free_name(&aside, path) {
+            Err(error) if !path.exists() => Err(error),
+            _ => Ok(false),
+        };
+    }
+    let (new, original) = match new {
+        Some(new) => (Ok(new), &aside),
+        None => match take_over(&aside, temp) {
+            Ok(true) => (Ok(aside.as_path()), &old),
+            Ok(false) => (Ok(temp), &aside),
+            Err(error) => (Err(error), if aside.exists() { &aside } else { &old }),
+        },
+    };
+    let Err(error) = new.and_then(|new| move_to_free_name(new, path)) else {
+        return Ok(true);
+    };
+    if move_to_free_name(original, path).is_err() && path.exists() {
+        return Ok(false);
+    }
+    Err(error)
+}
+
+/// Writes a file of the app: to a new temporary file, which then replaces it. A plain rename
+/// has no moment without a file at `path`, also when the app is ended in the middle. It drops
+/// the permissions and other data streams of the file before, which only matter for files of
+/// the user.
+pub fn replace_own(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (temp, _) = write_temp(path, bytes)?;
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
 }
 
 /// Creates a temporary file in the folder of `path`. Its name is short and does not depend on
@@ -104,7 +189,7 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, File)> {
     use std::os::windows::fs::OpenOptionsExt;
     let dir = path.parent().unwrap_or(Path::new(""));
     for n in 0..100 {
-        let temp = dir.join(format!(".notepadp2-{}-{n}.tmp", std::process::id()));
+        let temp = dir.join(format!("{TEMP}{}-{n}.{TEMPORARY}", std::process::id()));
         let taken = |end| std::fs::symlink_metadata(temp.with_extension(end)).is_ok();
         if [NEXT, OLD, ASIDE].into_iter().any(taken) {
             continue;
@@ -126,63 +211,28 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, File)> {
     ))
 }
 
-/// Moves `temp` over `target`, which is `held` so that no one writes to it meanwhile. One
-/// rename does it, so there is no moment without a file at `target`: a file that another
-/// program creates in such a moment would be lost.
-fn replace(target: &Path, temp: &Path, held: &File) -> io::Result<bool> {
-    if held.metadata()?.permissions().readonly() {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let next = temp.with_extension(NEXT);
-    // Some drives have no second names. They rarely have permissions of their own either.
-    let from = if std::fs::hard_link(target, &next).is_ok() && take_over(&next, temp)? {
-        &next
-    } else {
-        temp
-    };
-    if std::fs::rename(from, target).is_ok() {
-        return Ok(true);
-    }
-    replace_in_steps(target, from, &temp.with_extension(ASIDE))
-}
-
-/// Replaces a held file on a drive, such as a network drive, that cannot rename over an open
-/// file: the old file moves aside first. The answer is false when another program creates a
-/// file in the moment without one. That file stays.
-fn replace_in_steps(target: &Path, from: &Path, aside: &Path) -> io::Result<bool> {
-    move_to_free_name(target, aside)?;
-    let moved = move_to_free_name(from, target);
-    if moved.is_err() && move_to_free_name(aside, target).is_ok() {
-        return moved.map(|()| true);
-    }
-    if moved.is_err() && !target.exists() {
-        let message = format!("The original file is now {}", aside.display());
-        return Err(io::Error::other(message));
-    }
-    let _ = std::fs::remove_file(aside);
-    Ok(moved.is_ok())
-}
-
-/// Gives the new file the permissions and alternate data streams of the old one, such as
-/// Windows' "downloaded from the internet" mark, so other programs still treat it with care.
-/// `ReplaceFileW` does that, but it takes the old file away before it moves the new one in.
-/// So it works on `next`, a second name of the old file, where the new file is afterwards.
+/// Gives the new file at `temp` the permissions and alternate data streams of the file at
+/// `place`, such as Windows' "downloaded from the internet" mark, so other programs still treat
+/// it with care. Then the new file is at `place`, and the old one has the name `OLD`.
 /// Permissions or streams that cannot be carried over do not stop the save.
 ///
+/// `ReplaceFileW` has a moment without a file at `place`, and overwrites what another program
+/// creates there then. So `place` is never the name that other programs use.
+///
 /// The answer is false for a link, which cannot be replaced this way.
-fn take_over(next: &Path, temp: &Path) -> io::Result<bool> {
+fn take_over(place: &Path, temp: &Path) -> io::Result<bool> {
     use windows_sys::Win32::Foundation::ERROR_SYMLINK_NOT_SUPPORTED;
     use windows_sys::Win32::Storage::FileSystem::{
         REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
     };
 
     let old = temp.with_extension(OLD);
-    let (next_w, temp_w, old_w) = (verbatim(next)?, verbatim(temp)?, verbatim(&old)?);
+    let (place_w, temp_w, old_w) = (verbatim(place)?, verbatim(temp)?, verbatim(&old)?);
     // SAFETY: the three names are NUL-terminated UTF-16 strings that live until the call
     // returns, and the exclude and reserved arguments are null.
     let replaced = unsafe {
         ReplaceFileW(
-            next_w.as_ptr(),
+            place_w.as_ptr(),
             temp_w.as_ptr(),
             old_w.as_ptr(),
             REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
@@ -209,6 +259,10 @@ fn move_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn code(error: &io::Error) -> Option<u32> {
+    error.raw_os_error().and_then(|code| u32::try_from(code).ok())
 }
 
 /// `path` as an absolute, NUL-terminated `\\?\` path, so a Windows call accepts it beyond 260

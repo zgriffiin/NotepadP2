@@ -365,35 +365,45 @@ fn a_change_in_the_middle_of_a_file_that_also_grew_shows() {
 
 #[test]
 fn a_change_while_a_save_is_being_written_is_not_overwritten() {
-    let start = "A line of a large file\n".repeat(1_500_000);
-    for _ in 0..3 {
+    let start = "A line of a large file\n".repeat(50_000);
+    // Some programs write into the file, others put a new file in its place.
+    for (round, renames) in [false, true].into_iter().cycle().take(20).enumerate() {
         let path = file("large.txt", &start);
+        let theirs = file("theirs.txt", "theirs\n");
         let mut app = start_with(vec![path.clone()]);
         app.type_text("x");
         let writer = std::thread::spawn({
             let path = path.clone();
-            move || write_during_save(&path)
+            move || {
+                wait_for_new_version(&path);
+                // Windows may refuse for the moment in which the save replaces the file.
+                while if renames {
+                    std::fs::rename(&theirs, &path).is_err()
+                } else {
+                    std::fs::write(&path, "theirs\n").is_err()
+                } {}
+            }
         });
         save(&mut app);
         writer.join().unwrap();
         // Also when the save was faster, because the other program wrote last then.
-        assert!(std::fs::read(&path).unwrap() == b"theirs\n", "its text is lost");
+        let text = std::fs::read(&path).unwrap();
+        assert!(text == b"theirs\n", "its text is lost in round {round}");
         app.wait("the news", |app| app.sees(TWO_VERSIONS) || app.text() == "theirs\n");
     }
 }
 
-/// Changes the file once the new version of a save is there beside it.
-fn write_during_save(path: &Path) {
+/// Waits until the new version of a save is there beside the file, and is written.
+fn wait_for_new_version(path: &Path) {
     let end = Instant::now() + Duration::from_secs(3);
-    let is_temporary = |f: std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "tmp");
+    let is_temporary = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "tmp");
     while Instant::now() < end {
         let mut files = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
-        if files.any(is_temporary) {
-            break;
+        if let Some(new) = files.find(is_temporary) {
+            while std::fs::File::open(new.path()).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {}
+            return;
         }
     }
-    // Windows may refuse for the moment in which the save replaces the file.
-    while std::fs::write(path, "theirs\n").is_err() {}
 }
 
 #[test]

@@ -44,13 +44,15 @@ pub const COMMANDS: &[Command] = &[
         when: |app| !app.others().is_empty(),
         menu: Menu::Tab,
         run: |app, _| {
-            let before = app.closed.len();
+            // An empty note does not come back, and a file with unsaved changes asks first, so
+            // these do not count.
+            let count = |app: &App| app.tabs.iter().filter(|t| !t.is_blank()).count();
+            let before = count(app);
             // From the last, so they come back in their order.
             for id in app.others().into_iter().rev() {
                 app.close_tab(id);
             }
-            // An empty note does not come back, so it does not count.
-            match app.closed.len() - before {
+            match before - count(app) {
                 0 => {}
                 1 => app.tell("1 tab closed. To reopen it, press Ctrl+Shift+T.", false),
                 n => app.tell(

@@ -5,7 +5,8 @@ mod go;
 mod replace;
 mod status;
 
-use super::{App, Front};
+use super::closed::Closed;
+use super::{App, Front, Tab};
 use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::doc::{Made, Selection};
 use crate::search::{self, Found, Hit, Query};
@@ -36,8 +37,14 @@ pub enum Ask {
     ReplaceInTabs(usize, usize),
 }
 
-/// A text at one moment: the tab and the version of its document.
-type Moment = (u64, u64);
+/// A text at one moment: the tab and the version of its document, or `None` before it is read.
+type Moment = (u64, Option<u64>);
+
+impl Tab {
+    fn moment(&self) -> Moment {
+        (self.id, self.loading.is_none().then(|| self.doc.version()))
+    }
+}
 
 /// The matches in the tab in view.
 struct Here {
@@ -294,7 +301,10 @@ impl App {
     fn clear_marks(&mut self) {
         let marked = self.find.marked.take();
         // A closed tab can come back.
-        let mut tabs = self.tabs.iter_mut().chain(&mut self.closed);
+        let mut tabs = self
+            .tabs
+            .iter_mut()
+            .chain(self.closed.iter_mut().filter_map(Closed::tab_mut));
         if let Some(tab) = tabs.find(|t| Some(t.id) == marked) {
             tab.view.set_marks(Layer::Find, Vec::new());
             tab.view.set_marks(Layer::CurrentMatch, Vec::new());
@@ -303,7 +313,7 @@ impl App {
 
     /// The tab in view and the version of its text.
     fn moment(&self) -> Moment {
-        (self.tab().id, self.tab().doc.version())
+        self.tab().moment()
     }
 
     /// Takes in results, starts the search that is needed, and does what was asked. Called in
@@ -381,7 +391,7 @@ impl App {
 
     fn list_is_fresh(&self) -> bool {
         let list = &self.find.list;
-        let now = self.tabs.iter().map(|t| (t.id, t.doc.version()));
+        let now = self.tabs.iter().map(Tab::moment);
         list.query == self.find.query && now.eq(list.tabs.iter().map(|t| t.of))
     }
 
@@ -391,6 +401,8 @@ impl App {
         let centre = self.find.centre.take().unwrap_or(caret);
         self.find.start(ctx, move |stop| {
             let result = search::find(&text, &query, centre, stop);
+            // An empty text can have a match, but this one is not the text of the tab.
+            let result = result.map(|found| if of.1.is_some() { found } else { Found::default() });
             goes_on(stop).then_some(Done::Here(Here { of, query, result }))
         });
     }
@@ -407,7 +419,7 @@ impl App {
             .tabs
             .iter()
             .map(|tab| {
-                let of = (tab.id, tab.doc.version());
+                let of = tab.moment();
                 let known = old.iter().find(|t| t.of == of).cloned();
                 known.ok_or_else(|| (of, tab.doc.text().clone()))
             })
@@ -415,8 +427,9 @@ impl App {
         self.find.start(ctx, move |stop| {
             let tabs = tabs.into_iter().take_while(|_| goes_on(stop)).map(|tab| {
                 tab.unwrap_or_else(|(of, text)| {
+                    let found = of.1.map(|_| search::list(&text, &query, stop));
                     // A wrong pattern is told by the search in the tab in view.
-                    let (total, hits) = search::list(&text, &query, stop).unwrap_or_default();
+                    let (total, hits) = found.and_then(Result::ok).unwrap_or_default();
                     Arc::new(InTab { of, total, hits })
                 })
             });

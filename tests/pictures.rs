@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{TestApp, file, start_with, start_with_many_tabs};
+use common::{TestApp, file, folder, start_with, start_with_many_tabs};
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable;
 
@@ -189,6 +189,34 @@ fn structured_text() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "makes pictures to look at"]
+fn questions_and_messages() {
+    let notepad = folder();
+    let entries = "<File filename=\"new 1\" backupFilePath=\"C:\\backup\\new 1@2026\" />".repeat(33);
+    std::fs::write(notepad.join("session.xml"), format!("{entries}</NotepadPlus>")).unwrap();
+    let path = file("Council meeting follow-up.md", "# Council meeting\n");
+    let data = folder();
+    drop(common::start_in(Some(data.clone()), vec![path.clone()]));
+    std::fs::remove_file(&path).unwrap();
+    for theme in ["light", "dark"] {
+        let mut app = common::start_beside(folder(), notepad.clone());
+        app.command(&format!("Use the {theme} theme"));
+        app.picture(&format!("import-{theme}"));
+        app.harness.set_size(vec2(480.0, 320.0));
+        app.settle();
+        app.picture(&format!("import-narrow-{theme}"));
+    }
+    let path = file("Council meeting follow-up.md", "# Council meeting\n");
+    let mut app = start_with(vec![path]);
+    app.type_text("!");
+    app.ctrl(Key::W);
+    app.picture("save-question");
+    let mut app = common::start_in(Some(data), Vec::new());
+    app.settle();
+    app.picture("file-is-gone");
 }
 
 /// Everything the "Look" section of docs/product.md names, in both themes.

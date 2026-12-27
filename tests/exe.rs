@@ -120,3 +120,16 @@ fn another_program_that_writes_to_the_pipe_does_no_harm() {
     ends_without_a_window(&mut Process::start(&data, &[file("good.txt", "good")]));
     wait_until("the file", SOON, || open.windows() == ["good.txt – NotepadP2"]);
 }
+
+#[test]
+fn a_process_that_is_ended_comes_back_with_its_tabs() {
+    let data = Data::new("ended");
+    let mut old = Process::start(&data, &[file("kept.txt", "kept")]);
+    if !a_window_shows(std::slice::from_mut(&mut old)) {
+        return;
+    }
+    wait_until("the tab to be kept", SOON, || data.has_kept("kept.txt"));
+    drop(old);
+    let new = Process::start(&data, &[]);
+    wait_until("the tab", WINDOW_LIMIT, || new.windows() == ["kept.txt – NotepadP2"]);
+}

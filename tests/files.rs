@@ -200,6 +200,9 @@ fn recent_files_are_in_the_commands_box_also_after_a_restart() {
     app.press(Key::F1);
     app.type_text("recent");
     assert!(!app.sees(&entry(&a)), "it is open already");
+    app.press(Key::Escape);
+    app.ctrl(Key::W);
+    app.ctrl(Key::W);
     drop(app);
 
     std::fs::remove_file(&b).unwrap();
@@ -338,7 +341,9 @@ fn protect(path: &std::path::Path, on: bool) {
 fn a_file_that_another_program_locks_stays_a_recent_file() {
     use std::os::windows::fs::OpenOptionsExt;
     let (data, path) = (folder(), file("budget.sql", "select 1"));
-    drop(start_in(Some(data.clone()), vec![path.clone()]));
+    let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+    app.ctrl(Key::W);
+    drop(app);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(0)
@@ -384,10 +389,19 @@ fn files_opened_together_have_their_tabs_in_the_order_given() {
 #[test]
 fn a_save_keeps_the_permissions_and_the_mark_of_a_downloaded_file() {
     let path = file("plan.txt", "one");
+    keeps_permissions_and_mark(&path);
+    // A file cannot have more names than this, so the save cannot use another one.
+    let (path, names) = (file("plan.txt", "one"), folder());
+    let more = (0..2000).take_while(|n| std::fs::hard_link(&path, names.join(n.to_string())).is_ok());
+    assert_eq!(more.count(), 1023);
+    keeps_permissions_and_mark(&path);
+}
+
+fn keeps_permissions_and_mark(path: &std::path::Path) {
     let mark = format!("{}:Zone.Identifier", path.display());
     std::fs::write(&mark, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
     let icacls = |more: &[&str]| {
-        let run = std::process::Command::new("icacls").arg(&path).args(more).output();
+        let run = std::process::Command::new("icacls").arg(path).args(more).output();
         String::from_utf8_lossy(&run.unwrap().stdout).into_owned()
     };
     let before = icacls(&[]);
@@ -395,10 +409,10 @@ fn a_save_keeps_the_permissions_and_the_mark_of_a_downloaded_file() {
     icacls(&["/grant", "*S-1-1-0:(R)"]);
     let granted = icacls(&[]);
     assert_ne!(granted, before);
-    let mut app = start_with(vec![path.clone()]);
+    let mut app = start_with(vec![path.to_owned()]);
     app.type_text("my ");
     save(&mut app);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "my one");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "my one");
     assert!(std::fs::read_to_string(&mark).unwrap().contains("ZoneId=3"));
     assert_eq!(icacls(&[]), granted);
     let folder = std::fs::read_dir(path.parent().unwrap()).unwrap();
