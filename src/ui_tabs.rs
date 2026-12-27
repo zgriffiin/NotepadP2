@@ -47,22 +47,23 @@ pub fn tabs(app: &mut App, ui: &mut Ui, p: &Palette) {
 fn on_the_right(app: &mut App, ui: &mut Ui, p: &Palette) {
     let widest = (ui.available_width() / 2.0).clamp(NARROWEST_BAR, WIDEST_BAR);
     let width = app.settings.tabs_width.clamp(NARROWEST_BAR, widest);
+    // The scroll bar has its place in the margin, so the tabs stay as wide when it shows.
+    let bar = ui.spacing().scroll.allocated_width();
+    let margin = Margin {
+        right: (8.0 - bar) as i8,
+        ..Margin::same(8)
+    };
     let panel = egui::Panel::right("tabs-right")
         .resizable(false)
         .show_separator_line(false)
         .exact_size(width)
-        .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(8)))
+        .frame(Frame::new().fill(p.bg).inner_margin(margin))
         .show(ui, |ui| {
             ui.horizontal(|ui| buttons(app, ui));
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.y = BEFORE_NEW;
             let room = ui.available_height() - BEFORE_NEW - ROW;
             let length = strip::length(app, ROW * app.tabs.len() as f32);
-            let bar = if length > room {
-                ui.spacing().scroll.allocated_width()
-            } else {
-                0.0
-            };
             let size = vec2(ui.available_width() - bar, ROW);
             strip::scroll_area(ui, false, length, room).show(ui, |ui| {
                 let list = List::new(app, p, vec![size; app.tabs.len()], false);

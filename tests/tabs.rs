@@ -186,6 +186,8 @@ fn new_note_goes_to_the_end(app: &mut TestApp, top: bool) {
     assert!(count > 30 || is_after_the_last(app), "{what}");
     app.right_click(NEW);
     assert!(!app.sees("Pin tab"), "{what}: it is not a tab");
+    // Longer than between the clicks of a double-click.
+    app.harness.run_steps(20);
     app.click(NEW);
     app.harness.run_steps(20);
     assert_eq!(app.tabs().len(), count + 1, "{what}");
@@ -246,10 +248,12 @@ fn is_placed(app: &TestApp, top: bool, room: f32, what: &str) -> bool {
     assert!(gap < 4.1, "{what}: {gap} of empty room after the last tab");
     let fits = end < room - 0.5;
     assert!(!fits || gap > 3.9, "{what}: it covers the last tab by {gap}");
-    assert!(
-        top || app.rect(NEW).x_range() == places(app)[0].x_range(),
-        "{what}: as wide as a tab"
-    );
+    if !top {
+        // Always the same width, also when the scroll bar shows.
+        let across = egui::Rangef::new(app.rect("Width of the tab bar").left() + 8.0, SMALL.x - 8.0);
+        assert_eq!(app.rect(NEW).x_range(), across, "{what}");
+        assert_eq!(places(app)[0].x_range(), across, "{what}");
+    }
     fits
 }
 
@@ -277,6 +281,22 @@ fn a_tab_dropped_on_the_new_note_button_becomes_the_last_one() {
             }
         }
     }
+}
+
+#[test]
+fn a_double_click_that_closes_the_last_tab_makes_no_note() {
+    let mut app = notes(&["one", "two", "three"]);
+    let close = app.rect("Close three").center();
+    for _ in 0..2 {
+        app.click_at(close, Modifiers::NONE);
+    }
+    app.settle();
+    assert_eq!(app.tabs(), ["one", "two"]);
+    assert!(app.rect(NEW).contains(close), "the button is there now");
+    app.harness.run_steps(20);
+    app.click_at(close, Modifiers::NONE);
+    app.settle();
+    assert_eq!(app.tabs(), ["one", "two", "New note"], "a click of its own does");
 }
 
 #[test]

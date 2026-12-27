@@ -124,7 +124,9 @@ pub fn new_note(app: &mut App, ui: &mut Ui, p: &Palette, row: Option<f32>) {
     }
     focus_ring_inside(ui, &response, rect, p);
     let response = response.on_hover_text(label);
-    if response.clicked() {
+    // Closing the last tab puts the button under the pointer, where a double-click goes on.
+    let goes_on = response.double_clicked() || response.triple_clicked();
+    if response.clicked() && !goes_on {
         // After this frame, so that the key that ran it does not type into the text.
         app.later(move |app, ctx| {
             ctx.memory_mut(|m| m.surrender_focus(response.id));
