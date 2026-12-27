@@ -1,6 +1,7 @@
 //! The signs at the start of a line, and the parts of a line.
 
 use super::blocks::{Ahead, Container, HtmlEnd};
+use super::inline::url;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -218,7 +219,23 @@ pub fn cells(text: &[char], row: Range<usize>) -> Vec<Range<usize>> {
     cells
 }
 
-pub fn cell(text: &[char], room: Range<usize>) -> Range<usize> {
+/// The text `range` of a line, with the spaces after it up to the caret at `at`: one that was only
+/// just typed at the end of a cell or of a closed heading is a part of its text.
+pub fn reach(line: &[char], range: Range<usize>, at: usize) -> Range<usize> {
+    let spaces = line.get(range.end..at);
+    let goes_on = spaces.is_some_and(|spaces| spaces.iter().all(|c| c.is_whitespace()));
+    range.start..if goes_on { at } else { range.end }
+}
+
+/// The cell of a row that holds the place `at`, and its text.
+pub fn cell_at(line: &[char], row: Range<usize>, at: usize) -> Option<(usize, Range<usize>)> {
+    let cells = cells(line, row);
+    let mut reached = cells.into_iter().map(|cell| reach(line, cell, at)).enumerate();
+    let last = reached.clone().next_back();
+    reached.find(|(_, cell)| at <= cell.end).or(last)
+}
+
+fn cell(text: &[char], room: Range<usize>) -> Range<usize> {
     let inside = trim(text, room.clone());
     if inside.is_empty() {
         // The caret in an empty cell stands after the first space, away from the sign.
@@ -254,22 +271,29 @@ pub const HTML_BLOCKS: &str = " address article aside base basefont blockquote b
     header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search \
     section summary table tbody td tfoot th thead title tr track ul ";
 
+/// A name with more characters than this is not one of a tag above.
+const LONGEST_TAG: usize = 20;
+
 /// Where a block of HTML that starts here ends. `interrupts` is true inside a paragraph.
 pub fn html(text: &[char], interrupts: bool, ahead: &dyn Ahead) -> Option<HtmlEnd> {
     if text.first() != Some(&'<') {
         return None;
     }
-    let start: String = text.iter().take(12).collect::<String>().to_lowercase();
-    if start.starts_with("<!--") {
+    if text.starts_with(&['<', '!', '-', '-']) {
         let ends = ahead.comment_ends();
         return Some(if ends { HtmlEnd::Comment } else { HtmlEnd::Blank });
     }
-    if ["<script", "<style", "<pre"].iter().any(|tag| start.starts_with(tag)) {
+    let slashes = text[1..].iter().take_while(|c| **c == '/').count();
+    let name = text[1 + slashes..].iter().take(LONGEST_TAG);
+    let name: String = name.take_while(|c| c.is_ascii_alphanumeric() || **c == '-').collect();
+    let name = name.to_lowercase();
+    // `<premise>` is not `<pre>`.
+    let after = text.get(1 + slashes + name.len());
+    let is_whole = !name.is_empty() && after.is_none_or(|c| c.is_whitespace() || matches!(c, '>' | '/'));
+    if is_whole && slashes == 0 && ["script", "style", "pre"].contains(&name.as_str()) {
         return Some(HtmlEnd::Tag);
     }
-    let name: String = start[1..].trim_start_matches('/').to_owned();
-    let name: String = name.chars().take_while(char::is_ascii_alphanumeric).collect();
-    if !name.is_empty() && HTML_BLOCKS.contains(&format!(" {name} ")) {
+    if is_whole && HTML_BLOCKS.contains(&format!(" {name} ")) {
         return Some(HtmlEnd::Blank);
     }
     // Any other tag counts when it is alone on its line.
@@ -288,7 +312,8 @@ pub fn html_ends(end: HtmlEnd, text: &[char]) -> bool {
     }
 }
 
-/// `[name]: address`, but not a footnote.
+/// `[name]: address`, which can have a title after it, but not a footnote. With more text than
+/// that, it is an ordinary note such as `[Anna]: ask about the fee`.
 pub fn definition(text: &[char]) -> Option<(String, Arc<str>)> {
     if text.first() != Some(&'[') || text.get(1) == Some(&'^') {
         return None;
@@ -297,10 +322,15 @@ pub fn definition(text: &[char]) -> Option<(String, Arc<str>)> {
     if text.get(close + 1) != Some(&':') {
         return None;
     }
-    let rest: String = text[close + 2..].iter().collect();
-    let url = rest.split_whitespace().next()?;
-    let url = url.trim_start_matches('<').trim_end_matches('>');
-    Some((name_of(&text[1..close]), url.into()))
+    let start = trim(text, close + 2..text.len()).start;
+    let (url, end) = url(text, start)?;
+    let title = trim(text, end..text.len());
+    let is_title = match &text[title.clone()] {
+        [] => true,
+        ['"', .., '"'] | ['\'', .., '\''] | ['(', .., ')'] => title.start > end,
+        _ => false,
+    };
+    (end > start && is_title).then(|| (name_of(&text[1..close]), url.into()))
 }
 
 /// The name of a link, in the form in which names are compared.

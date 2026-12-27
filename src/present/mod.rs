@@ -6,6 +6,7 @@
 mod colored;
 mod kind;
 mod markdown;
+pub use markdown::lines_read;
 mod plain;
 
 pub use colored::Colored;

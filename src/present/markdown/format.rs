@@ -2,7 +2,7 @@
 
 use super::Markdown;
 use super::blocks::Kind;
-use super::edit::{Here, Pending, make};
+use super::edit::{Here, Pending, make, moved};
 use super::restyle::{Style, style_of};
 use super::rich::{Mark, NEW_CODE, has};
 use crate::doc::{self, Document, Edit, Selection};
@@ -186,7 +186,7 @@ impl Markdown {
                 edits[0].text.insert(0, '\n');
             }
         }
-        let after = moved(&edits, doc.selection());
+        let after = moved_selection(&edits, doc.selection());
         doc.apply(joined(doc, edits), after, doc::Kind::Whole);
     }
 
@@ -264,12 +264,6 @@ pub fn joined(doc: &Document, edits: Vec<Edit>) -> Vec<Edit> {
 }
 
 /// Where the selection is after edits at the starts of lines.
-fn moved(edits: &[Edit], selection: Selection) -> Selection {
-    let to = |at: usize| {
-        let before = edits.iter().filter(|e| e.range.start <= at);
-        before.fold(at, |to, e| {
-            (to + e.text.chars().count()).saturating_sub(e.range.end.min(at) - e.range.start)
-        })
-    };
-    Selection::new(to(selection.anchor), to(selection.head))
+pub fn moved_selection(edits: &[Edit], selection: Selection) -> Selection {
+    Selection::new(moved(edits, selection.anchor), moved(edits, selection.head))
 }

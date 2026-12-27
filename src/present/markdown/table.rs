@@ -1,10 +1,11 @@
 //! The widths of the columns of a table, which all its rows share.
 
 use super::blocks::Kind;
+use super::escape::Place;
 use super::lines::{Lines, text_of};
 use super::para::Para;
 use super::signs;
-use super::style::{self, Base};
+use super::style::{self, Base, Places};
 use crate::doc::Document;
 use crate::present::Look;
 use eframe::egui::Align;
@@ -94,14 +95,18 @@ fn measure(
     // The longest word of each column, so that numbers and words stay whole.
     let mut least = widths.clone();
     let mut count = 0;
-    for line in block.take(MEASURED).filter(|&l| lines.kind(l) != Kind::TableRule) {
+    let caret = doc.selection().head;
+    let is_row = |line: &usize| matches!(lines.kind(*line), Kind::TableHead | Kind::TableRow);
+    for line in block.take(MEASURED).filter(is_row) {
         let mut base = Base::text(look);
         base.bold = lines.kind(line) == Kind::TableHead;
         let chars = text_of(text, line);
         let cells = signs::cells(&chars, lines.line(text, line).text);
         for (cell, (width, least)) in cells.into_iter().zip(widths.iter_mut().zip(&mut least)) {
-            let para = Para::new(lines, &chars, cell, 0);
-            let shown = style::text(&para, 0..para.text.len(), base, look, f32::INFINITY, 0);
+            let cell = signs::reach(&chars, cell, caret.saturating_sub(text.line_to_char(line)));
+            let para = Para::new(lines, &chars, cell, 0, Place::Cell);
+            let places = Places { start: 0, caret };
+            let shown = style::text(&para, 0..para.text.len(), base, look, f32::INFINITY, places);
             let (all, word) = style::widths_of(&shown, look);
             (*width, *least) = (width.max(all), least.max(word));
         }

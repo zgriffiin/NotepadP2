@@ -6,6 +6,7 @@ use super::edit::{Here, smallest};
 use super::inline::{self, Span};
 use super::para::Para;
 use super::rich::{Beside, Cell, Mark, Rich, has};
+use super::signs::Cursor;
 use crate::doc::{Document, Edit};
 use std::ops::Range;
 
@@ -140,8 +141,9 @@ impl Markdown {
     }
 
     /// Cuts a paragraph in two at `index`, with `start` between the two parts, and returns where
-    /// the second one starts. The spaces at the cut go, and spans go on in the second part.
-    pub fn cut_at(&self, doc: &Document, para: &Para, index: usize, start: &str) -> (Edit, usize) {
+    /// the second one starts. The spaces at the cut go, and spans go on in the second part. With
+    /// `below`, which comes before the second part, the caret stays above that.
+    pub fn cut_at(&self, doc: &Document, para: &Para, index: usize, start: &str, below: &str) -> (Edit, usize) {
         let (from, to) = (before_spaces(para, index), after_spaces(para, index));
         let around = window(para, from..to);
         let raw = |r| doc.slice(r);
@@ -151,8 +153,9 @@ impl Markdown {
         let left = left.write(self.beside(before, start.chars().next()));
         let right = right.write(self.beside(start.chars().last(), para.text.get(around.end).copied()));
         let text = left.text + start;
-        let caret = para.at[around.start] + text.chars().count() + right.starts.first().copied().unwrap_or(0);
-        let edit = Edit::new(para.at[around.start]..para.at[around.end], text + &right.text);
+        let signs = right.starts.first().filter(|_| below.is_empty()).copied().unwrap_or(0);
+        let caret = para.at[around.start] + text.chars().count() + signs;
+        let edit = Edit::new(para.at[around.start]..para.at[around.end], text + below + &right.text);
         (edit, caret)
     }
 
@@ -209,22 +212,56 @@ impl Markdown {
 
     /// The text to copy for a range, with the signs that belong to it.
     pub fn balanced(&self, doc: &Document, range: Range<usize>) -> Option<String> {
-        let (left, right) = (self.para_at(doc, range.start)?, self.para_at(doc, range.end)?);
+        let (left, right) = (self.para_at(doc, range.start), self.para_at(doc, range.end));
+        if left.is_none() && right.is_none() {
+            return None;
+        }
+        let is_block = |left: &Para| range.start <= left.start() && range.end > left.end();
+        let is_block = left.as_ref().is_some_and(is_block);
+        let (left, right) = (left.unwrap_or_default(), right.unwrap_or_default());
         let sign = |range: &Range<usize>, para: &Para| doc.slice(para.at[range.start]..para.at[range.end]);
-        let (a, b) = (left.index(range.start), right.index(range.end));
-        let inside = |s: &&Span, i: usize| !s.open.is_empty() && s.open.end <= i && i <= s.close.start;
-        let start = left
-            .spans
-            .iter()
-            .filter(|s| inside(s, a) && left.at[s.close.start] < range.end);
+        let holds = |s: &&Span, para: &Para, pos: usize| {
+            let is_inside = |i: usize| !s.open.is_empty() && s.open.end <= i && i <= s.close.start;
+            !para.at.is_empty() && is_inside(para.index(pos))
+        };
+        let start = left.spans.iter();
+        let start = start.filter(|s| holds(s, &left, range.start) && left.at[s.close.start] < range.end);
         let start: String = start.map(|s| sign(&s.open, &left)).collect();
-        let end = right
-            .spans
-            .iter()
-            .rev()
-            .filter(|s| inside(s, b) && right.at[s.open.start] >= range.start);
+        let end = right.spans.iter().rev();
+        let end = end.filter(|s| holds(s, &right, range.end) && right.at[s.open.start] >= range.start);
         let end: String = end.map(|s| sign(&s.close, &right)).collect();
-        Some(start + &doc.slice(range) + &end)
+        let (first, text) = self.lines_to_copy(doc, range);
+        let first = if is_block { first } else { String::new() };
+        Some(first + &start + &text + &end)
+    }
+
+    /// The sign of a heading or an item before the text where the range starts, and the text of
+    /// the range without the signs of the quotes and items that all of it is inside of.
+    fn lines_to_copy(&self, doc: &Document, range: Range<usize>) -> (String, String) {
+        let first = self.here_at(doc, range.start);
+        let above = first.line.checked_sub(1).map(|line| *self.lines.state(line));
+        let mut cursor = Cursor::new(&first.chars);
+        let mut outer = cursor.enter(above.unwrap_or_default().containers());
+        while first.containers().get(outer).is_some_and(|c| c.is_quote()) && cursor.quote() {
+            outer += 1;
+        }
+        let outer = &first.containers()[..outer.min(first.containers().len())];
+        let sign = first.chars.get(cursor.at..first.read.text.start).unwrap_or_default();
+        let sign: String = sign.iter().collect::<String>().trim_start().to_owned();
+        let text = doc.slice(range);
+        if outer.is_empty() || !text.contains('\n') {
+            return (sign, text);
+        }
+        let mut lines = text.split('\n');
+        let mut inside = lines.next().unwrap_or_default().to_owned();
+        for line in lines {
+            let line: Vec<char> = line.chars().collect();
+            let mut cursor = Cursor::new(&line);
+            cursor.enter(outer);
+            inside.push('\n');
+            inside.extend(cursor.rest());
+        }
+        (sign, inside)
     }
 }
 

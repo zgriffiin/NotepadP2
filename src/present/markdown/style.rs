@@ -169,8 +169,23 @@ impl Text {
     }
 }
 
+/// Places in the document that count for how a piece looks.
+#[derive(Clone, Copy)]
+pub struct Places {
+    /// Where the piece starts.
+    pub start: usize,
+    pub caret: usize,
+}
+
+/// The two or more spaces that break a line are a sign too, but not while they are typed.
+fn breaks(para: &Para, caret: usize) -> impl Iterator<Item = Range<usize>> {
+    let ends = (0..para.text.len()).filter(|&i| para.text[i] == '\n');
+    let spaces = ends.map(|end| end - para.text[..end].iter().rev().take_while(|c| **c == ' ').count()..end);
+    spaces.filter(move |s| s.len() > 1 && !(para.at[s.start] < caret && caret <= para.at[s.end]))
+}
+
 /// What counts for each character of a paragraph.
-fn marks(para: &Para) -> Vec<u8> {
+fn marks(para: &Para, caret: usize) -> Vec<u8> {
     let mut marks = vec![0; para.text.len()];
     let mut set = |range: Range<usize>, mark: u8| marks[range].iter_mut().for_each(|m| *m |= mark);
     for span in &para.spans {
@@ -189,10 +204,8 @@ fn marks(para: &Para) -> Vec<u8> {
             },
         );
     }
-    // The two spaces that break a line are a sign too.
-    for end in (0..para.text.len()).filter(|&i| para.text[i] == '\n') {
-        let spaces = para.text[..end].iter().rev().take_while(|c| **c == ' ').count();
-        marks[end - spaces..end].iter_mut().for_each(|m| *m |= HIDDEN);
+    for spaces in breaks(para, caret) {
+        marks[spaces].iter_mut().for_each(|m| *m |= HIDDEN);
     }
     // Links and pictures without a text show their address, so there is something to see.
     for span in &para.spans {
@@ -212,10 +225,10 @@ fn marks(para: &Para) -> Vec<u8> {
     marks
 }
 
-/// Lays out the characters `range` of a paragraph. `start` is where the piece starts in the
-/// document.
-pub fn text(para: &Para, range: Range<usize>, base: Base, look: &Look, width: f32, start: usize) -> Text {
-    let marks = marks(para);
+/// Lays out the characters `range` of a paragraph.
+pub fn text(para: &Para, range: Range<usize>, base: Base, look: &Look, width: f32, places: Places) -> Text {
+    let marks = marks(para, places.caret);
+    let start = places.start;
     let mut shown = Text::default();
     shown.job.wrap.max_width = width;
     let mut runs: Vec<Run> = Vec::new();

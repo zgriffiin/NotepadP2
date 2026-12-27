@@ -262,11 +262,12 @@ impl App {
             return;
         }
         let folder = self.tab().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-        let path = match file_of(address, folder) {
-            Ok(path) => path,
-            Err(why) => return self.tell(why, true),
-        };
+        // The name of a file can have a `#` in it, which else starts the name of a part of it.
+        let whole = file_of(address, folder.clone()).ok();
+        let part = file_of(address.split(['#', '?']).next().unwrap_or_default(), folder);
         self.files.look_up(move || {
+            let whole = whole.filter(|whole| whole.exists());
+            let path = whole.map_or(part, Ok)?;
             if !path.exists() {
                 return Err(format!("Couldn't open {}. There is no such file.", path.display()));
             }
@@ -319,7 +320,6 @@ const NO_FOLDER: &str = "Save this note first. The path in this link starts from
 /// The file that the address of a link names, or why there is none. A path to another computer
 /// is not one, because even asking whether the file is there sends the user's name to it.
 fn file_of(address: &str, folder: Option<PathBuf>) -> Result<PathBuf, &'static str> {
-    let address = address.split(['#', '?']).next().unwrap_or_default();
     let starts = |scheme: &str| {
         address
             .get(..scheme.len())

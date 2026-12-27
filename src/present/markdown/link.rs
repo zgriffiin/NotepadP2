@@ -4,6 +4,7 @@ use super::Markdown;
 use super::blocks::Kind;
 use super::compose::{Marked, looks, looks_of_first, window};
 use super::edit::{make, smallest};
+use super::escape::{Place, in_brackets};
 use super::format::joined;
 use super::inline::{self, Span};
 use super::para::Para;
@@ -123,16 +124,13 @@ impl Markdown {
                 return self.set_link(doc, link);
             }
             // A very long line has no paragraphs.
-            let new = format!("[{}]({address})", escaped(text_of(link)));
+            let new = format!("[{}]({address})", in_brackets(text_of(link), Place::Lines));
             return crate::edits::replace(doc, doc.selection().range(), &new, doc::Kind::Whole);
         }
         let text = is_new.then(|| text_of(link));
         if self.para_at(doc, range.start).is_none() && range.is_empty() {
-            let new = format!("[{}]({address})", escaped(text.unwrap_or_default()));
-            if !self.put(doc, range.clone(), &new, doc::Kind::Whole) {
-                crate::edits::replace(doc, range, &new, doc::Kind::Whole);
-            }
-            return;
+            let new = format!("[{}]({address})", in_brackets(text.unwrap_or_default(), Place::Lines));
+            return self.put_any(doc, range, &new, doc::Kind::Whole);
         }
         let parts = if range.is_empty() { vec![range] } else { parts };
         let (mut edits, mut caret) = (Vec::new(), doc.selection().head);
@@ -170,15 +168,10 @@ impl Markdown {
             };
             let is_kept = |m: &&Mark| !matches!(m, Mark::Link(_) | Mark::Code(_));
             let marks: Vec<Mark> = marks.iter().filter(is_kept).copied().collect();
-            inside = Rich::default();
+            inside.cells.clear();
             inside.push(text, &marks);
         }
         inside.link(address);
-        if text.is_some() && self.is_in_table(doc, para.start()) {
-            // Without the backslash, it would end the cell.
-            let ends = inside.cells.iter_mut().filter(|c| c.shown == '|');
-            ends.for_each(|cell| cell.raw = Some("\\|".into()));
-        }
         rich.append(inside);
         let len = rich.cells.len();
         rich.append(after);
@@ -192,10 +185,6 @@ impl Markdown {
         }
     }
 
-    fn is_in_table(&self, doc: &Document, at: usize) -> bool {
-        matches!(self.here_at(doc, at).read.kind, Kind::TableHead | Kind::TableRow)
-    }
-
     fn change_link(&self, doc: &mut Document, span: &Span, para: &Para, link: &Link, old: &Link) {
         let whole = para.at[span.open.start]..para.at[span.close.end];
         let is_same = link.text == old.text;
@@ -205,15 +194,13 @@ impl Markdown {
             return;
         } else if is_bare && is_same {
             // The text of a bare address is the address, so it changes with it.
-            format!("[{}]({address})", escaped(link.address.trim()))
+            format!("[{}]({address})", in_brackets(link.address.trim(), para.place))
         } else {
             // The text keeps its looks when it stays the same.
             let text = if is_same {
                 doc.slice(para.at[span.open.end]..para.at[span.close.start])
-            } else if self.is_in_table(doc, whole.start) {
-                escaped(text_of(link)).replace('|', "\\|")
             } else {
-                escaped(text_of(link))
+                in_brackets(text_of(link), para.place)
             };
             if address.is_empty() {
                 text
@@ -235,7 +222,7 @@ impl Markdown {
             Kind::Heading(level) => format!("Heading {level}"),
             Kind::Paragraph if let Kind::Underline(level) = last => format!("Heading {level}"),
             Kind::Code => "Code".into(),
-            Kind::TableHead | Kind::TableRow => "Table".into(),
+            Kind::TableHead | Kind::TableRow | Kind::WideRow => "Table".into(),
             _ => String::new(),
         };
         let link = self.address_here(doc).map(|address| format!("Link, {address}"));
@@ -275,10 +262,6 @@ fn text_of(link: &Link) -> &str {
     } else {
         &link.text
     }
-}
-
-fn escaped(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]")
 }
 
 /// The address as it is written in a link.

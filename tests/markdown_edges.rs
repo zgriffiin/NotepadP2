@@ -238,3 +238,187 @@ fn enter_tab_and_code_in_one_step() {
         assert_eq!(app.text(), before.replace(['«', '»', '‸'], ""), "one undo");
     }
 }
+
+/// A space at the end of a cell or of a heading with signs after it is a part of its text, so what
+/// is typed next goes there too.
+#[test]
+fn a_second_word_goes_where_the_first_one_is() {
+    check(&[
+        (
+            "| a‸ | b |\n|---|---|",
+            &[Type(" b")],
+            "| a b‸ | b |\n|---|---|",
+            "a b\tb\n",
+        ),
+        (
+            "| a | ‸ |\n|---|---|",
+            &[Type("c d e")],
+            "| a | c d e‸ |\n|---|---|",
+            "a\tc d e\n",
+        ),
+        ("# One‸ #", &[Type(" x")], "# One x‸ #", "One x"),
+        // Only one letter goes, also where the line goes on below.
+        ("one‸\ntwo", &[Type(" "), BACK], "one‸\ntwo", "one\ntwo"),
+        ("one‸\ntwo", &[Type("  "), BACK, BACK], "one‸\ntwo", "one\ntwo"),
+        // Home can leave the caret after the space of an empty cell.
+        (
+            "| ‸  | `f` |\n|---|---|",
+            &[Press(Key::Home), DELETE],
+            "|   ‸| `f` |\n|---|---|",
+            "\tf\n",
+        ),
+    ]);
+}
+
+/// A row with more cells than its table shows as it is written, so none of its text is hidden.
+#[test]
+fn a_row_with_too_many_cells_shows_all_of_them() {
+    let table = "| a | b |\n|--|--|\n| c | d‸ | e |";
+    check(&[
+        (
+            table,
+            &[Type("x")],
+            "| a | b |\n|--|--|\n| c | dx‸ | e |",
+            "a\tb\n\n| c | dx | e |",
+        ),
+        (
+            "| a | b |\n|--|--|\n‸| c | d | e |",
+            &[Paste("- x\n- y")],
+            "| a | b |\n|--|--|\n|- x - y‸| c | d | e |",
+            "a\tb\n\n|- x - y| c | d | e |",
+        ),
+        (
+            "a | b\n--|--\n‸c | d",
+            &[Paste("- x\n- y")],
+            "a | b\n--|--\n|- x - y‸c | d",
+            "a\tb\n\n- x - yc\td",
+        ),
+        (
+            "| a | b |\n|--|--|\n«| c | d | e |»",
+            &[BACK, Type("x")],
+            "| a | b |\n|--|--|\n| x‸ |  |",
+            "a\tb\n\nx\t",
+        ),
+    ]);
+}
+
+#[test]
+fn enter_at_the_end_of_a_line_starts_a_paragraph_there() {
+    const SHIFT_ENTER: Do = With(Modifiers::SHIFT, Key::Enter);
+    check(&[
+        ("one‸\ntwo", &[ENTER, Type("x")], "one\n\nx‸\n\ntwo", "one\n\nx\n\ntwo"),
+        ("one‸\ntwo", &[SHIFT_ENTER, Type("x")], "one  \nx‸\ntwo", "one\nx\ntwo"),
+        (
+            "- one‸\n  two",
+            &[ENTER, Type("x")],
+            "- one\n- x‸\n\n  two",
+            "• one\n• x\n\ntwo",
+        ),
+        // A heading keeps its signs, or the line under it.
+        (
+            "Photos‸\n------",
+            &[ENTER, Type("x")],
+            "Photos\n------\n\nx‸",
+            "Photos\n\n\nx",
+        ),
+        ("One ‸two\n---", &[ENTER], "One\n---\n\n‸two", "One\n\n\ntwo"),
+        ("# One‸ #", &[ENTER, Type("x")], "# One #\n\nx‸", "One\n\nx"),
+        ("# ‸One #", &[BACK], "‸One", "One"),
+        // Without any text, that line would be a rule.
+        ("«Photos»\n------\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),
+        ("one\nt‸\n---", &[BACK], "one‸\n---", "one\n"),
+        ("«\na\n\ntwo»\n---\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),
+    ]);
+}
+
+#[test]
+fn delete_on_an_empty_line_keeps_the_sign_of_the_next_one() {
+    check(&[
+        ("‸\n# Title", &[DELETE], "# ‸Title", "Title"),
+        ("«a\n\n# »H", &[DELETE], "# ‸H", "H"),
+        ("‸\n- a\n- b", &[DELETE], "- ‸a\n- b", "• a\n• b"),
+        ("‸\n> a", &[DELETE], "> ‸a", "a"),
+    ]);
+}
+
+/// The numbers after a new item go on, and what is inside of an item stays inside when its number
+/// gets longer.
+#[test]
+fn numbers_of_a_list_go_on_after_an_edit() {
+    check(&[
+        (
+            "8. a‸\n9. b\n   - sub\n10. c",
+            &[ENTER],
+            "8. a\n9. ‸\n10. b\n    - sub\n11. c",
+            "8. a\n9. \n10. b\n• sub\n11. c",
+        ),
+        (
+            "1. a\n   1. b\n   2. c‸\n2. e",
+            &[ENTER, ENTER, Type("d")],
+            "1. a\n   1. b\n   2. c\n2. d‸\n3. e",
+            "1. a\n1. b\n2. c\n2. d\n3. e",
+        ),
+        (
+            "1. a\n   1. b\n2. c‸\n3. d",
+            &[TAB],
+            "1. a\n   1. b\n   2. c‸\n2. d",
+            "1. a\n1. b\n2. c\n2. d",
+        ),
+    ]);
+}
+
+/// A sign that is typed does not end the look that was chosen for the text.
+#[test]
+fn a_chosen_look_stays_with_a_sign() {
+    check(&[
+        ("say ‸", &[BOLD, Type("[draft]")], "say **[draft]‸**", "say [draft]"),
+        (
+            "see [site‸](https://a.org)",
+            &[Paste("a_b\nc")],
+            "see [site](https://a.org)a_b\nc‸",
+            "see sitea_b\nc",
+        ),
+    ]);
+}
+
+/// Code that is started above other code gets an end of its own.
+#[test]
+fn new_code_above_other_code_has_an_end() {
+    check(&[(
+        "‸\n\ntext\n\n```sql\nselect 1\n```",
+        &[Type("```"), ENTER, Type("x")],
+        "```\nx‸\n```\n\ntext\n\n```sql\nselect 1\n```",
+        "\nx\n\n\ntext\n\nsql\nselect 1\n",
+    )]);
+}
+
+/// What is cut and pasted at the same place comes back.
+#[test]
+fn text_that_is_cut_and_pasted_again_is_the_same() {
+    for (before, after) in [
+        ("- a\n- «b\n- c»\n- d", "- a\n- b\n- c\n- d"),
+        ("# «Head\n\ntext»", "# Head\n\ntext"),
+        ("1. a\n2. «b\n3. c»", "1. a\n2. b\n3. c"),
+    ] {
+        let mut app = open(before);
+        let copied = app.copy().unwrap();
+        app.press(Key::Delete);
+        app.paste(&copied);
+        assert_eq!(app.text(), after, "copied {copied:?}");
+    }
+}
+
+/// Long numbers of a list go into the space beside the text, and are not cut off there.
+#[test]
+fn a_long_list_number_shows_as_a_whole() {
+    let app = open("123456. one‸\n123457. two");
+    let shapes = &app.harness.output().shapes;
+    let number = shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == "123456." => {
+            Some((text.visual_bounding_rect(), shape.clip_rect))
+        }
+        _ => None,
+    });
+    let (number, room) = number.expect("the number is on screen");
+    assert!(room.contains_rect(number), "{number} in {room}");
+}

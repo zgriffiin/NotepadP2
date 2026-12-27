@@ -1,25 +1,40 @@
 //! What every line of a Markdown text is. The lines are read once, and after a change only
 //! from there to where nothing is different any more.
 
-use super::blocks::{self, Ahead, Kind, Leaf, Line, State};
+use super::ahead::{After, Seen};
+use super::blocks::{self, Kind, Leaf, Line, State};
 use super::inline::Addresses;
 use super::signs;
 use crate::doc::{Change, Document};
 use eframe::egui::Context;
 use ropey::Rope;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, channel};
 
 /// The part of a very long line that is looked at.
 pub const LONGEST: usize = 20_000;
 /// How far to look for the end of front matter or of a comment.
-const SOON: usize = 200;
+pub const SOON: usize = 200;
 
 /// A text with more characters is read on a thread when it opens, and until then only so many
 /// lines of it.
 const LARGE: usize = 200_000;
 const FIRST: usize = 1_000;
+/// How far from the first line that is not read a change can matter.
+const MARGIN: usize = 300;
+/// A change after which more lines are different is followed on a thread too.
+const MOST_AT_ONCE: usize = 10_000;
+
+thread_local! {
+    /// How many lines were read on this thread.
+    static READ: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many lines were read on this thread, so that a test can tell what a key costs.
+pub fn lines_read() -> usize {
+    READ.get()
+}
 
 /// What is remembered of a line. The rest is read again when it is needed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,27 +53,12 @@ pub struct Lines {
     addresses: Addresses,
     /// The lines that look different since `take_dirty`.
     dirty: Option<Range<usize>>,
-    /// True while only the first lines of a large text are read.
-    is_start: bool,
+    /// The first line that is not read yet, while a thread reads all of them.
+    unread: Option<usize>,
     /// The lines that a thread is reading, with the version of the text they are for.
     coming: Option<Receiver<(u64, Self)>>,
     /// What is known of the lines further on in this version of the text.
     seen: RefCell<Seen>,
-}
-
-/// What was found when looking ahead, so that no part of the text is looked at again and again.
-#[derive(Default)]
-struct Seen {
-    /// Fences that do not end: the sign, the line from where, and the length from which on.
-    open: Vec<(char, usize, usize)>,
-    /// The ends of code that were found: the sign, the line and the length.
-    ends: Vec<(char, usize, usize)>,
-    /// The lines that were searched for the end of a comment, which is in the last one of them
-    /// when it was `found`.
-    comment: Range<usize>,
-    found: bool,
-    /// The block that was asked for last. It can have very many lines.
-    block: Range<usize>,
 }
 
 /// The text of a line, without its line end. Of a very long one, only the start.
@@ -83,107 +83,25 @@ fn without_end(mut chars: Vec<char>) -> Vec<char> {
     chars
 }
 
-struct After<'a> {
-    text: &'a Rope,
-    line: usize,
-    seen: &'a RefCell<Seen>,
-    /// Whether a fence on this line has an end, when that is known.
-    closes: Option<bool>,
-}
-
-impl After<'_> {
-    fn lines(&self) -> impl Iterator<Item = ropey::RopeSlice<'_>> {
-        self.text.lines_at((self.line + 1).min(self.text.len_lines()))
-    }
-}
-
-impl Ahead for After<'_> {
-    fn next(&self) -> Vec<char> {
-        if self.line + 1 < self.text.len_lines() {
-            text_of(self.text, self.line + 1)
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn closes(&self, sign: char, len: usize) -> bool {
-        if let Some(closes) = self.closes {
-            return closes;
-        }
-        let mut seen = self.seen.borrow_mut();
-        let is_known = |(s, line, l): &(char, usize, usize)| *s == sign && *line <= self.line && *l <= len;
-        if seen.open.iter().any(is_known) {
-            return false;
-        }
-        let is_ahead = |(s, line, l): &(char, usize, usize)| *s == sign && *line > self.line && *l >= len;
-        if seen.ends.iter().any(is_ahead) {
-            return true;
-        }
-        let end = self.lines().enumerate().find_map(|(i, line)| {
-            let mut chars = line.chars().skip_while(|c| c.is_whitespace() || *c == '>').peekable();
-            if chars.peek() != Some(&sign) {
-                return None;
-            }
-            let rest: Vec<char> = chars.collect();
-            let (_, l, _) = signs::fence(&rest).filter(|(s, l, alone)| *s == sign && *alone && *l >= len)?;
-            Some((sign, self.line + 1 + i, l))
-        });
-        let list = if end.is_some() { &mut seen.ends } else { &mut seen.open };
-        list.retain(|(s, ..)| *s != sign);
-        list.push(end.unwrap_or((sign, self.line, len)));
-        end.is_some()
-    }
-
-    fn comment_ends(&self) -> bool {
-        let mut seen = self.seen.borrow_mut();
-        let last = (self.line + SOON).min(self.text.len_lines() - 1);
-        if !(seen.comment.start..=seen.comment.end).contains(&self.line) {
-            seen.comment = self.line..self.line;
-            seen.found = false;
-        } else if seen.found && seen.comment.end > self.line {
-            return seen.comment.end - 1 <= last;
-        }
-        let from = seen.comment.end;
-        let ends = |line: &ropey::RopeSlice<'_>| line.chars().take(LONGEST).collect::<String>().contains("-->");
-        let mut lines = self.text.lines_at(from).take((last + 1).saturating_sub(from));
-        let place = lines.position(|line| ends(&line));
-        seen.found = place.is_some();
-        seen.comment.end = place.map_or((last + 1).max(from), |place| from + place + 1);
-        seen.found
-    }
-}
-
 /// True for the edge of front matter that ends soon.
 fn starts_front_matter(text: &Rope) -> bool {
     let edge = |line: ropey::RopeSlice<'_>| line.len_chars() < 9 && line.to_string().trim_end() == "---";
-    edge(text.line(0)) && text.lines_at(1).take(SOON).any(edge)
+    // A rule can have such a rule further down too, but an empty line after it.
+    let has_first = text.len_lines() > 1 && text.line(1).chars().any(|c| !c.is_whitespace());
+    edge(text.line(0)) && has_first && text.lines_at(1).take(SOON).any(edge)
 }
 
 impl Lines {
-    /// Reads the lines, or, of a large text, the first ones, when none are read yet. Returns
-    /// true when it did.
+    /// Brings this up to date before the text is shown. Returns true when it was not.
     pub fn start(&mut self, doc: &Document) -> bool {
-        if self.is_start && self.version == Some(doc.version()) {
-            return false;
-        }
-        if self.version.is_some() || doc.len() <= LARGE {
-            let was_behind = self.sync(doc);
-            self.dirty = None;
-            return was_behind;
-        }
-        let text = doc.text();
-        self.known = vec![Known::default(); text.len_lines()];
-        self.known.truncate(FIRST);
-        self.read(text, 0, FIRST);
-        self.known.resize(text.len_lines(), Known::default());
-        self.version = Some(doc.version());
-        self.is_start = true;
-        true
+        let was_behind = self.sync(doc);
+        self.dirty = None;
+        was_behind
     }
 
     /// Reads the rest of a large text on a thread. Returns true when it has come.
     pub fn poll(&mut self, doc: &Document, ctx: &Context) -> bool {
-        if !self.is_start {
+        if self.unread.is_none() {
             return false;
         }
         if let Some(coming) = &self.coming {
@@ -191,8 +109,10 @@ impl Lines {
                 return false;
             };
             self.coming = None;
-            if version == doc.version() {
+            if doc.changes_since(version).is_some() {
                 *self = lines;
+                // Text may have been typed since then.
+                self.sync(doc);
                 return true;
             }
         }
@@ -209,29 +129,45 @@ impl Lines {
         false
     }
 
-    fn read_all(&mut self, text: &Rope) {
+    pub fn read_all(&mut self, text: &Rope) {
         self.seen = RefCell::default();
         self.known = vec![Known::default(); text.len_lines()];
         self.read(text, 0, text.len_lines());
         self.find_addresses(text);
         self.dirty = Some(0..self.known.len());
-        self.is_start = false;
-        self.coming = None;
+        self.unread = None;
+    }
+
+    /// Reads the first lines of a large text, and leaves the others to a thread.
+    fn read_first(&mut self, text: &Rope) {
+        self.seen = RefCell::default();
+        self.known = vec![Known::default(); text.len_lines().min(FIRST)];
+        self.read(text, 0, FIRST);
+        self.known.resize(text.len_lines(), Known::default());
+        self.dirty = Some(0..self.known.len());
+        self.unread = Some(FIRST);
     }
 
     /// Brings this up to date with the text. Returns true when it was not.
     pub fn sync(&mut self, doc: &Document) -> bool {
-        if self.version == Some(doc.version()) && !self.is_start {
+        if self.version == Some(doc.version()) {
             return false;
         }
         let missed = self.version.and_then(|version| doc.changes_since(version));
         let missed = missed.and_then(|changes| changes.copied().reduce(Change::and));
         self.version = Some(doc.version());
-        match missed.filter(|_| !self.is_start) {
+        match missed.filter(|change| self.unread.is_none() && change.inserted <= LARGE) {
             Some(change) => self.follow(doc.text(), change),
+            None if doc.len() > LARGE => self.read_first(doc.text()),
             None => self.read_all(doc.text()),
         }
         true
+    }
+
+    /// False when a part of the lines around a range is not read yet.
+    pub fn knows(&self, text: &Rope, range: &Range<usize>) -> bool {
+        let last = text.char_to_line(range.end);
+        self.unread.is_none_or(|unread| last + MARGIN < unread)
     }
 
     /// The characters of the lines that look different since the last call.
@@ -253,6 +189,10 @@ impl Lines {
         let old: Vec<Kind> = old.map(|k| k.kind).collect();
         let from = self.read_from(text, first..last + 1, &old);
         let (to, is_other) = self.read(text, from, last + 1);
+        if self.unread.is_some() {
+            self.dirty = Some(0..self.known.len());
+            return;
+        }
         if is_other || old.contains(&Kind::Definition) {
             let old = std::mem::take(&mut self.addresses);
             self.find_addresses(text);
@@ -318,6 +258,10 @@ impl Lines {
             if line >= to && old == known {
                 return (line + 1, is_other);
             }
+            if line > to + MOST_AT_ONCE {
+                self.unread = Some(line);
+                return (line, is_other);
+            }
             is_other |= (old.kind == Kind::Definition) != (known.kind == Kind::Definition);
             is_other |= line < to && known.kind == Kind::Definition;
         }
@@ -325,6 +269,7 @@ impl Lines {
     }
 
     fn line_after(&self, before: State, text: &Rope, line: usize, closes: Option<bool>) -> Line {
+        READ.set(READ.get() + 1);
         let chars = text_of(text, line);
         if line == 0 && before.leaf == Leaf::Front {
             return Line {
@@ -397,7 +342,7 @@ impl Lines {
 
     /// False for a line of a large text that was only just opened.
     pub fn is_read(&self, line: usize) -> bool {
-        !self.is_start || line + 1 < FIRST
+        self.unread.is_none_or(|unread| line + 1 < unread)
     }
 
     /// Everything about a line.
@@ -415,7 +360,8 @@ impl Lines {
         let belongs = |line: usize| match self.known.get(line) {
             Some(known) => match known.kind {
                 Kind::Paragraph => known.continues,
-                Kind::Underline(_) | Kind::TableRule | Kind::TableRow | Kind::FenceClose | Kind::Front => true,
+                Kind::Underline(_) | Kind::FenceClose | Kind::Front => true,
+                Kind::TableRule | Kind::TableRow | Kind::WideRow => true,
                 // Indented code has no lines that open or close it.
                 Kind::Code => known.after.leaf != Leaf::None,
                 Kind::FrontEdge => line > 0,

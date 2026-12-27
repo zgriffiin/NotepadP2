@@ -5,6 +5,7 @@ mod common;
 
 use common::{file, start_with};
 use egui::Key;
+use notepadp2::present::lines_read;
 
 /// A key or some text, given to the app.
 type Step = &'static dyn Fn(&mut common::TestApp);
@@ -71,6 +72,44 @@ fn a_large_file_costs_only_what_is_on_screen() {
                     "{name}, {what}: laid out {laid_out} pieces in one frame"
                 );
             }
+        }
+    }
+}
+
+/// What a line of Markdown is depends on the lines before it. A key reads only a few of them again,
+/// and the first one after the file opens does not wait for the others.
+#[test]
+fn a_key_reads_only_a_few_lines_of_markdown() {
+    let guide = include_str!("files/guide.md").split_once("---\n\n").unwrap().1;
+    let all = guide.repeat(300);
+    let count = all.lines().count();
+    let before = lines_read();
+    let mut app = start_with(vec![file("guide.md", &all)]);
+    app.wait("the text", |app| !app.text().is_empty());
+    app.type_text("x");
+    let read = lines_read() - before;
+    // Until a thread has read all lines, each change reads the first thousand.
+    assert!(read <= 3_000, "up to the first key, {read} of {count} lines are read");
+    app.ctrl(Key::End);
+    app.type_text("\n\n**last**");
+    app.wait("the lines from the thread", |app| !app.shown().contains("**last**"));
+    let steps: [(&str, Step); 5] = [
+        ("a letter", &|app| app.harness.event(egui::Event::Text("x".into()))),
+        ("Enter", &|app| app.harness.key_press(Key::Enter)),
+        ("a list", &|app| app.harness.event(egui::Event::Text("- ".into()))),
+        ("Backspace", &|app| app.harness.key_press(Key::Backspace)),
+        ("pasted text", &|app| {
+            app.harness.event(egui::Event::Paste("# one\n\ntwo\n".into()))
+        }),
+    ];
+    for place in [Key::End, Key::Home] {
+        app.ctrl(place);
+        for (what, step) in steps {
+            let before = lines_read();
+            step(&mut app);
+            app.harness.run_steps(3);
+            let read = lines_read() - before;
+            assert!(read <= 100, "{what} reads {read} of {count} lines");
         }
     }
 }

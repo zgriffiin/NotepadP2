@@ -1,23 +1,41 @@
 //! Moving between the cells of a table, and adding rows.
 
 use super::Markdown;
-use super::blocks::Kind;
+use super::blocks::{Kind, Leaf};
 use super::edit::{Here, make};
 use super::signs;
+use super::typing::is_block;
 use crate::doc::{self, Document, Edit, Selection};
+use std::ops::Range;
 
 impl Here {
     /// The start and the end of the text of each cell, in the document.
-    fn cells(&self) -> Vec<std::ops::Range<usize>> {
+    fn cells(&self) -> Vec<Range<usize>> {
         let cells = signs::cells(&self.chars, self.read.text.clone());
-        let place = |c: std::ops::Range<usize>| self.start + c.start..self.start + c.end;
+        let place = |c: Range<usize>| self.start + c.start..self.start + c.end;
         cells.into_iter().map(place).collect()
     }
 
+    /// A row without text for the table that this one is in.
+    pub fn empty_row(&self) -> String {
+        let columns = match self.read.after.leaf {
+            Leaf::Table(columns) => usize::from(columns),
+            _ => self.cells().len(),
+        };
+        format!("|{}", "  |".repeat(columns))
+    }
+
+    /// Text for `range` of this row. A list or a quote at its start would end the table.
+    pub fn kept_as_row(&self, doc: &Document, range: &Range<usize>, mut text: String) -> String {
+        if range.start <= self.text_start() && is_block(&(text.clone() + &doc.slice(range.end..self.end()))) {
+            text.insert(0, '|');
+        }
+        text
+    }
+
     fn column(&self, at: usize) -> usize {
-        let cells = self.cells();
-        let column = cells.iter().position(|c| at <= c.end);
-        column.unwrap_or(cells.len().saturating_sub(1))
+        let cell = signs::cell_at(&self.chars, self.read.text.clone(), at - self.start);
+        cell.map_or(0, |(column, _)| column)
     }
 }
 
@@ -40,11 +58,11 @@ impl Markdown {
     /// Adds an empty row at the end of the table, with the caret in `column`.
     fn add_row(&mut self, doc: &mut Document, line: usize, column: usize) {
         let block = self.lines.block(line);
-        let columns = self.here(doc, block.start).cells().len();
+        let head = self.here(doc, block.start);
         let last = self.here(doc, block.end - 1);
-        let start = format!("\n{}|", last.prefix());
-        let caret = last.end() + start.chars().count() + column.min(columns - 1) * 3 + 1;
-        let row = start + &"  |".repeat(columns);
+        let start = format!("\n{}", last.prefix());
+        let caret = last.end() + start.chars().count() + column.min(head.cells().len() - 1) * 3 + 2;
+        let row = start + &head.empty_row();
         make(
             doc,
             vec![Edit::new(last.end()..last.end(), row)],
@@ -64,7 +82,7 @@ impl Markdown {
             return;
         }
         let is_empty = here.cells().iter().all(|c| c.is_empty());
-        if is_empty && here.read.kind == Kind::TableRow {
+        if is_empty && here.read.kind != Kind::TableHead {
             let prefix = here.prefix();
             let text = format!("{}\n{prefix}", prefix.trim_end());
             let caret = here.start + text.chars().count();
@@ -97,6 +115,15 @@ impl Markdown {
             None if !back => self.add_row(doc, here.line, 0),
             None => {}
         }
+    }
+
+    /// True for the caret in the spaces after the text of a cell, where Home can leave it in an empty
+    /// one. The view takes that place for the start of the next cell, and Delete deletes nothing.
+    pub fn is_past_cell(&self, doc: &Document) -> bool {
+        let at = doc.selection().head;
+        let here = self.here_at(doc, at);
+        let is_row = matches!(here.read.kind, Kind::TableHead | Kind::TableRow);
+        is_row && here.cells().get(here.column(at)).is_some_and(|cell| cell.end < at)
     }
 
     /// Backspace at the start of an empty row deletes the row.

@@ -1,5 +1,6 @@
 //! Bold, italic, code, links and the like inside a paragraph, found the way CommonMark does.
 
+use super::escape::{Place, Word};
 use super::signs::{name_of, trim};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -26,7 +27,7 @@ pub enum Kind {
     Image(Arc<str>),
     /// An address in the text itself, which has no text of its own.
     Address(Arc<str>),
-    /// A sign after a backslash, which counts as text.
+    /// A sign after a backslash that does not show.
     Escaped,
     /// HTML and footnotes, which show as they are.
     Quiet,
@@ -77,6 +78,8 @@ struct Bracket {
 
 struct Finder<'a> {
     text: &'a [char],
+    place: Place,
+    word: Word,
     addresses: &'a Addresses,
     at: usize,
     spans: Vec<Span>,
@@ -98,9 +101,11 @@ pub fn is_sign(c: char) -> bool {
 
 /// The spans in the text of a paragraph, in the order in which they start. A span that holds
 /// another one comes before it.
-pub fn spans(text: &[char], addresses: &Addresses) -> Vec<Span> {
+pub fn spans(text: &[char], addresses: &Addresses, place: Place) -> Vec<Span> {
     let mut finder = Finder {
         text,
+        place,
+        word: Word::default(),
         addresses,
         at: 0,
         spans: Vec::new(),
@@ -177,11 +182,12 @@ impl Finder<'_> {
 
     fn escape(&mut self) -> Option<usize> {
         let at = self.at;
-        let next = *self.text.get(at + 1)?;
-        if next != '\n' && !next.is_ascii_punctuation() {
-            return None;
+        self.text.get(at + 1).filter(|c| c.is_ascii_punctuation())?;
+        if self.word.hides(self.text, at, self.place) {
+            return self.add(Kind::Escaped, at..at + 1, at + 2..at + 2);
         }
-        self.add(Kind::Escaped, at..at + 1, at + 2..at + 2)
+        // The sign after it means nothing, but both show.
+        Some(at + 2)
     }
 
     fn code(&mut self) -> Option<usize> {
@@ -200,6 +206,12 @@ impl Finder<'_> {
                         && inside[inside.len() - 1] == ' '
                         && inside.iter().any(|c| *c != ' ');
                     let pad = usize::from(padded);
+                    if self.place == Place::Cell {
+                        // The rows were cut into cells first, so this sign counts in code too.
+                        for at in (start..end - 1).filter(|&i| self.text[i..].starts_with(&['\\', '|'])) {
+                            self.add(Kind::Escaped, at..at + 1, at + 2..at + 2);
+                        }
+                    }
                     return self.add(Kind::Code, self.at..start + pad, end - pad..end + ticks);
                 }
                 n => end += n,
@@ -429,7 +441,7 @@ fn fits(opener: &Run, closer: &Run) -> bool {
 }
 
 /// The address at `start` inside the brackets of a link, and where it ends.
-fn url(text: &[char], start: usize) -> Option<(String, usize)> {
+pub fn url(text: &[char], start: usize) -> Option<(String, usize)> {
     if text.get(start) == Some(&'<') {
         let inside = &text[start + 1..];
         let len = inside.iter().position(|c| matches!(c, '<' | '>' | '\n'))?;
@@ -456,7 +468,11 @@ fn url(text: &[char], start: usize) -> Option<(String, usize)> {
 /// The address of text that is one, such as a web page or an e-mail address.
 fn address(text: &str) -> Option<String> {
     let scheme = text.split(':').next().filter(|s| s.len() < text.len());
-    let is_scheme = |s: &str| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    let is_scheme = |s: &str| {
+        s.len() > 1
+            && s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    };
     if scheme.is_some_and(is_scheme) {
         return Some(text.to_owned());
     }
