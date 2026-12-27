@@ -273,7 +273,7 @@ fn the_tab_bar_gets_the_keyboard_from_everywhere() {
         modifiers: Modifiers::NONE,
     });
     app.harness.run_steps(20);
-    let list = app.rect("New note (Ctrl+N)").bottom();
+    let list = app.rect("Save (Ctrl+S)").bottom();
     let top = |app: &TestApp| app.rect("Release notes 2026.1.md").top();
     assert!(top(&app) < list);
     app.press(Key::F6);
