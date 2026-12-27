@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::data::{session_file, text_file};
 use common::{folder, start_in};
 use egui::Key;
 use std::io::{BufRead, BufReader};
@@ -51,6 +52,11 @@ fn run_and_end(data: &Path, lasts: u64) -> Vec<(Instant, usize)> {
         }
     }
     child.wait().unwrap();
+    let ran = typed.first().map(|(at, _)| at.elapsed());
+    assert!(
+        ran > Some(Duration::from_millis(lasts)),
+        "it ended by itself after {ran:?}"
+    );
     typed
 }
 
@@ -65,6 +71,12 @@ fn a_crash_loses_a_few_seconds_at_most() {
     app.type_text("A note beside it");
     app.ctrl(Key::N);
     app.type_text("0\n");
+    app.wait("both notes to be kept while the app runs", |_| {
+        let json = std::fs::read(session_file(&data)).unwrap_or_default();
+        let list: serde_json::Value = serde_json::from_slice(&json).unwrap_or_default();
+        list["tabs"].as_array().is_some_and(|tabs| tabs.len() == 2)
+    });
+    text_file(&data, "A note beside it");
     drop(app);
     for lasts in [3400, 5300] {
         let typed = run_and_end(&data, lasts);
