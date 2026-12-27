@@ -21,6 +21,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 const LONGEST: Duration = Duration::from_secs(3);
 /// Closed tabs are kept for 30 days, in seconds.
 const CLOSED_KEPT: u64 = 30 * 24 * 60 * 60;
+/// How the warning starts that writing fails.
+const NOT_KEPT: &str = "Couldn't back up your notes and unsaved changes.";
 
 /// The text of a tab as it is on disk.
 pub struct Kept {
@@ -113,11 +115,23 @@ impl App {
             let text =
                 "Some notes or unsaved changes couldn't be restored, because their text is no longer on this PC.";
             self.tell(text, true);
-        } else if found.is_held {
+        }
+        if let Some(why) = found.unread {
+            let text = format!(
+                "Your tabs couldn't be restored yet, because the list of them can't be read now. Your notes and \
+                 unsaved changes are still on this PC. Close NotepadP2 and start it again to restore them. What you \
+                 write until then is kept too. {}",
+                files::reason(&why)
+            );
+            self.tell(text, true);
+        }
+        if found.is_held {
             let text = "Some tabs of another window couldn't be restored yet, because another program is using their \
                         files. Close NotepadP2 and start it again to restore them.";
             self.tell(text, true);
-        } else if !not_saved.is_empty() {
+        }
+        // What the copy of a damaged list says about saves is from an earlier time.
+        if !found.is_damaged && !not_saved.is_empty() {
             let names = not_saved.join(", ");
             let text = format!(
                 "Couldn't save {names} before NotepadP2 closed. Your changes are restored here, but they are not in \
@@ -308,10 +322,11 @@ impl App {
         self.session.told = problem.is_some();
         if let Some(why) = problem.filter(|_| is_new) {
             let text = format!(
-                "Couldn't back up your notes and unsaved changes. If you close NotepadP2 now, the latest text may be \
-                 lost. It tries again every second. {why}"
+                "{NOT_KEPT} If you close NotepadP2 now, the latest text may be lost. It tries again every second. {why}"
             );
-            self.tell(text, true);
+            // It comes before all others, so it always shows.
+            self.problems.retain(|problem| !problem.starts_with(NOT_KEPT));
+            self.problems.insert(0, text);
         }
     }
 

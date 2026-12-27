@@ -159,13 +159,13 @@ fn widths(app: &App, ui: &Ui, room: f32) -> Vec<Vec2> {
 
 fn buttons(app: &mut App, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 2.0;
-    if icon_button(ui, icon::NEW, "New note (Ctrl+N)", true).clicked() {
+    if icon_button(ui, icon::NEW, "New note (Ctrl+N)").clicked() {
         app.later(|app, _| app.new_note());
     }
-    if icon_button(ui, icon::OPEN, "Open file (Ctrl+O)", true).clicked() {
+    if icon_button(ui, icon::OPEN, "Open file (Ctrl+O)").clicked() {
         app.later(|app, _| app.ask_open());
     }
-    if icon_button(ui, icon::SAVE, "Save (Ctrl+S)", true).clicked() {
+    if icon_button(ui, icon::SAVE, "Save (Ctrl+S)").clicked() {
         app.later(|app, _| app.save(false));
     }
     ui_commands::button(app, ui);

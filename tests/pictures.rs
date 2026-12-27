@@ -251,6 +251,22 @@ fn questions_and_messages() {
     let mut app = common::start_in(Some(data), Vec::new());
     app.settle();
     app.picture("file-is-gone");
+    let gone: Vec<_> = (1..=5)
+        .map(|i| format!("C:\\Records\\Permit fees 202{i}.xlsx"))
+        .collect();
+    for theme in ["light", "dark"] {
+        app.command(&format!("Use the {theme} theme"));
+        app.app_mut().open(gone.iter().map(Into::into).collect());
+        app.wait("the problems", |app| !app.app().is_busy());
+        app.app_mut().tell("Copied 3 matches.", false);
+        app.settle();
+        app.picture(&format!("problems-{theme}"));
+        app.harness.set_size(vec2(480.0, 320.0));
+        app.settle();
+        app.picture(&format!("problems-narrow-{theme}"));
+        app.harness.set_size(vec2(1000.0, 700.0));
+        app.settle();
+    }
 }
 
 /// Everything the "Look" section of docs/product.md names, in both themes.

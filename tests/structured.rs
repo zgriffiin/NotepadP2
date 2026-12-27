@@ -253,7 +253,9 @@ fn color(app: &TestApp, word: &str) -> Color32 {
 #[test]
 fn each_kind_of_text_has_its_colors() {
     // Words with the same color, for each color.
-    let cases: [(&str, &str, &[&[&str]]); 8] = [
+    let cases: [(&str, &str, &[&[&str]]); 9] = [
+        // Its name has no extension.
+        (".env", "# top\nname=yes", &[&["top"], &["name"], &["yes"]]),
         (
             "a.xml",
             "<!-- note --><Row id=\"seven\" by='x < 1'>words</Row><!-- last -->",

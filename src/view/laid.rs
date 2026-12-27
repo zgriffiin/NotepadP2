@@ -267,10 +267,13 @@ impl Laid {
         let part = self.parts.get(spot.part)?;
         let text: Vec<char> = part.galley.text().chars().collect();
         let to = if forward {
-            part.map
-                .to_source(motion::word_end(&text[spot.shown..]) + spot.shown, Side::Before)
+            part.map.to_source(
+                motion::word_len(text[spot.shown..].iter().copied()) + spot.shown,
+                Side::Before,
+            )
         } else {
-            part.map.to_source(motion::word_start(&text[..spot.shown]), Side::After)
+            let len = motion::word_len_before(text[..spot.shown].iter().rev().copied());
+            part.map.to_source(spot.shown - len, Side::After)
         };
         let moved = if forward { to > at } else { to < at };
         moved.then_some(to)

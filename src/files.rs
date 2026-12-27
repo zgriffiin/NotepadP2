@@ -4,7 +4,7 @@
 use crate::diff;
 use crate::doc::Edit;
 use crate::encoding::{self, Count, Decoded, Encoding, Format, LineEnds, Problem};
-use crate::fsutil::{put, write_temp};
+use crate::fsutil::{follow_link, put, write_temp};
 use crate::view::Prepared;
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -268,9 +268,10 @@ pub enum Expect {
 }
 
 /// Writes the text, and returns what the file holds then. When another program changed the
-/// file meanwhile, it is left as it is.
+/// file meanwhile, it is left as it is. A link stays a link: the file it leads to is written.
 pub fn save(path: &Path, text: &Rope, format: Format, expect: &Expect) -> Result<Loaded, NotSaved> {
     let failed = |e: io::Error| NotSaved::Failed(reason(&e));
+    let path = &follow_link(path).map_err(failed)?;
     let bytes = encoding::encode(&text.to_string(), format).map_err(NotSaved::NoSuchCharacter)?;
     let there = match expect {
         Expect::Anything => None,

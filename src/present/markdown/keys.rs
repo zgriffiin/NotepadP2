@@ -306,7 +306,7 @@ impl Markdown {
     /// Moves the selected lines of code in or out, after the signs of what the code is in.
     fn tab_in_code(&self, doc: &mut Document, shift: bool) -> bool {
         let lines = self.selected_lines(doc);
-        if lines.len() < 2 && !shift {
+        if !crate::edits::selects_lines(doc) && !shift {
             return false;
         }
         let mut edits = Vec::new();
@@ -331,7 +331,7 @@ impl Markdown {
         let selection = doc.selection();
         let here = self.here_at(doc, selection.head);
         let lines = self.selected_lines(doc);
-        if lines.len() > 1 && self.lines.kind(lines.start) == Kind::Code {
+        if self.lines.kind(lines.start) == Kind::Code {
             return self.tab_in_code(doc, shift);
         }
         match here.read.kind {

@@ -20,6 +20,18 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     text(a) == text(b)
 }
 
+/// The file that a link leads to, over other links too; `path` itself for anything else, and for
+/// a link that leads nowhere.
+pub fn follow_link(path: &Path) -> io::Result<PathBuf> {
+    if !path.is_symlink() {
+        return Ok(path.to_owned());
+    }
+    match std::fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_owned()),
+        file => file,
+    }
+}
+
 /// Writes a new temporary file in the folder of `path` and flushes it to disk. Returns it with
 /// its size and time, which it keeps when it is `put` in place.
 pub fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Metadata)> {

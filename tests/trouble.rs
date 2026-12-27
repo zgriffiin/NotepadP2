@@ -3,22 +3,15 @@
 
 mod common;
 
-use common::data::{note, session_file, session_json, start_on, text_file, texts};
+use common::data::{hold, note, session_file, session_json, start_on, text_file, texts};
 use common::{TestApp, file, folder, start_in, start_with};
 use egui::Key;
-use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
 use windows_sys::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
-
-/// Holds a file, so no other program can read or replace it.
-fn hold(path: &Path) -> File {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).share_mode(0).open(path).unwrap()
-}
 
 fn is_told(app: &TestApp, start: &str) -> bool {
     app.labels().iter().any(|l| l.starts_with(start))
@@ -72,6 +65,40 @@ fn the_user_is_told_each_time_writing_starts_to_fail() {
         std::thread::sleep(Duration::from_millis(500));
         app.settle();
     }
+}
+
+#[test]
+fn the_warning_that_notes_are_not_backed_up_stays_beside_other_messages() {
+    let problem = "Couldn't back up your notes and unsaved changes.";
+    let data = folder();
+    let mut app = start_on(&data);
+    note(&mut app, "0");
+    drop(app);
+    let mut app = start_on(&data);
+    app.app_mut()
+        .open((1..=6).map(|i| folder().join(format!("gone{i}.txt"))).collect());
+    wait(&mut app);
+    let held = hold(&text_file(&data, "0"));
+    app.click("0");
+    app.type_text("1");
+    app.wait("the warning", |app| is_told(app, problem));
+    app.ctrl(Key::N);
+    app.command("Close other tabs");
+    assert!(is_told(&app, "1 tab closed.") && is_told(&app, problem));
+    assert!(app.sees("4 more problems"), "{:?}", app.labels());
+    // Esc shows the others.
+    for shown in [&["gone3", "gone4", "gone5"][..], &["gone6"], &[]] {
+        app.press(Key::Escape);
+        let labels = app.labels();
+        let told: Vec<&String> = labels.iter().filter(|l| l.starts_with("Couldn't open")).collect();
+        assert_eq!(told.len(), shown.len(), "{told:?}");
+        assert!(
+            told.iter().zip(shown).all(|(told, name)| told.contains(name)),
+            "{told:?}"
+        );
+    }
+    assert!(!is_told(&app, problem));
+    drop(held);
 }
 
 #[test]

@@ -11,7 +11,8 @@ use crate::files::Stamp;
 use crate::fsutil::TEMP;
 use crate::present::Kind;
 use crate::store::{Store, retry};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -68,10 +69,15 @@ pub struct ClosedRecord {
     pub tab: Record,
 }
 
-#[derive(Default)]
+/// Each tab is read by itself, so one that is damaged, or that a later version wrote, does not
+/// take the others with it.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Saved {
     pub active: u64,
+    #[serde(deserialize_with = "each")]
     pub tabs: Vec<Record>,
+    #[serde(deserialize_with = "each")]
     pub closed: Vec<ClosedRecord>,
     /// The texts that are deleted after this is written.
     pub gone: Vec<String>,
@@ -79,53 +85,20 @@ pub struct Saved {
     pub not_saved: Vec<String>,
 }
 
-/// `Saved` as it is in the file. Each tab is read by itself, so one that is damaged, or that a
-/// later version wrote, does not take the others with it.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Stored {
-    active: u64,
-    tabs: Vec<Value>,
-    closed: Vec<Value>,
-    gone: Vec<String>,
-    not_saved: Vec<String>,
+fn each<'a, T: DeserializeOwned, D: Deserializer<'a>>(list: D) -> Result<Vec<T>, D::Error> {
+    let values = Vec::<Value>::deserialize(list)?.into_iter();
+    Ok(values.filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
 
 impl Saved {
-    fn load(store: &Store, name: &str) -> Option<Self> {
-        fn each<T: for<'a> Deserialize<'a>>(values: Vec<Value>) -> Vec<T> {
-            values
-                .into_iter()
-                .filter_map(|v| serde_json::from_value(v).ok())
-                .collect()
-        }
-        let stored: Stored = store.load(name)?;
-        let mut saved = Self {
-            active: stored.active,
-            tabs: each(stored.tabs),
-            closed: each(stored.closed),
-            gone: stored.gone,
-            not_saved: stored.not_saved,
-        };
+    /// `None` when there is no list, or a damaged one.
+    fn load(store: &Store, name: &str) -> io::Result<Option<Self>> {
+        let mut saved: Option<Self> = store.load(name)?;
         // Any other name could lead to a file that is not a text of the app.
-        for record in saved.records() {
+        for record in saved.iter_mut().flat_map(Self::records) {
             record.text = record.text.take().filter(|name| parts(name).is_some());
         }
-        Some(saved)
-    }
-
-    fn save(&self, store: &Store, name: &str) {
-        fn each<T: Serialize>(records: &[T]) -> Vec<Value> {
-            records.iter().filter_map(|r| serde_json::to_value(r).ok()).collect()
-        }
-        let stored = Stored {
-            active: self.active,
-            tabs: each(&self.tabs),
-            closed: each(&self.closed),
-            gone: self.gone.clone(),
-            not_saved: self.not_saved.clone(),
-        };
-        store.save(name, &stored);
+        Ok(saved)
     }
 
     fn records(&mut self) -> impl Iterator<Item = &mut Record> {
@@ -143,6 +116,9 @@ pub struct Found {
     pub is_damaged: bool,
     /// Another program holds texts of a window that ended, so its tabs come at a later start.
     pub is_held: bool,
+    /// Why the tabs of the last time cannot be read now. This start has a folder of its own then,
+    /// as another window has, and a later one brings both together.
+    pub unread: Option<io::Error>,
 }
 
 /// The folder of this window in the data folder.
@@ -162,11 +138,22 @@ impl Slot {
     /// takes the tabs of other windows that ended.
     pub fn open(store: &Store) -> Result<(Self, Found), String> {
         let folder = store.folder().ok_or("There is no data folder.")?;
-        let mut locks = Vec::new();
-        let (number, lock) = free_slot(folder)?;
-        locks.push(lock);
+        let (mut number, mut lock) = free_slot(folder, 1)?;
+        let mut unread = None;
+        let mut found = loop {
+            match read(store, &slot_name(number)) {
+                Ok(found) => break found,
+                Err(why) => {
+                    unread.get_or_insert(why);
+                    (number, lock) = free_slot(folder, number + 1)?;
+                }
+            }
+        };
+        // The notes are only out of reach, so there is nothing to import.
+        found.is_first_start &= unread.is_none();
+        found.unread = unread;
+        let mut locks = vec![lock];
         let name = slot_name(number);
-        let mut found = read(store, &name);
         let mut adopted = Vec::new();
         for other in (2..).map(slot_name).take_while(|other| folder.join(other).is_dir()) {
             if number == 1
@@ -216,7 +203,7 @@ impl Slot {
         self.gone.extend(unused.iter().cloned());
         self.gone.drain(..self.gone.len().saturating_sub(GONE_KEPT));
         saved.gone.clone_from(&self.gone);
-        saved.save(store, &format!("{}/{FILE}", self.name));
+        store.save(&format!("{}/{FILE}", self.name), &saved);
         for text in unused {
             store.delete(&format!("{}/{text}", self.name));
             self.texts.remove(&text);
@@ -235,21 +222,19 @@ fn slot_name(number: usize) -> String {
     }
 }
 
-/// The number of the first folder that no window uses, and the lock on it.
-fn free_slot(folder: &Path) -> Result<(usize, File), String> {
+/// The number of the first folder from `first` on that no window uses, and the lock on it.
+fn free_slot(folder: &Path, first: usize) -> Result<(usize, File), String> {
     let end = std::time::Instant::now() + WAIT;
-    loop {
-        if let Some(lock) = lock_slot(&folder.join(slot_name(1)))? {
-            return Ok((1, lock));
-        }
-        if std::time::Instant::now() > end {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    for number in 2.. {
-        if let Some(lock) = lock_slot(&folder.join(slot_name(number)))? {
-            return Ok((number, lock));
+    for number in first.. {
+        loop {
+            if let Some(lock) = lock_slot(&folder.join(slot_name(number)))? {
+                return Ok((number, lock));
+            }
+            // Only the first one is worth waiting for: a window that closes now has it.
+            if number > 1 || std::time::Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     unreachable!("a new folder is always free")
@@ -270,36 +255,40 @@ fn lock_slot(folder: &Path) -> Result<Option<File>, String> {
     }
 }
 
-/// Reads the session in a folder, or else the one from the start before.
-fn read(store: &Store, slot: &str) -> Found {
+/// Reads the session in a folder, or else the one from the start before. It is an error when
+/// another program keeps one of them from being read.
+fn read(store: &Store, slot: &str) -> io::Result<Found> {
     let (file, backup) = (format!("{slot}/{FILE}"), format!("{slot}/{BACKUP}"));
-    if let Some(saved) = Saved::load(store, &file) {
-        saved.save(store, &backup);
-        return Found {
+    if let Some(saved) = Saved::load(store, &file)? {
+        store.save(&backup, &saved);
+        return Ok(Found {
             saved,
             ..Found::default()
-        };
+        });
     }
     let there = |name: &str| store.folder().is_some_and(|f| f.join(name).exists());
     let was_used = there(&file) || there(&backup);
-    let mut saved = Saved::load(store, &backup).unwrap_or_default();
+    let mut saved = Saved::load(store, &backup)?.unwrap_or_default();
     // The session that knew which texts are no longer needed is lost, so all are kept.
     saved.gone.clear();
     let texts = store.folder().map(|f| texts_in(&f.join(slot))).unwrap_or_default();
-    Found {
+    Ok(Found {
         saved,
         is_first_start: !was_used && texts.is_empty(),
         is_damaged: was_used,
-        is_held: false,
-    }
+        ..Found::default()
+    })
 }
 
 /// Moves the tabs of a window that ended into `saved`. Its session file is deleted when `saved`
 /// is on disk; if the app ends before that, the same tabs are found again and known by their ids.
-/// A tab whose text cannot be moved now stays there, and then this returns false.
+/// A tab whose text cannot be moved now stays there, and then this returns false. So do all of
+/// them when their list cannot be read now.
 fn adopt(store: &Store, saved: &mut Saved, slot: &str, other: &str) -> bool {
     let Some(folder) = store.folder() else { return false };
-    let found = read(store, other).saved;
+    let Ok(Found { saved: found, .. }) = read(store, other) else {
+        return false;
+    };
     let mut held = HashSet::new();
     for text in texts_in(&folder.join(other)) {
         let from = folder.join(other).join(&text);

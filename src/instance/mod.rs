@@ -37,8 +37,8 @@ pub use win::NamedLock;
 /// How long a NotepadP2 waits for others started at the same moment.
 const LAUNCH_WAIT: Duration = Duration::from_secs(20);
 /// How long it waits for a window that is closing to be gone. That one waits up to ten seconds
-/// for a save.
-const CLOSING_WAIT: Duration = Duration::from_secs(15);
+/// for a save, and then up to ten for its own files.
+const CLOSING_WAIT: Duration = Duration::from_secs(25);
 /// How long a sender waits for a receiver that is busy with another sender.
 const PIPE_WAIT: Duration = Duration::from_secs(2);
 /// How long a receiver gives a sender to write its message.
@@ -138,7 +138,7 @@ fn hand_over(names: &Names, files: &[PathBuf]) -> bool {
         .iter()
         .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
         .collect();
-    let Ok(message) = message::encode(&paths) else {
+    let Some(message) = message::encode(&paths) else {
         return false;
     };
     let names = names.clone();
@@ -218,5 +218,5 @@ fn read_request(pipe: &mut Pipe, deadline: Instant) -> io::Result<Vec<PathBuf>> 
     }
     let mut bytes = vec![0u8; length];
     pipe.read_exact(&mut bytes, deadline)?;
-    message::decode(&bytes).map_err(|invalid| io::Error::other(format!("{invalid:?}")))
+    message::decode(&bytes).ok_or_else(|| io::Error::other("not a message of this program"))
 }

@@ -37,6 +37,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - Files open from the command line, by drag and drop, and from Windows Explorer into the window that is open.
 - Encoding and line ends are detected and kept: UTF-8 with or without a byte order mark, UTF-16, and Windows-1252. A save changes nothing but what the user changed. When a character does not fit the file's encoding, the app says so and offers to save as UTF-8.
 - When another program changes an open file, the tab shows the new text if there are no unsaved changes, and otherwise asks which version to keep. A file that was deleted stays open and says so.
+- "Save as" onto a file that another tab has leaves one tab. When the other tab has unsaved changes, both stay.
 - Recent files are in the commands box.
 - A file that is not text opens read-only or is refused with a clear message, and is never damaged.
 

@@ -28,8 +28,10 @@ pub enum Kind {
 impl Kind {
     /// The kind of a file with this name. A note, which has no name, is plain text.
     pub fn of(path: Option<&Path>) -> Self {
-        let extension = path.and_then(Path::extension).unwrap_or_default();
-        match extension.to_string_lossy().to_lowercase().as_str() {
+        let name = path.and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+        // Also of a file whose name is only that, as ".env".
+        let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+        match extension.to_lowercase().as_str() {
             "md" | "markdown" => Self::Markdown,
             "xml" | "xsd" | "xsl" | "xslt" | "config" | "svg" => Self::Xml,
             "html" | "htm" => Self::Html,

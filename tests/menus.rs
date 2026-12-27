@@ -154,6 +154,27 @@ fn shortcuts_make_way_for_what_is_open_in_front() {
     assert_eq!(app.tabs().len(), 2);
 }
 
+/// A shortcut with Shift does not do what the same one without Shift does, also when its own
+/// command cannot be used now.
+#[test]
+fn shift_does_not_run_the_command_without_shift() {
+    let mut app = notes(&["one"]);
+    app.ctrl_shift(Key::Z);
+    assert_eq!(app.text(), "one", "there is nothing to redo, and nothing is undone");
+    app.ctrl(Key::Z);
+    app.ctrl_shift(Key::Z);
+    assert_eq!(app.text(), "one", "redo");
+    app.ctrl_shift(Key::N);
+    assert_eq!(app.tabs(), ["one"], "numbered lists are for Markdown");
+    // On many keyboards, these keys need Shift.
+    let size = app.app().settings.text_size();
+    app.ctrl_shift(Key::Plus);
+    app.ctrl_shift(Key::Equals);
+    assert_eq!(app.app().settings.text_size(), size + 2.0);
+    app.ctrl_shift(Key::Minus);
+    assert_eq!(app.app().settings.text_size(), size + 1.0);
+}
+
 #[test]
 fn closed_tabs_come_back_in_their_order() {
     let mut app = notes(&["one", "two", "three", "four"]);

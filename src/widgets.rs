@@ -48,28 +48,21 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
 }
 
 /// A square icon button. `label` is its tooltip and accessible name.
-pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Response {
+pub fn icon_button(ui: &mut Ui, icon: &str, label: &str) -> Response {
     let p = theme::palette(ui);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
     if ui.is_rect_visible(rect) {
-        let hot = enabled && (resp.hovered() || resp.is_pointer_button_down_on());
-        if hot {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, CornerRadius::same(6), p.surface_hover);
         }
         focus_ring(ui, &resp, rect, &p);
-        let color = if enabled {
-            p.text
-        } else {
-            p.text_weak.gamma_multiply(0.5)
-        };
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             icon,
             theme::icons(16.0),
-            color,
+            p.text,
         );
     }
     resp.on_hover_text(label)
