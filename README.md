@@ -21,7 +21,7 @@ No account, no cloud, no toolbar to study.
 
 ## Why NotepadP2
 
-Many people keep a text editor open all day with dozens of tabs: notes that were never saved to a file, an XML export, a log, a list for tomorrow. NotepadP2 is made for that. It has the tools for daily work with text files, and keeps them out of sight until you ask for them. The window shows your text, a list of tabs and four buttons.
+Many people keep a text editor open all day with dozens of tabs: notes that were never saved to a file, an XML export, a log, a list for tomorrow. NotepadP2 is made for that. It has the tools for daily work with text files, and keeps them out of sight until you ask for them. The window shows your text, a list of tabs and a few buttons.
 
 | | |
 |---|---|
