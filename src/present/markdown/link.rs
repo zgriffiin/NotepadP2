@@ -111,6 +111,14 @@ impl Markdown {
             // The new text takes the place of all that was selected.
             let is_put = self.put(doc, range, "", doc::Kind::Whole);
             self.sync(doc);
+            if let Some((span, para)) = self.link_around(doc)
+                && matches!(span.kind, inline::Kind::Link(_))
+            {
+                // What is left of another link stays as it is.
+                let is_start = para.index(doc.selection().head) == span.inside().start;
+                let beside = if is_start { span.open.start } else { span.close.end };
+                doc.select(Selection::caret(para.at[beside]));
+            }
             if is_put && self.link_here(doc).is_some() {
                 return self.set_link(doc, link);
             }
@@ -166,8 +174,7 @@ impl Markdown {
             inside.push(text, &marks);
         }
         inside.link(address);
-        let here = self.here_at(doc, para.start());
-        if text.is_some() && matches!(here.read.kind, Kind::TableHead | Kind::TableRow) {
+        if text.is_some() && self.is_in_table(doc, para.start()) {
             // Without the backslash, it would end the cell.
             let ends = inside.cells.iter_mut().filter(|c| c.shown == '|');
             ends.for_each(|cell| cell.raw = Some("\\|".into()));
@@ -185,6 +192,10 @@ impl Markdown {
         }
     }
 
+    fn is_in_table(&self, doc: &Document, at: usize) -> bool {
+        matches!(self.here_at(doc, at).read.kind, Kind::TableHead | Kind::TableRow)
+    }
+
     fn change_link(&self, doc: &mut Document, span: &Span, para: &Para, link: &Link, old: &Link) {
         let whole = para.at[span.open.start]..para.at[span.close.end];
         let is_same = link.text == old.text;
@@ -199,8 +210,10 @@ impl Markdown {
             // The text keeps its looks when it stays the same.
             let text = if is_same {
                 doc.slice(para.at[span.open.end]..para.at[span.close.start])
+            } else if self.is_in_table(doc, whole.start) {
+                escaped(text_of(link)).replace('|', "\\|")
             } else {
-                self.escaped(&self.here_at(doc, whole.start), &escaped(text_of(link)))
+                escaped(text_of(link))
             };
             if address.is_empty() {
                 text

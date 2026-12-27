@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 /// A paragraph with more signs than this shows them as they are, so it never takes long.
 const MOST_SIGNS: usize = 8000;
+/// The same for spans inside each other.
+const MOST_NESTED: usize = 100;
 /// How long the name of a link can be, and how many brackets an address can have in each other.
 const LONGEST_NAME: usize = 999;
 const DEEPEST: usize = 32;
@@ -86,6 +88,8 @@ struct Finder<'a> {
     missing: Vec<&'static str>,
     /// Where signs were found, and from where on they were looked for.
     found: Vec<(&'static str, Range<usize>)>,
+    /// Where the addresses without signs are.
+    bare: Vec<usize>,
 }
 
 pub fn is_sign(c: char) -> bool {
@@ -105,6 +109,7 @@ pub fn spans(text: &[char], addresses: &Addresses) -> Vec<Span> {
         signs: 0,
         missing: Vec::new(),
         found: Vec::new(),
+        bare: Vec::new(),
     };
     while finder.at < text.len() {
         finder.step();
@@ -115,6 +120,14 @@ pub fn spans(text: &[char], addresses: &Addresses) -> Vec<Span> {
     finder.pair(0);
     let mut spans = finder.spans;
     spans.sort_by_key(|s| (s.open.start, std::cmp::Reverse(s.close.end)));
+    let mut ends: Vec<usize> = Vec::new();
+    for span in &spans {
+        while ends.pop_if(|end| *end <= span.open.start).is_some() {}
+        ends.push(span.close.end);
+        if ends.len() > MOST_NESTED {
+            return Vec::new();
+        }
+    }
     spans
 }
 
@@ -304,9 +317,15 @@ impl Finder<'_> {
         let (url, end) = self.target().or_else(|| self.named(text))?;
         self.pair(bracket.runs);
         // An address in the text of a link is only text.
-        let inside = self.spans.split_off(bracket.spans);
-        let is_text = |s: &Span| s.open.is_empty() && matches!(s.kind, Kind::Address(_));
-        self.spans.extend(inside.into_iter().filter(|s| !is_text(s)));
+        let mut has_address = false;
+        while self.bare.pop_if(|at| *at > bracket.open.start).is_some() {
+            has_address = true;
+        }
+        if has_address {
+            let inside = self.spans.split_off(bracket.spans);
+            let is_text = |s: &Span| s.open.is_empty() && matches!(s.kind, Kind::Address(_));
+            self.spans.extend(inside.into_iter().filter(|s| !is_text(s)));
+        }
         let kind = if bracket.open.len() == 2 {
             Kind::Image(url)
         } else {
@@ -396,6 +415,7 @@ impl Finder<'_> {
             return None;
         }
         let url: String = rest[..end].iter().collect();
+        self.bare.push(at);
         self.add(Kind::Address(url.into()), at..at, at + end..at + end)
     }
 }

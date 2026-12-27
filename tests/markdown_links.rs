@@ -30,78 +30,100 @@ fn a_link_is_made_changed_and_removed_in_its_box() {
 
 /// What is selected, what the box then has as the text, the text typed over it, the source
 /// after the address is entered, and what shows.
+const MADE: &[(&str, &str, &str, &str, &str)] = &[
+    ("one ‸ two", "", "a site", "one [a site‸](u.md) two", "one a site two"),
+    (
+        "one «two\n\nthree» four",
+        "two three",
+        "",
+        "one [two](u.md)\n\n[three](u.md) four",
+        "one two\n\nthree four",
+    ),
+    ("- «a\n- b»", "a b", "", "- [a](u.md)\n- [b](u.md)", "• a\n• b"),
+    (
+        "| «aa | bb» |\n|--|--|\n| c | d |",
+        "aa bb",
+        "",
+        "| [aa](u.md) | [bb](u.md) |\n|--|--|\n| c | d |",
+        "aa\tbb\n\nc\td",
+    ),
+    (
+        "one **«two** three» four",
+        "two three",
+        "",
+        "one [**two** three](u.md) four",
+        "one two three four",
+    ),
+    (
+        "one **tw«o** three» four",
+        "o three",
+        "",
+        "one **tw**[**o** three](u.md) four",
+        "one two three four",
+    ),
+    ("«x [y](b.md) z»", "x y z", "", "[x y z](u.md)", "x y z"),
+    ("a[«b» c", "b", "", "a[[b](u.md) c", "a[b c"),
+    ("«a [b] c»", "a [b] c", "", "[a \\[b\\] c](u.md)", "a [b] c"),
+    ("**«a» b**", "a", "new", "**[new](u.md) b**", "new b"),
+    ("«one\n\ntwo»", "one two", "new", "[new](u.md)", "new"),
+    (
+        "see https://exa‸mple.org now",
+        "https://example.org",
+        "site",
+        "see [site](u.md) now",
+        "see site now",
+    ),
+    (
+        "see https://exa«mple.org now»",
+        "mple.org now",
+        "",
+        "see [https://example.org now](u.md)",
+        "see https://example.org now",
+    ),
+    (
+        "«see ![cat](c.png)»",
+        "see cat",
+        "",
+        "[see ![cat](c.png)](u.md)",
+        "see cat",
+    ),
+    ("# «Title»", "Title", "", "# [Title](u.md)", "Title"),
+    ("‸", "", "new", "[new](u.md)", "new"),
+    (
+        "a [lin«k](x)\n\nb» c",
+        "k b",
+        "new",
+        "a [lin](x)[new](u.md) c",
+        "a linnew c",
+    ),
+    (
+        "a «b\n\n[li»nk](x) c",
+        "b li",
+        "new",
+        "a [new](u.md)[nk](x) c",
+        "a newnk c",
+    ),
+    (
+        "| a |\n|--|\n| [q‸](x) |",
+        "q",
+        "s\\|t",
+        "| a |\n|--|\n| [s\\\\\\|t](u.md) |",
+        "a\n\ns\\|t",
+    ),
+    ("‸", "", "t]x", "[t\\]x](u.md)", "t]x"),
+    (
+        "| a |\n|--|\n| ‸ |",
+        "",
+        "q|r",
+        "| a |\n|--|\n| [q\\|r](u.md) |",
+        "a\n\nq|r",
+    ),
+];
+
 #[test]
 fn a_link_is_made_of_all_kinds_of_text() {
-    let cases = [
-        ("one ‸ two", "", "a site", "one [a site‸](u.md) two", "one a site two"),
-        (
-            "one «two\n\nthree» four",
-            "two three",
-            "",
-            "one [two](u.md)\n\n[three](u.md) four",
-            "one two\n\nthree four",
-        ),
-        ("- «a\n- b»", "a b", "", "- [a](u.md)\n- [b](u.md)", "• a\n• b"),
-        (
-            "| «aa | bb» |\n|--|--|\n| c | d |",
-            "aa bb",
-            "",
-            "| [aa](u.md) | [bb](u.md) |\n|--|--|\n| c | d |",
-            "aa\tbb\n\nc\td",
-        ),
-        (
-            "one **«two** three» four",
-            "two three",
-            "",
-            "one [**two** three](u.md) four",
-            "one two three four",
-        ),
-        (
-            "one **tw«o** three» four",
-            "o three",
-            "",
-            "one **tw**[**o** three](u.md) four",
-            "one two three four",
-        ),
-        ("«x [y](b.md) z»", "x y z", "", "[x y z](u.md)", "x y z"),
-        ("a[«b» c", "b", "", "a[[b](u.md) c", "a[b c"),
-        ("«a [b] c»", "a [b] c", "", "[a \\[b\\] c](u.md)", "a [b] c"),
-        ("**«a» b**", "a", "new", "**[new](u.md) b**", "new b"),
-        ("«one\n\ntwo»", "one two", "new", "[new](u.md)", "new"),
-        (
-            "see https://exa‸mple.org now",
-            "https://example.org",
-            "site",
-            "see [site](u.md) now",
-            "see site now",
-        ),
-        (
-            "see https://exa«mple.org now»",
-            "mple.org now",
-            "",
-            "see [https://example.org now](u.md)",
-            "see https://example.org now",
-        ),
-        (
-            "«see ![cat](c.png)»",
-            "see cat",
-            "",
-            "[see ![cat](c.png)](u.md)",
-            "see cat",
-        ),
-        ("# «Title»", "Title", "", "# [Title](u.md)", "Title"),
-        ("‸", "", "new", "[new](u.md)", "new"),
-        ("‸", "", "t]x", "[t\\]x](u.md)", "t]x"),
-        (
-            "| a |\n|--|\n| ‸ |",
-            "",
-            "q|r",
-            "| a |\n|--|\n| [q\\|r](u.md) |",
-            "a\n\nq|r",
-        ),
-    ];
     let mut wrong = Vec::new();
-    for (before, text, typed, after, screen) in cases {
+    for (before, text, typed, after, screen) in MADE.iter().copied() {
         let mut app = open(before);
         app.ctrl(Key::K);
         let text_field = |app: &TestApp| {

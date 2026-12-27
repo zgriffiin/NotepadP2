@@ -209,8 +209,8 @@ impl Markdown {
     pub fn is_check_near(&self, doc: &Document) -> bool {
         let mut lines = self.selected_lines(doc);
         let has_box = |line: usize| {
-            let first = self.here(doc, self.lines.block(line).start);
-            first.read.item.is_some_and(|item| item.task.is_some())
+            let first = self.lines.line(doc.text(), self.lines.block(line).start);
+            first.item.is_some_and(|item| item.task.is_some())
         };
         self.lines.is_current(doc) && (lines.len() > MOST_LINES || lines.any(has_box))
     }

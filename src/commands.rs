@@ -103,7 +103,13 @@ pub fn shortcuts(app: &mut App, ctx: &Context) {
     shortcuts.sort_by_key(|(k, _)| !(k.modifiers.shift || k.modifiers.alt));
     let in_field = ctx.text_edit_focused() && !app.find.undo_is_for_text;
     for (keys, command) in shortcuts {
-        if !belongs_to_field(keys, in_field) && (command.when)(app) && ctx.input_mut(|i| i.consume_shortcut(keys)) {
+        // `when` can take a while, so it is only asked for the keys that are pressed.
+        let is_pressed = ctx.input(|i| i.key_pressed(keys.logical_key));
+        if is_pressed
+            && !belongs_to_field(keys, in_field)
+            && (command.when)(app)
+            && ctx.input_mut(|i| i.consume_shortcut(keys))
+        {
             app.run_shortcut(command, ctx);
         }
     }

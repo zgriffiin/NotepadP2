@@ -303,6 +303,30 @@ impl Markdown {
         true
     }
 
+    /// Moves the selected lines of code in or out, after the signs of what the code is in.
+    fn tab_in_code(&self, doc: &mut Document, shift: bool) -> bool {
+        let lines = self.selected_lines(doc);
+        if lines.len() < 2 && !shift {
+            return false;
+        }
+        let mut edits = Vec::new();
+        for line in lines.filter(|&line| self.lines.kind(line) == Kind::Code) {
+            let here = self.here(doc, line);
+            let start = here.text_start();
+            let text = &here.chars[here.read.text.clone()];
+            let spaces = text.iter().take(4).take_while(|c| **c == ' ').count();
+            if shift {
+                let len = spaces.max(usize::from(text.first() == Some(&'\t')));
+                edits.push(Edit::new(start..start + len, ""));
+            } else if !here.is_empty() {
+                edits.push(Edit::new(start..start, "\t"));
+            }
+        }
+        edits.retain(|e| !e.range.is_empty() || !e.text.is_empty());
+        crate::edits::change_lines(doc, edits);
+        true
+    }
+
     fn tab(&mut self, doc: &mut Document, shift: bool) -> bool {
         let selection = doc.selection();
         let here = self.here_at(doc, selection.head);
@@ -311,7 +335,8 @@ impl Markdown {
                 self.next_cell(doc, &here, selection.head, shift);
                 true
             }
-            Kind::Code | Kind::Front | Kind::Html | Kind::FenceAlone => false,
+            Kind::Code => self.tab_in_code(doc, shift),
+            Kind::Front | Kind::Html | Kind::FenceAlone => false,
             _ => {
                 if self.shift_items(doc, shift) || shift || !selection.is_empty() {
                     return true;

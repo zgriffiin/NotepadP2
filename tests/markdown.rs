@@ -309,6 +309,10 @@ fn the_hint_of_a_link_says_where_it_goes() {
             "https://bank.com@evil.org/x\nThis opens evil.org\nCtrl+click to open".to_owned(),
         ),
         (
+            "https:///bank.com@evil.org",
+            "https:///bank.com@evil.org\nThis opens evil.org\nCtrl+click to open".to_owned(),
+        ),
+        (
             &format!("https://bank.com:{long}@evil.org/x"),
             format!(
                 "https://bank.com:{}…\nThis opens evil.org\nCtrl+click to open",

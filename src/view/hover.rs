@@ -32,7 +32,11 @@ impl View {
 fn hidden_site(address: &str) -> Option<&str> {
     let (scheme, rest) = address.split_once("://")?;
     let is_web = ["http", "https"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
-    let whole = rest.split(['/', '\\', '?', '#']).next()?;
+    // Browsers take any number of these signs for two.
+    let whole = rest
+        .trim_start_matches(['/', '\\'])
+        .split(['/', '\\', '?', '#'])
+        .next()?;
     let (_, site) = whole.rsplit_once('@')?;
     is_web.then_some(site)
 }

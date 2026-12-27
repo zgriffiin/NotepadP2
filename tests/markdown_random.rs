@@ -249,6 +249,7 @@ fn a_file_full_of_open_signs_opens_quickly() {
         many("> ```a\nx\n") + "```\n",
         many("- ```a\n") + "```\n",
         many("[](a (") + ")",
+        "![".repeat(2_600) + &"a](b)".repeat(2_600),
         format!("| a | b |\n|--|--|\n| {} | b |\n", "a ".repeat(9_000))
             + &format!("| {} | b |\n", "a ".repeat(4_000)).repeat(20),
         named,
@@ -257,6 +258,9 @@ fn a_file_full_of_open_signs_opens_quickly() {
         let start = std::time::Instant::now();
         let mut app = open(&source);
         app.type_text("a");
+        app.press(Key::End);
+        app.press(Key::ArrowLeft);
+        app.type_text("c");
         app.ctrl(Key::End);
         app.type_text("b");
         let time = start.elapsed();

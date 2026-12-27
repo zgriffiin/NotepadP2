@@ -86,7 +86,7 @@ fn long_blocks_and_selections_are_quick() {
     let paragraphs = ("Some words in **bold** text here.\n".repeat(250) + "\n").repeat(40);
     let up = &[Press(Key::PageUp); 8];
     let all = With(Modifiers::COMMAND, Key::A);
-    let cases: [(&str, String, &[Do], &str); 5] = [
+    let cases: [(&str, String, &[Do], &str); 6] = [
         ("up in code", code, up, "select 1\n```\n"),
         ("numbers", list, &[all, Run("Numbered list")], "\n30000. item\n"),
         (
@@ -96,6 +96,12 @@ fn long_blocks_and_selections_are_quick() {
             "\n- Some words in **bold** text here.\n\n",
         ),
         ("bold", paragraph.clone(), &[all, BOLD], "**Some words.**\n"),
+        (
+            "bold over links",
+            ("Some words [here](a.md) and there.\n".repeat(280) + "\n").repeat(20),
+            &[all, BOLD],
+            " [here](a.md) and there.**\n\n",
+        ),
         (
             "check",
             paragraph,
@@ -191,9 +197,10 @@ fn nothing_shows_as_it_was_before_an_edit() {
 }
 
 /// Enter over a selection is one step for undo everywhere, and a line end of two characters
-/// stays whole where the lines around code go.
+/// stays whole where the lines around code go. Tab keeps the signs before code.
 #[test]
-fn enter_and_code_in_one_step() {
+fn enter_tab_and_code_in_one_step() {
+    let back = With(Modifiers::SHIFT, Key::Tab);
     for (before, step, after) in [
         ("<div>«abc»def", Press(Key::Enter), "<div>\n‸def"),
         ("---\na: «b»c\n---\n", Press(Key::Enter), "---\na: \n‸c\n---\n"),
@@ -203,6 +210,14 @@ fn enter_and_code_in_one_step() {
             BACK,
             "a ‸\n\n```\r\nde\r\nx\r\n```\r\nend",
         ),
+        (
+            "> ```\n> a«b\n>\n> c»d\n> ```",
+            Press(Key::Tab),
+            "> ```\n> \ta«b\n>\n> \tc»d\n> ```",
+        ),
+        ("> ```\n>   a«b\n> \tc»d\n> ```", back, "> ```\n> a«b\n> c»d\n> ```"),
+        ("> t«w\n>\n>     tw»o", Press(Key::Tab), "> t«w\n>\n>     \ttw»o"),
+        ("```\na\n  b‸\n```", back, "```\na\nb‸\n```"),
     ] {
         let mut app = open(before);
         act(&mut app, step);

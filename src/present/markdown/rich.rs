@@ -74,6 +74,8 @@ pub struct Written {
     pub ends: Vec<usize>,
 }
 
+const LOOKS: [Mark; 3] = [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike];
+
 impl Rich {
     /// The characters `range` of a paragraph. `raw` gives the source between two positions.
     pub fn new(para: &Para, range: Range<usize>, raw: impl Fn(Range<usize>) -> String) -> Self {
@@ -225,7 +227,7 @@ impl Rich {
     /// and from a sign such as a colon with a letter right outside.
     fn tidy(&mut self, before: Option<char>, after: Option<char>) {
         let kinds: Vec<Mark> = self.cells.iter().flat_map(|c| c.marks.iter().copied()).collect();
-        for mark in [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike] {
+        for mark in LOOKS {
             if !has(&kinds, mark) {
                 continue;
             }
@@ -241,6 +243,29 @@ impl Rich {
         if kinds.iter().any(|m| matches!(m, Mark::Link(_))) {
             self.tidy_links();
         }
+        for mark in LOOKS {
+            for other in LOOKS
+                .into_iter()
+                .filter(|o| !o.is(mark) && has(&kinds, *o) && has(&kinds, mark))
+            {
+                self.tidy_overlaps(mark, other);
+            }
+        }
+    }
+
+    /// A look that starts inside another one and goes on after its end is written in two parts,
+    /// so the spaces between them do not have it.
+    fn tidy_overlaps(&mut self, mark: Mark, other: Mark) {
+        let mut at = 0;
+        while at < self.cells.len() {
+            let end = self.run_end(at, mark);
+            let goes_on = end > at && self.cells.get(end).is_some_and(|c| has(&c.marks, other));
+            let len = |run: &[Cell]| run.iter().rev().take_while(|c| has(&c.marks, other)).count();
+            if goes_on && (1..end - at).contains(&len(&self.cells[at..end])) {
+                self.free_spaces(end, other);
+            }
+            at = end.max(at + 1);
+        }
     }
 
     /// Bold text that goes on across one end of a link is written in two parts, because the link
@@ -254,7 +279,7 @@ impl Rich {
                 continue;
             };
             let end = self.run_end(at, link);
-            for mark in [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike] {
+            for mark in LOOKS {
                 let goes_over = |i: usize| {
                     i > 0
                         && self.cells[i - 1..]
@@ -264,7 +289,7 @@ impl Rich {
                             .count()
                             == 2
                 };
-                let is_all = self.run_end(at, mark) >= end;
+                let is_all = self.cells[at..end].iter().all(|c| has(&c.marks, mark));
                 let (at_start, at_end) = (goes_over(at) && !is_all, goes_over(end) && !is_all);
                 if at_start {
                     self.free_spaces(at, mark);
@@ -386,7 +411,7 @@ impl Rich {
             let is_link = |m: &&Mark| matches!(m, Mark::Link(_));
             for link in cell.marks.iter().filter(|m| is_link(m) && is_new(m, &open)) {
                 let end = self.run_end(index, *link);
-                let ends_inside = |(m, _): &(Mark, String)| self.run_end(index, *m) < end;
+                let ends_inside = |(m, _): &(Mark, String)| !self.cells[index..end].iter().all(|c| has(&c.marks, *m));
                 keep = keep.min(open.iter().position(ends_inside).unwrap_or(keep));
             }
             for (_, close) in open.drain(keep..).rev() {

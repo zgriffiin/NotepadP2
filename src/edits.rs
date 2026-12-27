@@ -93,8 +93,8 @@ pub fn unindent(doc: &mut Document) {
     change_lines(doc, edits);
 }
 
-/// Makes edits at line starts. The same text stays selected.
-fn change_lines(doc: &mut Document, edits: Vec<Edit>) {
+/// Makes edits at the starts of lines or of what is in them. The same text stays selected.
+pub fn change_lines(doc: &mut Document, edits: Vec<Edit>) {
     let moved = |at: usize| {
         let mut to = at;
         for edit in edits.iter().filter(|e| e.range.start < at) {
