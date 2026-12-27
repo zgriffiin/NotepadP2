@@ -310,6 +310,43 @@ fn look() {
     }
 }
 
+/// The "New note" button after the last tab, with few tabs and with more than fit.
+#[test]
+#[ignore = "makes pictures to look at"]
+fn new_note_button() {
+    let new = "New note (Ctrl+N)";
+    for theme in ["light", "dark"] {
+        for count in [2, 35] {
+            let mut app = if count == 2 {
+                common::notes(&["Permit review meeting", ""])
+            } else {
+                start_with_many_tabs(None)
+            };
+            app.command(&format!("Use the {theme} theme"));
+            for side in ["right", "top"] {
+                if side == "top" {
+                    app.command("Show tabs at the top");
+                }
+                for (size, name) in [(common::SIZE, "normal"), (vec2(480.0, 320.0), "small")] {
+                    app.harness.set_size(size);
+                    app.harness.hover_at(app.rect("Text").center());
+                    app.harness.run_steps(20);
+                    app.picture(&format!("new-{side}-{count}-{name}-{theme}"));
+                }
+                app.harness.hover_at(app.rect(new).center());
+                app.harness.run_steps(30);
+                app.picture(&format!("new-{side}-{count}-hover-{theme}"));
+                app.harness.hover_at(app.rect("Text").center());
+                app.press(Key::F6);
+                app.press(Key::Tab);
+                app.harness.run_steps(20);
+                app.picture(&format!("new-{side}-{count}-focus-{theme}"));
+                app.press(Key::Escape);
+            }
+        }
+    }
+}
+
 fn states(app: &mut TestApp, place: &str, picture: &mut dyn FnMut(&mut TestApp, &str)) {
     let mut take = |app: &mut TestApp, name: &str| picture(app, &format!("{place}-{name}"));
     app.harness.hover_at(app.harness.get_by_label("Text").rect().center());

@@ -1,12 +1,12 @@
 # NotepadP2: what it is
 
-A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs, and four buttons.
+A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs with a button for a new note at its end, and three more buttons.
 
 ## Principles
 
 1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
 2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
-3. **One bar.** The tabs and four buttons (New note, Open file, Save, All commands) are the only controls in the window. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
+3. **One bar.** The tabs, a New note button after the last tab, and three buttons (Open file, Save, All commands) are the only controls in the window. A new note opens at the end of the list, so its button is where the note appears; when the tabs do not fit, the button stays in view and the tabs scroll. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
 
 ## How the owner works
 
