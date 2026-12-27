@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
-# Builds the NotepadP2 setup wizard: a release build of notepadp2.exe, packed by Inno Setup 6
+# Builds the NotepadP2 setup wizard: a release build of notepadp2.exe, packed by Inno Setup 6.7
 # from installer/notepadp2.iss into target\installer\NotepadP2-setup-<version>.exe.
-# Needs Inno Setup 6: winget install --id JRSoftware.InnoSetup --scope user
+# Needs Inno Setup 6.7 or later: winget install --id JRSoftware.InnoSetup --scope user
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 

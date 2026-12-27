@@ -14,6 +14,6 @@ Uninstalling keeps your settings, and the notes and changes that you have not sa
 
 ## Building the setup wizard
 
-`powershell -NoProfile -File scripts/build-installer.ps1` writes it to `target\installer`. It needs Inno Setup 6, and takes the version from `Cargo.toml`.
+`powershell -NoProfile -File scripts/build-installer.ps1` writes it to `target\installer`. It needs Inno Setup 6.7 or later, and takes the version from `Cargo.toml`.
 
 The workflow "Installer" builds it on a GitHub machine, and installs, updates and uninstalls it there (`scripts/test-installer.ps1`). Start it by hand after a change to the installer: `gh workflow run installer.yml --ref <branch>`. Do not test the setup on a PC where NotepadP2 is in use.
