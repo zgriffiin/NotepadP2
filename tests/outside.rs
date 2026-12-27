@@ -365,35 +365,107 @@ fn a_change_in_the_middle_of_a_file_that_also_grew_shows() {
 
 #[test]
 fn a_change_while_a_save_is_being_written_is_not_overwritten() {
-    let start = "A line of a large file\n".repeat(1_500_000);
-    for _ in 0..3 {
+    let start = "A line of a large file\n".repeat(50_000);
+    // Some programs write into the file, others put a new file in its place.
+    for (round, renames) in [false, true].into_iter().cycle().take(20).enumerate() {
         let path = file("large.txt", &start);
+        let theirs = file("theirs.txt", "theirs\n");
         let mut app = start_with(vec![path.clone()]);
         app.type_text("x");
         let writer = std::thread::spawn({
             let path = path.clone();
-            move || write_during_save(&path)
+            move || {
+                wait_for_new_version(&path);
+                // Windows may refuse for the moment in which the save replaces the file.
+                while if renames {
+                    std::fs::rename(&theirs, &path).is_err()
+                } else {
+                    std::fs::write(&path, "theirs\n").is_err()
+                } {}
+            }
         });
         save(&mut app);
         writer.join().unwrap();
         // Also when the save was faster, because the other program wrote last then.
-        assert!(std::fs::read(&path).unwrap() == b"theirs\n", "its text is lost");
+        let text = std::fs::read(&path).unwrap();
+        assert!(text == b"theirs\n", "its text is lost in round {round}");
         app.wait("the news", |app| app.sees(TWO_VERSIONS) || app.text() == "theirs\n");
     }
 }
 
-/// Changes the file once the new version of a save is there beside it.
-fn write_during_save(path: &Path) {
-    let end = Instant::now() + Duration::from_secs(3);
-    let is_temporary = |f: std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "tmp");
-    while Instant::now() < end {
-        let mut files = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
-        if files.any(is_temporary) {
-            break;
+#[test]
+fn a_file_that_takes_the_name_during_a_save_does_not_cost_the_one_before() {
+    for round in 0..10 {
+        let path = file("plan.txt", "one\n");
+        let mut app = start_with(vec![path.clone()]);
+        app.type_text("x");
+        let (done, over) = std::sync::mpsc::channel();
+        let other = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                while over.try_recv().is_err() {
+                    if let Ok(mut new) = std::fs::File::create_new(&path) {
+                        new.write_all(b"theirs\n").unwrap();
+                        return;
+                    }
+                }
+            }
+        });
+        save(&mut app);
+        let _ = done.send(());
+        other.join().unwrap();
+        if std::fs::read(&path).unwrap() == b"theirs\n" {
+            let folder = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+            let mut texts = folder.map(|f| std::fs::read(f.path()).unwrap());
+            assert!(texts.any(|text| text == b"one\n"), "round {round}");
+            app.wait("the question", |app| app.sees(TWO_VERSIONS));
         }
     }
-    // Windows may refuse for the moment in which the save replaces the file.
-    while std::fs::write(path, "theirs\n").is_err() {}
+}
+
+/// Waits until the new version of a save is there beside the file, and is written.
+fn wait_for_new_version(path: &Path) {
+    let end = Instant::now() + Duration::from_secs(3);
+    let is_temporary = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "tmp");
+    while Instant::now() < end {
+        let mut files = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+        if let Some(new) = files.find(is_temporary) {
+            while std::fs::File::open(new.path()).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {}
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_program_that_has_the_file_open_during_a_save_keeps_what_it_writes() {
+    let path = file("plan.txt", "one\n");
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("x");
+    let mut open = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        open.write_all(b"theirs\n").unwrap();
+    });
+    save(&mut app);
+    writer.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
+    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    assert_eq!(app.text(), "xone\n");
+}
+
+#[test]
+fn a_file_that_another_program_keeps_open_to_write_is_not_replaced() {
+    let path = file("plan.txt", "one\n");
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("x");
+    let open = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    save(&mut app);
+    let told = |l: &String| l.contains("used by another process");
+    assert!(app.labels().iter().any(told), "{:?}", app.labels());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    drop(open);
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "xone\n");
 }
 
 #[test]
