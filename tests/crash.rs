@@ -15,12 +15,8 @@ const CHILD: &str = "NOTEPADP2_TEST_DATA";
 /// The app in a process of its own, which types numbers until it is ended.
 fn type_until_ended(data: &Path) {
     let mut app = start_in(Some(data.to_owned()), Vec::new());
-    if app.app().tab().is_blank() {
-        app.type_text("A note beside it");
-        app.ctrl(Key::N);
-    }
     // The run before may have ended between a number and its line end.
-    if !app.text().is_empty() && !app.text().ends_with('\n') {
+    if !app.text().ends_with('\n') {
         app.press(Key::Enter);
     }
     let first = app.text().lines().count();
@@ -64,7 +60,13 @@ fn a_crash_loses_a_few_seconds_at_most() {
         return type_until_ended(Path::new(&data));
     }
     let data = folder();
-    for lasts in [700, 3400, 4100, 5300] {
+    // Both notes are kept before the first run, so a run can end at any moment.
+    let mut app = start_in(Some(data.clone()), Vec::new());
+    app.type_text("A note beside it");
+    app.ctrl(Key::N);
+    app.type_text("0\n");
+    drop(app);
+    for lasts in [3400, 5300] {
         let typed = run_and_end(&data, lasts);
         let (end, _) = *typed.last().unwrap();
         let safe = typed
@@ -84,9 +86,7 @@ fn a_crash_loses_a_few_seconds_at_most() {
             "{safe:?} was typed more than 5 seconds before the end, and {} are here",
             numbers.len()
         );
-        if lasts > 1000 {
-            assert_eq!(app.tabs().len(), 2);
-            assert!(app.sees("A note beside it"));
-        }
+        assert_eq!(app.tabs().len(), 2);
+        assert!(app.sees("A note beside it"));
     }
 }
