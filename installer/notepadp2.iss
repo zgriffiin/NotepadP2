@@ -138,35 +138,31 @@ begin
   end;
 end;
 
-{ Whether files of 1 MB can come and go in the folder, or the folder itself when it is missing. }
+{ Whether files of 1 MB can come and go in the folder. }
 function CanWrite(const Folder: String): Boolean;
 var
   Probe: String;
 begin
-  if DirExists(Folder) then begin
-    Probe := GenerateUniqueName(Folder, '.tmp');
-    Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
-    Result := DeleteFile(Probe) and Result;
-  end else
-    Result := CreateDir(Folder) and RemoveDir(Folder);
+  Probe := GenerateUniqueName(Folder, '.tmp');
+  Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
+  Result := DeleteFile(Probe) and Result;
 end;
 
-{ Whether NotepadP2 can keep its text when it closes: in its folder, and in the session folders in
-  that, which hold the notes. Without a folder, it could not make one, or it runs for another user. }
+{ Whether NotepadP2 surely keeps its text when it closes: in the folder "session", and in
+  "session-2" and so on for more windows. It makes "session" when it starts, so without that it
+  keeps nothing, or it runs for another user than setup, whose notes setup cannot check. }
 function CanKeepText: Boolean;
 var
-  Folder: String;
+  Data: String;
   Found: TFindRec;
 begin
-  Folder := ExpandConstant('{userappdata}\NotepadP2');
-  Result := CanWrite(Folder);
-  if not DirExists(Folder) then
-    Exit;
-  Result := Result and CanWrite(Folder + '\session');
-  if FindFirst(Folder + '\session-*', Found) then
+  Data := ExpandConstant('{userappdata}\NotepadP2\');
+  Result := DirExists(Data + 'session') and CanWrite(Data) and CanWrite(Data + 'session');
+  if FindFirst(Data + 'session-*', Found) then
     try
       repeat
-        Result := Result and CanWrite(Folder + '\' + Found.Name);
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+          Result := Result and CanWrite(Data + Found.Name);
       until not FindNext(Found);
     finally
       FindClose(Found);
@@ -184,8 +180,8 @@ begin
   if CountOpen(Exe, False) = 0 then
     Exit;
   if not CanKeepText then begin
-    Result := 'NotepadP2 cannot save to the folder %APPDATA%\NotepadP2 now, so your latest text could be lost. ' +
-      'Save your notes and changes to files in another folder, and close NotepadP2. Then try again.';
+    Result := 'NotepadP2 may not be able to keep your latest text. Close NotepadP2 yourself. If it warns about ' +
+      'your notes, save them to files first. Then try again.';
     Exit;
   end;
   Closed := True;
