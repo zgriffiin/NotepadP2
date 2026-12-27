@@ -181,9 +181,7 @@ impl Markdown {
             return false;
         };
         let mut index = outside_signs(&para, para.index(at));
-        let touches =
-            |s: &Span| !s.open.is_empty() && [s.open.start, s.open.end, s.close.start, s.close.end].contains(&index);
-        let is_plain = pending.is_none() && !para.spans.iter().any(touches);
+        let is_plain = pending.is_none() && !is_beside_sign(&para, index);
         if is_plain || text.contains(|c| SIGNS.contains(c)) || text.contains('\n') {
             // Text after a link is not part of it.
             while let Some(link) = para.around(index).find(|s| is_link(s) && s.close.start == index) {
@@ -277,6 +275,10 @@ impl Markdown {
             && let Some(para) = self.para_at(doc, at)
         {
             let index = para.index(at);
+            if !is_beside_sign(&para, index) {
+                crate::edits::replace(doc, para.at[index]..para.at[index], &lines, doc::Kind::Whole);
+                return true;
+            }
             let change = self.compose(doc, (&para, index), (&para, index), &lines, None);
             self.apply(doc, change, Vec::new(), doc::Kind::Whole);
             return true;
@@ -286,6 +288,13 @@ impl Markdown {
         make(doc, vec![Edit::new(from..at, new)], caret, doc::Kind::Whole);
         true
     }
+}
+
+/// True right before or after a sign, where the looks of the text can change.
+fn is_beside_sign(para: &Para, index: usize) -> bool {
+    let touches =
+        |s: &Span| !s.open.is_empty() && [s.open.start, s.open.end, s.close.start, s.close.end].contains(&index);
+    para.spans.iter().any(touches)
 }
 
 /// The nearest place that is not in the middle of a sign.

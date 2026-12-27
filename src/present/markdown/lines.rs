@@ -55,6 +55,8 @@ struct Seen {
     /// when it was `found`.
     comment: Range<usize>,
     found: bool,
+    /// The block that was asked for last. It can have very many lines.
+    block: Range<usize>,
 }
 
 /// The text of a line, without its line end. Of a very long one, only the start.
@@ -83,6 +85,8 @@ struct After<'a> {
     text: &'a Rope,
     line: usize,
     seen: &'a RefCell<Seen>,
+    /// Whether a fence on this line has an end, when that is known.
+    closes: Option<bool>,
 }
 
 impl After<'_> {
@@ -101,6 +105,9 @@ impl Ahead for After<'_> {
     }
 
     fn closes(&self, sign: char, len: usize) -> bool {
+        if let Some(closes) = self.closes {
+            return closes;
+        }
         let mut seen = self.seen.borrow_mut();
         let is_known = |(s, line, l): &(char, usize, usize)| *s == sign && *line <= self.line && *l <= len;
         if seen.open.iter().any(is_known) {
@@ -212,14 +219,11 @@ impl Lines {
             return false;
         }
         let missed = self.version.and_then(|version| doc.changes_since(version));
-        let missed: Vec<Change> = missed.map(|c| c.copied().collect()).unwrap_or_default();
+        let missed = missed.and_then(|changes| changes.copied().reduce(Change::and));
         self.version = Some(doc.version());
-        if let [change] = missed[..]
-            && !self.is_start
-        {
-            self.follow(doc.text(), change);
-        } else {
-            self.read_all(doc.text());
+        match missed.filter(|_| !self.is_start) {
+            Some(change) => self.follow(doc.text(), change),
+            None => self.read_all(doc.text()),
         }
         true
     }
@@ -287,7 +291,7 @@ impl Lines {
     fn read(&mut self, text: &Rope, from: usize, to: usize) -> (usize, bool) {
         let mut is_other = false;
         for line in from..self.known.len() {
-            let read = self.line_after(self.before(text, line), text, line);
+            let read = self.line_after(self.before(text, line), text, line, None);
             let known = Known {
                 kind: read.kind,
                 after: read.after,
@@ -303,7 +307,7 @@ impl Lines {
         (self.known.len(), is_other)
     }
 
-    fn line_after(&self, before: State, text: &Rope, line: usize) -> Line {
+    fn line_after(&self, before: State, text: &Rope, line: usize, closes: Option<bool>) -> Line {
         let chars = text_of(text, line);
         if line == 0 && before.leaf == Leaf::Front {
             return Line {
@@ -321,6 +325,7 @@ impl Lines {
                 text,
                 line,
                 seen: &self.seen,
+                closes,
             },
         )
     }
@@ -380,11 +385,16 @@ impl Lines {
 
     /// Everything about a line.
     pub fn line(&self, text: &Rope, line: usize) -> Line {
-        self.line_after(self.before(text, line), text, line)
+        let closes = self.is_read(line).then(|| self.kind(line) == Kind::FenceOpen);
+        self.line_after(self.before(text, line), text, line, closes)
     }
 
     /// The lines of the paragraph, the table or the code that `line` is part of.
     pub fn block(&self, line: usize) -> Range<usize> {
+        let last = self.seen.borrow().block.clone();
+        if last.contains(&line) {
+            return last;
+        }
         let belongs = |line: usize| match self.known.get(line) {
             Some(known) => match known.kind {
                 Kind::Paragraph => known.continues,
@@ -404,6 +414,8 @@ impl Lines {
         while belongs(end) {
             end += 1;
         }
-        start..end.min(self.known.len())
+        let block = start..end.min(self.known.len());
+        self.seen.borrow_mut().block = block.clone();
+        block
     }
 }

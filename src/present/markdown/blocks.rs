@@ -243,7 +243,7 @@ impl Reader<'_> {
     /// Goes into the quotes and list items that start on this line. True when there are any.
     fn start_containers(&mut self, before: &State, kept: usize) -> bool {
         let mut depth = kept;
-        while self.cursor.indent() < 4 {
+        while depth < 2 * DEEPEST && self.cursor.indent() < 4 {
             let spaces = self.cursor.rest().iter().take_while(|c| c.is_whitespace()).count();
             let rest = &self.cursor.rest()[spaces..];
             if is_rule(rest) || (self.continues && underline(rest).is_some()) {

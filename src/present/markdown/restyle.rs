@@ -138,7 +138,8 @@ impl Restyled {
     }
 
     fn push_moved(&mut self, old: usize, line: String) {
-        let by: isize = self.shifts.iter().filter(|(end, _)| old < *end).map(|(_, by)| by).sum();
+        self.shifts.retain(|(end, _)| old < *end);
+        let by: isize = self.shifts.iter().map(|(_, by)| by).sum();
         let chars: Vec<char> = line.chars().collect();
         let base = base_of(&chars);
         let is_blank = chars[base..].iter().all(|c| c.is_whitespace());
@@ -168,7 +169,8 @@ impl Restyled {
     fn drop_gap(&mut self) {
         if self.is_list() && self.listed > 0 && self.lines[self.listed..].iter().all(|l| is_blank(l)) {
             self.lines.truncate(self.listed);
-            self.moved.iter_mut().for_each(|line| *line = (*line).min(self.listed));
+            let gone = self.moved.iter_mut().rev().take_while(|line| **line > self.listed);
+            gone.for_each(|line| *line = self.listed);
         }
     }
 

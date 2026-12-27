@@ -76,3 +76,47 @@ fn a_very_long_line_keeps_all_of_its_text() {
         );
     }
 }
+
+/// Work on a long block or a long selection takes a time that grows no faster than the text.
+#[test]
+fn long_blocks_and_selections_are_quick() {
+    let code = "```sql\n".to_owned() + &"select 1\n".repeat(60_000) + "```\n";
+    let list = "- item\n".repeat(30_000);
+    let paragraph = "Some words.\n".repeat(30_000);
+    let up = &[Press(Key::PageUp); 8];
+    let all = With(Modifiers::COMMAND, Key::A);
+    let cases: [(&str, String, &[Do], &str); 4] = [
+        ("up in code", code, up, "select 1\n```\n"),
+        ("numbers", list, &[all, Run("Numbered list")], "\n30000. item\n"),
+        ("bold", paragraph.clone(), &[all, BOLD], "**Some words.**\n"),
+        (
+            "check",
+            paragraph,
+            &[all, Run("Check or uncheck item")],
+            "Some words.\n",
+        ),
+    ];
+    for (name, text, steps, end) in cases {
+        let mut app = open(&text);
+        app.ctrl(Key::End);
+        app.wait("all of the text", |app| !app.shown().contains("```"));
+        let start = std::time::Instant::now();
+        for step in steps {
+            act(&mut app, *step);
+        }
+        let time = start.elapsed();
+        println!("{name}: {time:?}");
+        assert!(app.text().ends_with(end), "{name}");
+        assert!(time.as_secs() < 20, "{name}: {time:?}");
+    }
+}
+
+#[test]
+fn a_selection_that_is_too_long_to_format_says_so() {
+    let text = "Some words.\n".repeat(50_000);
+    let mut app = open(&text);
+    app.ctrl(Key::A);
+    app.ctrl(Key::B);
+    assert!(app.sees("Couldn't format that much text at once. Select up to 500,000 characters."));
+    assert_eq!(app.text(), text);
+}

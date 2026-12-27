@@ -45,8 +45,8 @@ pub fn has(marks: &[Mark], mark: Mark) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
     pub shown: char,
-    /// How it is written, such as with a backslash before it.
-    pub raw: String,
+    /// How it is written, such as with a backslash before it, when that is not just the character.
+    pub raw: Option<String>,
     pub marks: Vec<Mark>,
 }
 
@@ -113,15 +113,18 @@ impl Rich {
                     let marks = std::mem::take(&mut marks[place]);
                     rich.cells.push(Cell {
                         shown: '\u{FFFC}',
-                        raw,
+                        raw: Some(raw),
                         marks,
                     });
                 }
                 continue;
             }
+            let shown = para.text[index];
+            // A line end also stands for the signs before the next line.
+            let is_plain = shown != '\n' && before[place].is_empty();
             rich.cells.push(Cell {
-                shown: para.text[index],
-                raw: std::mem::take(&mut before[place]) + &text(index..index + 1),
+                shown,
+                raw: (!is_plain).then(|| std::mem::take(&mut before[place]) + &text(index..index + 1)),
                 marks: std::mem::take(&mut marks[place]),
             });
         }
@@ -155,8 +158,8 @@ impl Rich {
             let is_picture = |m: &Mark| matches!(m, Mark::Link(w) if self.wraps[*w].0.starts_with('!'));
             cell.marks.retain(|m| !matches!(m, Mark::Link(_)) || is_picture(m));
             let is_text = !has(&cell.marks, Mark::Code(0)) && !cell.marks.iter().any(is_picture);
-            if is_text && matches!(cell.raw.as_str(), "[" | "]" | "\\") {
-                cell.raw.insert(0, '\\');
+            if is_text && cell.raw.is_none() && matches!(cell.shown, '[' | ']' | '\\') {
+                cell.raw = Some(format!("\\{}", cell.shown));
             }
             cell.marks.push(Mark::Link(wrap));
         }
@@ -170,7 +173,7 @@ impl Rich {
     pub fn set_line_ends(&mut self, raw: &str) {
         for cell in self.cells.iter_mut().filter(|c| c.shown == '\n') {
             cell.shown = if raw.starts_with('\n') { '\n' } else { ' ' };
-            raw.clone_into(&mut cell.raw);
+            cell.raw = Some(raw.to_owned());
         }
     }
 
@@ -193,7 +196,7 @@ impl Rich {
     pub fn push(&mut self, text: &str, marks: &[Mark]) {
         self.cells.extend(text.chars().map(|c| Cell {
             shown: c,
-            raw: c.to_string(),
+            raw: None,
             marks: marks.to_vec(),
         }));
     }
@@ -212,11 +215,8 @@ impl Rich {
             }
             // Signs mean nothing inside code; outside of it they need a backslash.
             if matches!(mark, Mark::Code(_)) && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
-                cell.raw = if !on && !is_code && "\\`*_[]<~".contains(cell.shown) {
-                    format!("\\{}", cell.shown)
-                } else {
-                    cell.shown.to_string()
-                };
+                let is_sign = !on && !is_code && "\\`*_[]<~".contains(cell.shown);
+                cell.raw = is_sign.then(|| format!("\\{}", cell.shown));
             }
         }
     }
@@ -309,7 +309,8 @@ impl Rich {
         let mut again = again.cells.iter();
         self.cells.iter().all(|cell| {
             let chars = if cell.shown == '\n' {
-                cell.raw.trim_start_matches('\\').chars().count()
+                let raw = cell.raw.as_deref().unwrap_or("\n");
+                raw.trim_start_matches('\\').chars().count()
             } else {
                 1
             };
@@ -360,8 +361,16 @@ impl Rich {
                 open.push((mark, end));
             }
             written.starts.push(len);
-            len += cell.raw.chars().count();
-            written.text.push_str(&cell.raw);
+            match &cell.raw {
+                Some(raw) => {
+                    len += raw.chars().count();
+                    written.text.push_str(raw);
+                }
+                None => {
+                    len += 1;
+                    written.text.push(cell.shown);
+                }
+            }
             written.ends.push(len);
         }
         for (_, close) in open.into_iter().rev() {

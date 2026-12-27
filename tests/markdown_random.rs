@@ -234,6 +234,7 @@ fn a_file_full_of_open_signs_opens_quickly() {
         many("\\a\\*"),
         format!("https://a.org/{}", ")".repeat(100_000)),
         "[".repeat(50_000) + &"]".repeat(50_000),
+        "- ".repeat(9_000) + "x",
         named,
     ];
     for source in sources {

@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 /// starts a program.
 const DOCUMENTS: &str = " pdf docx xlsx pptx doc xls ppt png jpg jpeg gif webp bmp svg ";
 
+/// The longest selection to format at once, in characters. A longer one would hold the app up.
+const MOST_FORMATTED: usize = 500_000;
+
 /// What the commands that change the formatted text have in common.
 const FORMAT: Command = Command {
     when: |app| app.tab().is_formatted() && !app.tab().doc.read_only,
@@ -195,6 +198,12 @@ impl Tab {
 impl App {
     /// Changes how the selected text looks.
     pub fn format(&mut self, format: Format) {
+        if self.tab().doc.selection().range().len() > MOST_FORMATTED {
+            return self.tell(
+                "Couldn't format that much text at once. Select up to 500,000 characters.",
+                true,
+            );
+        }
         let tab = self.tab_mut();
         tab.view.format(&mut tab.doc, format);
     }
