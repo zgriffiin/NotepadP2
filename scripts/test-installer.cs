@@ -23,6 +23,18 @@ public static class Win
         return text.ToString();
     }
 
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int length);
+
+    /// True when a process runs with admin rights.
+    public static bool HasAdminRights(IntPtr process)
+    {
+        IntPtr token; int elevated, length;
+        if (!OpenProcessToken(process, 8 /* TOKEN_QUERY */, out token) || !GetTokenInformation(token, 20 /* TokenElevation */, out elevated, 4, out length))
+            throw new System.ComponentModel.Win32Exception();
+        return elevated != 0;
+    }
+
     /// The visible windows whose title starts with `title`.
     public static IntPtr[] Find(string title)
     {

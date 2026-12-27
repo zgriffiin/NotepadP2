@@ -3,11 +3,13 @@ $ErrorActionPreference = 'Stop'
 # Installs, updates and uninstalls NotepadP2 for real, for the current user and for all users, and
 # checks the files, the registry, opening files, and that no note is lost. Run by the workflow
 # .github/workflows/installer.yml. $OlderSetup is the same program with a lower version number.
-# Logs and pictures of the wizard go to the folder $Out.
+# Logs and pictures of the wizard go to the folder $Out. This script runs with admin rights; what
+# the user starts runs without them (Start-AsUser), and Windows here allows setup to ask for them.
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This changes the registry and the notes of the user, so it only runs on a GitHub machine.' }
 Add-Type -Path "$PSScriptRoot\test-installer.cs"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
+$Out = (New-Item -ItemType Directory -Force $Out).FullName
 $types = 'txt log md markdown xml xsd xsl xslt config json jsonc ionapi sql yaml yml ini cfg conf toml properties env cs java css' -split ' '
 $data = "$env:APPDATA\NotepadP2"
 $version = [regex]::Match($Setup, 'setup-(.+)\.exe$').Groups[1].Value
@@ -16,7 +18,7 @@ $byHand = "$work\by hand\notepadp2.exe"  # as David's copy, which was registered
 $copies = @{ HKCU = "$env:LOCALAPPDATA\Programs\NotepadP2"; HKLM = "$env:ProgramFiles\NotepadP2" }
 $startMenus = @{ HKCU = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"; HKLM = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" }
 $roots = @{ HKCU = 'HKEY_CURRENT_USER'; HKLM = 'HKEY_LOCAL_MACHINE' }
-New-Item -ItemType Directory -Force $Out, $work, "$work\by hand" | Out-Null
+New-Item -ItemType Directory -Force $work, "$work\by hand" | Out-Null
 
 $script:failed = 0
 function Check([string]$what, $ok) {
@@ -40,6 +42,25 @@ function Save-Picture([string]$name) {
 }
 function Get-Value([string]$key, [string]$name = '') { [Microsoft.Win32.Registry]::GetValue($key, $name, $null) }
 
+# --- As the user ---------------------------------------------------------------------------------
+
+$script:started = 0
+# Starts a program without admin rights, as a click in Explorer does. Gives back a name for Get-Result.
+function Start-AsUser([string]$exe, [string]$arguments) {
+    $name = "installer-test-$((++$script:started))"
+    $action = @{ Execute = "`"$exe`"" }
+    if ($arguments) { $action.Argument = $arguments }
+    $user = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+    $null = Register-ScheduledTask $name -Action (New-ScheduledTaskAction @action) -Principal $user -Settings (New-ScheduledTaskSettingsSet -Priority 5)
+    Start-ScheduledTask $name
+    $name
+}
+# Its exit code, or nothing while it runs.
+function Get-Result([string]$name) {
+    $result = (Get-ScheduledTaskInfo $name).LastTaskResult
+    if ($result -notin 0x41301, 0x41303) { $result }  # running, not started yet
+}
+
 # --- The app -------------------------------------------------------------------------------------
 
 function Get-App { Get-Process notepadp2 -ErrorAction SilentlyContinue }
@@ -54,6 +75,8 @@ function Test-Running([string]$when, [string]$exe) {
     Wait-For "$when, the window is open, from $exe" {
         $open = @(Get-App); $open.Count -eq 1 -and $open[0].Path -eq $exe -and $open[0].MainWindowHandle -ne 0
     }
+    if ($script:failed) { throw 'Stopped, because the rest needs the window' }
+    Check "$when, it runs without admin rights" (-not [Win]::HasAdminRights((Get-App).Handle))
 }
 
 # --- The registry --------------------------------------------------------------------------------
@@ -109,18 +132,18 @@ function Get-Defaults {
 # --- Setup ---------------------------------------------------------------------------------------
 
 function Invoke-Setup([string]$name, [string]$exe, [string]$arguments) {
-    $run = Start-Process $exe -ArgumentList "$arguments /LOG=`"$Out\$name.log`"" -PassThru
-    $null = $run.Handle  # without it, ExitCode stays empty
-    if (-not $run.WaitForExit(180000)) { Check "$name ends" $false; return }
-    Check "$name ends without a problem (code $($run.ExitCode))" ($run.ExitCode -eq 0)
+    $run = Start-AsUser $exe "$arguments /LOG=`"$Out\$name.log`""
+    Wait-For "$name ends" { $null -ne (Get-Result $run) } 180
+    Check "$name has no problem (code $(Get-Result $run))" ((Get-Result $run) -eq 0)
+    if ($script:failed) { throw "Stopped after $name" }
 }
 function Get-Uninstall([string]$hive) { Get-ItemProperty "$hive`:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -EQ 'NotepadP2' }
-# Answers the windows whose title starts with $title, until there are none for a while. Gives back their text.
-function Invoke-Windows([string]$name, [string]$title, [string[]]$buttons, [scriptblock]$done) {
+# Clicks the buttons in the windows whose title starts with one of $titles, until $done. Gives back their text.
+function Invoke-Windows([string]$name, [string[]]$titles, [string[]]$buttons, [scriptblock]$done) {
     $seen = @(); $until = (Get-Date).AddSeconds(120)
     while (-not (& $done)) {
         if ((Get-Date) -gt $until) { Check "$name ends" $false; break }
-        foreach ($window in [Win]::Find($title)) {
+        foreach ($window in $titles | ForEach-Object { [Win]::Find($_) }) {
             $text = [Win]::Texts($window) -join "`n"
             if ($text -and $seen -notcontains $text) { $seen += $text; Start-Sleep -Milliseconds 700; Save-Picture "$name-$($seen.Count)" }
             foreach ($button in $buttons) { if ([Win]::Click($window, $button)) { break } }
@@ -129,16 +152,29 @@ function Invoke-Windows([string]$name, [string]$title, [string[]]$buttons, [scri
     }
     $seen
 }
+function Invoke-Wizard([string]$name, [string]$exe, [string]$arguments, [string[]]$buttons) {
+    $run = Start-AsUser $exe "$arguments /LOG=`"$Out\$name.log`""
+    $null = Invoke-Windows $name @('Setup', 'Select Setup Install Mode') $buttons { $null -ne (Get-Result $run) }
+    Check "$name has no problem (code $(Get-Result $run))" ((Get-Result $run) -eq 0)
+    if ($script:failed) { throw "Stopped after $name" }
+}
 function Open-EveryType([string]$name, [string]$exe) {
-    foreach ($type in $types) {
-        $file = "$work\$name.$type"
-        Set-Content $file "a file of the type $type"
-        [Shell]::Open($file, "NotepadP2.$type")
-        $until = (Get-Date).AddSeconds(20)
-        while (-not (Test-Title "$name.$type") -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
-        if (-not (Test-Title "$name.$type")) { Check "a .$type file opens" $false }
+    Set-Content "$work\open.ps1" @"
+Add-Type -Path '$PSScriptRoot\test-installer.cs'
+foreach (`$type in '$types' -split ' ') {
+    Set-Content "$work\$name.`$type" "a file of the type `$type"
+    [Shell]::Open("$work\$name.`$type", "NotepadP2.`$type")
+    `$until = (Get-Date).AddSeconds(20)
+    while (-not (Get-Process notepadp2 | Where-Object MainWindowTitle -Like "$name.`$type*NotepadP2")) {
+        if ((Get-Date) -gt `$until) { exit 1 }
+        Start-Sleep -Milliseconds 50
     }
-    Test-Running "after opening a file of every type, one at a time" $exe
+}
+"@
+    $run = Start-AsUser 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$work\open.ps1`""
+    Wait-For 'a file of every type is opened' { $null -ne (Get-Result $run) } 180
+    Check 'each file shows in the window' ((Get-Result $run) -eq 0)
+    Test-Running 'after opening a file of every type, one at a time' $exe
 }
 function Test-Uninstalled([string]$when, [string]$hive) {
     Wait-For "$when, the program folder is gone" { -not (Test-Path $copies[$hive]) }
@@ -184,7 +220,7 @@ Copy-Item "$($copies.HKCU)\notepadp2.exe" $byHand
 Invoke-Setup 'user-2-remove' "$($copies.HKCU)\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
 Test-Uninstalled 'after uninstalling a NotepadP2 that never ran' 'HKCU'
 Register-ByHand
-Start-Process $byHand
+$null = Start-AsUser $byHand
 Test-Running 'before setup' $byHand
 Send-Text '^n'
 Send-Text 'Typed before setup{ENTER}'
@@ -220,10 +256,14 @@ foreach ($text in 'A note from last year', 'the last words before setup', 'Typed
 
 Write-Host "`n== For all users"
 Register-ByHand
-Start-Process $byHand
+$null = Start-AsUser $byHand
 Test-Running 'before setup' $byHand
 Wait-For 'the notes come back after installing again' { Test-Title 'Typed before uninstalling' }
-Invoke-Setup 'all-1-install' $OlderSetup '/ALLUSERS /SILENT /TASKS=desktopicon'
+Invoke-Wizard 'all-1-install' $OlderSetup '/TASKS=desktopicon' @('Install for all users (recommended)', 'Next', 'Install', 'Finish')
+Wait-For 'the last page opened Windows Settings' { Get-Process SystemSettings -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 5
+Save-Picture 'settings'
+Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
 Test-Running 'after setup' "$($copies.HKLM)\notepadp2.exe"
 Check "the user's own entries are gone: $(Get-Entries 'HKCU')" (-not (Get-Entries 'HKCU'))
 Test-Registered 'after setup' 'HKLM' "$($copies.HKLM)\notepadp2.exe"
@@ -235,23 +275,16 @@ Open-EveryType 'all' "$($copies.HKLM)\notepadp2.exe"
 # The update through the wizard, as a person does it. It does not ask again for whom.
 Send-Text '^n'
 Send-Text 'Typed before the wizard'
-$wizard = Start-Process $Setup -ArgumentList "/LOG=`"$Out\all-2-update.log`"" -PassThru
-$null = $wizard.Handle
-$null = Invoke-Windows 'wizard' 'Setup' @('Next', 'Install', 'Finish') { $wizard.HasExited }
-Check "the wizard ends without a problem (code $($wizard.ExitCode))" ($wizard.ExitCode -eq 0)
+Invoke-Wizard 'all-2-update' $Setup '' @('Next', 'Install', 'Finish')
 Test-Running 'after the wizard' "$($copies.HKLM)\notepadp2.exe"
 Wait-For 'the text typed before the wizard is in view again' { Test-Title 'Typed before the wizard' }
-Wait-For 'the last page opened Windows Settings' { Get-Process SystemSettings -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 5
-Save-Picture 'settings'
-Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
 Check "the list of installed apps has the new version, $((Get-Uninstall 'HKLM').DisplayVersion)" ((Get-Uninstall 'HKLM').DisplayVersion -eq $version)
 
 # Uninstalling as a person does it: the messages say where the notes are.
-$null = Start-Process "$($copies.HKLM)\unins000.exe" -PassThru
+$null = Start-AsUser "$($copies.HKLM)\unins000.exe"
 Wait-For 'uninstalling asks first' { [Win]::Find('NotepadP2 Uninstall') }
 Check 'NotepadP2 stays open until the answer' (Get-App)
-$messages = @(Invoke-Windows 'uninstall' 'NotepadP2 Uninstall' @('Yes', 'OK') { -not (Get-Uninstall 'HKLM') -and -not [Win]::Find('NotepadP2 Uninstall') })
+$messages = @(Invoke-Windows 'uninstall' 'NotepadP2 Uninstall' @('Yes', 'OK') { ($seen -match 'is uninstalled') -and -not [Win]::Find('NotepadP2 Uninstall') })
 $messages | ForEach-Object { Write-Host "  | $($_ -replace "`n", ' / ')" }
 Check 'the question and the last message say where the notes are' (@($messages -like '*%APPDATA%\NotepadP2*').Count -ge 2)
 Test-Uninstalled 'after uninstalling' 'HKLM'
