@@ -234,8 +234,8 @@ foreach ($what in $denied.Keys) {
     Test-Refused $run
     Check 'NotepadP2 was not closed' (-not $app.HasExited)
     $null = icacls $folder /remove:d "$(whoami)"
-    # Only where deleting is denied, setup cannot take its own test file away.
-    $left = @(Get-ChildItem $data -Recurse -Filter *.tmp)
+    # Only where deleting is denied, setup cannot take its own test file, is-*.tmp, away.
+    $left = @(Get-ChildItem $data -Recurse -Filter is-*.tmp)
     Check "setup left $($left.Count) files" ($left.Count -eq [int]($what -eq 'deleting notes'))
     $left | Remove-Item
 }
