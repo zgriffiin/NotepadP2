@@ -10,6 +10,7 @@ use super::para::Para;
 use super::rich::Rich;
 use super::signs;
 use crate::doc::{self, Document, Edit, Selection};
+use crate::edits::{selected_lines, selects_lines};
 use eframe::egui::{Key, Modifiers};
 
 /// How many lines are looked at for the start or the end of other code.
@@ -389,12 +390,12 @@ impl Markdown {
 
     /// Moves the selected lines of code in or out, after the signs of what the code is in.
     fn tab_in_code(&self, doc: &mut Document, shift: bool) -> bool {
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         let range = doc.selection().range();
         let first = self.here_at(doc, range.start);
         // Home stops after the signs of what the code is in.
         let is_whole = !range.is_empty() && range.start <= first.text_start() && range.end >= first.end();
-        if !shift && !is_whole && !crate::edits::selects_lines(doc) {
+        if !shift && !is_whole && !selects_lines(doc) {
             return false;
         }
         let mut edits = Vec::new();
@@ -418,7 +419,7 @@ impl Markdown {
     fn tab(&mut self, doc: &mut Document, shift: bool) -> bool {
         let selection = doc.selection();
         let here = self.here_at(doc, selection.head);
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         if self.lines.kind(lines.start) == Kind::Code {
             return self.tab_in_code(doc, shift);
         }

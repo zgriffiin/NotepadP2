@@ -267,6 +267,7 @@ fn a_second_word_goes_where_the_first_one_is() {
             "| **a**‸ | **`f` g** |\n|---|---|",
             "a\tf g\n",
         ),
+        ("a | b\n--|--\nc | d‸", &[BACK], "a | b\n--|--\nc | ‸ |", "a\tb\n\nc\t"),
         // What is typed over a selection goes where that starts.
         (
             "a | b\n--|--\nc | d«\ne» | f",
@@ -274,12 +275,12 @@ fn a_second_word_goes_where_the_first_one_is() {
             "a | b\n--|--\nc | dx‸\n|  | f",
             "a\tb\n\nc\tdx\n\tf",
         ),
-        // Home can leave the caret after the space of an empty cell.
+        // Home stays in an empty cell.
         (
             "| ‸  | `f` |\n|---|---|",
-            &[Press(Key::Home), DELETE],
-            "|   ‸| `f` |\n|---|---|",
-            "\tf\n",
+            &[Press(Key::Home), DELETE, Type("x")],
+            "| x‸  | `f` |\n|---|---|",
+            "x\tf\n",
         ),
     ]);
 }
@@ -345,6 +346,7 @@ fn enter_at_the_end_of_a_line_starts_a_paragraph_there() {
         ("# One‸ #", &[ENTER, Type("x")], "# One #\n\nx‸", "One\n\nx"),
         ("# ‸One #", &[BACK], "‸One", "One"),
         // Without any text, that line would be a rule.
+        ("«\n\n# O»ne #", &[DELETE], "‸ne", "ne"),
         ("«Photos»\n------\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),
         ("one\nt‸\n---", &[BACK], "one‸\n---", "one\n"),
         ("«\na\n\ntwo»\n---\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),

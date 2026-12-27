@@ -6,6 +6,7 @@ use super::edit::{Here, Pending, make, moved};
 use super::restyle::{Style, style_of};
 use super::rich::{Mark, NEW_CODE, has};
 use crate::doc::{self, Document, Edit, Selection};
+use crate::edits::selected_lines;
 use crate::present::Format;
 use std::ops::Range;
 
@@ -29,15 +30,6 @@ impl Markdown {
             Format::Check => self.check(doc),
             Format::Link(link) => self.set_link(doc, &link),
         }
-    }
-
-    /// The lines that the selection touches.
-    pub fn selected_lines(&self, doc: &Document) -> Range<usize> {
-        let range = doc.selection().range();
-        let text = doc.text();
-        let (first, last) = (text.char_to_line(range.start), text.char_to_line(range.end));
-        let only_touched = last > first && text.line_to_char(last) == range.end;
-        first..last + usize::from(!only_touched)
     }
 
     /// The parts of paragraphs, headings and cells in the selection.
@@ -115,7 +107,7 @@ impl Markdown {
     }
 
     fn code(&mut self, doc: &mut Document) {
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         let is_code = |line: usize| matches!(self.lines.kind(line), Kind::Code | Kind::FenceOpen | Kind::FenceClose);
         if is_code(lines.start) {
             self.unfence(doc, lines.start);
@@ -159,7 +151,7 @@ impl Markdown {
 
     /// Puts the selected paragraphs in a quote, or takes them out of one.
     fn quote(&mut self, doc: &mut Document) {
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         let lines = self.lines.block(lines.start).start..self.lines.block(lines.end - 1).end;
         let all: Vec<Here> = lines.clone().map(|l| self.here(doc, l)).collect();
         let is_quoted = all.iter().all(|h| h.containers().first().is_some_and(|c| c.is_quote()));
@@ -192,8 +184,7 @@ impl Markdown {
 
     /// Checks the boxes of the selected items, or takes the checks away when all have one.
     fn check(&mut self, doc: &mut Document) {
-        let marks: Vec<usize> = self
-            .selected_lines(doc)
+        let marks: Vec<usize> = selected_lines(doc)
             .map(|line| self.here(doc, self.lines.block(line).start))
             .filter_map(|here| Some(here.start + here.read.item?.task?))
             .collect();
@@ -207,7 +198,7 @@ impl Markdown {
     /// True when an item with a check box is selected, or has the caret in it. A very long
     /// selection is not looked through only to know that.
     pub fn is_check_near(&self, doc: &Document) -> bool {
-        let mut lines = self.selected_lines(doc);
+        let mut lines = selected_lines(doc);
         let has_box = |line: usize| {
             let first = self.lines.line(doc.text(), self.lines.block(line).start);
             first.item.is_some_and(|item| item.task.is_some())

@@ -248,8 +248,8 @@ impl Markdown {
         let index = right.index(range.end);
         let rest = gap + &self.rest_of(doc, right, index, &format!("\n{prefix}"));
         let mut end = right.end().max(range.end);
-        if after_spaces(right, index) == right.text.len() {
-            // Without its text, the line under a heading would be a rule.
+        if after_spaces(right, index) == right.text.len() || matches!(inside.read.kind, Kind::Heading(_)) {
+            // The closing signs would show, and the line under a heading would be a rule.
             end = self.heading_end(doc, right).map_or(end, |signs| signs.end);
         }
         let edit = smallest(doc, start..end, &rest);

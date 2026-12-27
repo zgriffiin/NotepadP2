@@ -119,7 +119,10 @@ impl Letters {
         let start: String = before[before.len() - line.clone().count()..].iter().collect();
         // The signs of a heading are before the caret, even when it is at the start of the line.
         // The same goes for the spaces before the text of a line or a cell.
-        let signs = after.iter().take_while(|c| **c == '#').count();
+        let is_marker = |c: char| " >-.".contains(c) || c.is_ascii_digit();
+        let at_start = start.trim_matches(is_marker).is_empty();
+        let signs = after.iter().take_while(|&&c| c == '#' || (at_start && is_marker(c)));
+        let signs = signs.count();
         // A row below others can do without the sign.
         let above = before.split(|c| *c == '\n').rev().nth(1).unwrap_or_default();
         let is_row_below = above.contains(&'|') && !(start.trim().is_empty() && after.first() == Some(&'\n'));
@@ -128,8 +131,6 @@ impl Letters {
             .chain(after.iter().take_while(|c| **c != '\n'))
             .any(|c| *c == '|');
         let in_table = has_sign || is_row_below;
-        let signs_before = |c: char| " >-.".contains(c) || c.is_ascii_digit();
-        let at_start = start.trim_matches(signs_before).is_empty();
         let spaces = after[signs..]
             .iter()
             .take_while(|c| **c == ' ' && (in_table || signs > 0 || at_start));

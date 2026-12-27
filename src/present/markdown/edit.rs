@@ -274,19 +274,15 @@ impl Markdown {
     }
 
     /// The change that deletes all of the text of a block that is something else without it: the
-    /// line under a heading would be a rule, a row without a `|` would end its table, and the first `|`
-    /// would be the start of the row.
+    /// line under a heading would be a rule, and a row would have fewer cells.
     fn emptied(&self, doc: &Document, para: &Para, part: Range<usize>) -> Option<Change> {
         if before_spaces(para, part.start) > 0 || after_spaces(para, part.end) < para.text.len() {
             return None;
         }
-        let (start, mut end, mut row) = (para.start(), para.end(), "");
+        let (start, mut end) = (para.start(), para.end());
+        let (mut row, mut caret) = ("", 0);
         if para.place == Place::Cell {
-            let here = self.here_at(doc, start);
-            let has_sign = here.chars.contains(&'|');
-            row = here
-                .is_row_start(start)
-                .then_some(if has_sign { "| " } else { "|  |" })?;
+            (row, caret) = self.here_at(doc, start).empty_cell(start..end)?;
         } else {
             end = self
                 .heading_end(doc, para)
@@ -295,7 +291,7 @@ impl Markdown {
         }
         Some(Change {
             edit: Some(Edit::new(start..end, row)),
-            caret: start + row.len().min(2),
+            caret: start + caret,
             pending: None,
         })
     }

@@ -54,7 +54,7 @@ pub fn toggle_check(doc: &mut Document, at: usize) {
 }
 
 /// The lines the selection touches. A line whose start only just ends the selection is left out.
-fn selected_lines(doc: &Document) -> Range<usize> {
+pub fn selected_lines(doc: &Document) -> Range<usize> {
     let range = doc.selection().range();
     let text = doc.text();
     let first = text.char_to_line(range.start);

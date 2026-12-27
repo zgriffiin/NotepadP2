@@ -31,9 +31,28 @@ impl Here {
         before.is_none_or(|before| before.iter().all(|c| c.is_whitespace()))
     }
 
-    /// Text for `range` of this row. A list or a quote at its start would end the table.
+    /// What takes the place of the text of a cell, so that the row keeps all of its cells: the first
+    /// and the last one can be without a sign beside them. Also returns where the caret goes in it.
+    pub fn empty_cell(&self, cell: Range<usize>) -> Option<(&'static str, usize)> {
+        let after = self.chars.get(cell.end - self.start..).unwrap_or_default();
+        let is_last = after.iter().all(|c| c.is_whitespace());
+        match (self.is_row_start(cell.start), is_last) {
+            (true, true) => Some(("|  |", 2)),
+            (true, false) => Some(("| ", 2)),
+            (false, true) => Some((" |", 0)),
+            (false, false) => None,
+        }
+    }
+
+    /// Text for `range` of this row. A list, a quote or code at its start would end the table.
     pub fn kept_as_row(&self, doc: &Document, range: &Range<usize>, mut text: String) -> String {
-        if self.is_row_start(range.start) && is_block(&(text.clone() + &doc.slice(range.end..self.end()))) {
+        if !self.is_row_start(range.start) {
+            return text;
+        }
+        let new = text.clone() + &doc.slice(range.end..self.end());
+        let before = range.start.saturating_sub(self.start + self.read.text.start);
+        let is_code = before + new.chars().take_while(|c| c.is_whitespace()).count() > 3;
+        if is_block(&new) || (is_code && !new.trim().is_empty()) {
             text.insert(0, '|');
         }
         text
