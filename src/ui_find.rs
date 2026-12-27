@@ -165,7 +165,7 @@ fn fields(app: &mut App, ui: &mut Ui, p: &Palette, names: bool) {
         ask(app, ui, Ask::Next);
     }
     let is_wrong = status_is_problem(app, ui);
-    refuse_long_paste(app, ui);
+    check_paste(app, ui);
     let field = field(ui, p, id, "Find", &mut app.find.query.text, is_wrong);
     if field.changed() {
         changed(app, ui);
@@ -189,8 +189,10 @@ fn fields(app: &mut App, ui: &mut Ui, p: &Palette, names: bool) {
     app.find.undo_is_for_text = in_field && !app.find.typed;
 }
 
-/// A long file on the clipboard, pasted by mistake, would stop the window for seconds.
-fn refuse_long_paste(app: &mut App, ui: &Ui) {
+/// Takes the line end from the end of what is pasted, as from a cell of Excel: in the field it
+/// would be a space that nobody sees. A long file on the clipboard, pasted by mistake, would stop
+/// the window for seconds, so it is refused.
+fn check_paste(app: &mut App, ui: &Ui) {
     let Some(id) = ui.memory(|m| m.focused()) else { return };
     let text = match id {
         id if id == find_field() => &app.find.query.text,
@@ -203,6 +205,11 @@ fn refuse_long_paste(app: &mut App, ui: &Ui) {
     let room = (LONGEST + selected).saturating_sub(text.chars().count());
     let fits = |event: &Event| !matches!(event, Event::Paste(text) if text.chars().count() > room);
     let refused = ui.input_mut(|i| {
+        for event in &mut i.events {
+            if let Event::Paste(text) = event {
+                text.truncate(text.trim_end_matches(['\r', '\n']).len());
+            }
+        }
         let before = i.events.len();
         i.events.retain(fits);
         i.events.len() < before
@@ -288,7 +295,7 @@ fn step_buttons(app: &mut App, ui: &mut Ui) {
         (icon::DOWN, "Next match (Enter)", Ask::Next),
     ];
     for (icon, name, step) in steps {
-        let button = icon_button(ui, icon, name, true);
+        let button = icon_button(ui, icon, name);
         come_into_view(&button);
         if button.clicked() {
             ask(app, ui, step);
@@ -297,7 +304,7 @@ fn step_buttons(app: &mut App, ui: &mut Ui) {
 }
 
 fn close_button(app: &mut App, ui: &mut Ui) {
-    let button = icon_button(ui, icon::CLOSE, "Close find (Esc)", true);
+    let button = icon_button(ui, icon::CLOSE, "Close find (Esc)");
     come_into_view(&button);
     if button.clicked() {
         app.later(App::close_find);

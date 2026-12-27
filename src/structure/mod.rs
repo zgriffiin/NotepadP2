@@ -91,6 +91,10 @@ impl<'a> Reading<'a> {
 
 impl Structure {
     pub fn read(kind: Kind, rope: &Rope) -> Self {
+        // Brackets in logs and in plain text belong to no language. A log can be long.
+        let Some(language) = kind.language().filter(|language| *language != Language::Log) else {
+            return Self::default();
+        };
         let mut text = rope.to_string();
         if kind == Kind::Html {
             // <P> and </p> belong together.
@@ -106,12 +110,7 @@ impl Structure {
                 let ends = json::check(&mut reading, kind == Kind::JsonWithComments);
                 reading.finish(ends, true)
             }
-            _ => {
-                // Brackets in logs and in plain text belong to no language.
-                let language = kind.language().filter(|language| *language != Language::Log);
-                let ends = language.map(|language| brackets(&text, language));
-                reading.finish(ends.unwrap_or_default(), false)
-            }
+            _ => reading.finish(brackets(&text, language), false),
         }
     }
 

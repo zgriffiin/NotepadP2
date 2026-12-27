@@ -36,7 +36,7 @@ impl View {
         if !(pressed || response.dragged_by(eframe::egui::PointerButton::Primary) || response.clicked()) {
             return;
         }
-        self.goal_x = None;
+        self.goal = None;
         if pressed && self.act(ui, doc, area, pos) {
             response.request_focus();
             return;
@@ -81,12 +81,15 @@ impl View {
             let Some(at) = beside.or_else(|| self.beside(cx, placed.at, !down)) else {
                 return placed.at.start;
             };
-            let laid = self.laid(cx, at);
-            let y = if at.start > placed.at.start { 0.0 } else { laid.height };
-            return at.start + laid.hit(pos2(pos.x - cx.area.left() + self.left, y));
+            let y = if at.start > placed.at.start {
+                0.0
+            } else {
+                self.laid(cx, at).height
+            };
+            return self.hit_in(cx, at, pos2(pos.x - cx.area.left() + self.left, y));
         }
         let inside = pos2(pos.x - cx.area.left() + self.left, y - placed.y);
-        placed.at.start + placed.laid.hit(inside)
+        self.hit_in(cx, placed.at, inside)
     }
 
     /// Where the caret goes when it is in a piece that it cannot stand in, as at the start of a
@@ -151,10 +154,6 @@ impl View {
     }
 
     fn event(&mut self, ui: &Ui, doc: &mut Document, look: &Look, area: Rect, event: &Event) {
-        let is_edit = !matches!(event, Event::Key { .. });
-        if is_edit {
-            self.goal_x = None;
-        }
         match event {
             Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) => {
                 let kind = if doc.selection().is_empty() {
@@ -220,7 +219,7 @@ impl View {
         self.follow(doc);
         let selection = doc.selection();
         if !matches!(key, Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown) {
-            self.goal_x = None;
+            self.goal = None;
         }
         let across = matches!(key, Key::ArrowLeft | Key::ArrowRight);
         let to = if across && !selection.is_empty() && !modifiers.shift && !modifiers.command {
@@ -232,6 +231,9 @@ impl View {
         let Some(to) = to else { return false };
         let anchor = if modifiers.shift { selection.anchor } else { to };
         doc.select(Selection::new(anchor, to));
+        if let Some(goal) = &mut self.goal {
+            goal.place = (doc.version(), doc.selection().head);
+        }
         true
     }
 
@@ -261,7 +263,6 @@ impl View {
             Key::Tab if !modifiers.command => edits::indent(doc),
             Key::A if modifiers.command => {
                 doc.select(Selection::new(0, doc.len()));
-                self.goal_x = None;
             }
             _ => {}
         }

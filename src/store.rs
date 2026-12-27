@@ -5,6 +5,8 @@ use crate::files::reason;
 use crate::fsutil::replace_own;
 use ropey::Rope;
 use serde::{Serialize, de::DeserializeOwned};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -28,12 +30,16 @@ const TRIES: u32 = 5;
 const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// and for this long when the app closes.
 const LONGEST_CLOSE: Duration = Duration::from_secs(10);
+/// How long a start waits for a JSON file that another program holds.
+const READ_WAIT: Duration = Duration::from_secs(2);
 
 /// The data folder. Dropping it waits until everything is written.
 pub struct Store {
     folder: Option<PathBuf>,
     writer: Option<(Sender<Job>, JoinHandle<()>)>,
     problem: Problem,
+    /// The JSON files that could not be read. Nothing is written over them.
+    unread: RefCell<HashSet<String>>,
 }
 
 impl Store {
@@ -54,6 +60,7 @@ impl Store {
             folder,
             writer,
             problem,
+            unread: RefCell::default(),
         }
     }
 
@@ -61,9 +68,22 @@ impl Store {
         self.folder.as_deref()
     }
 
-    /// Reads a JSON file; `None` when it is missing or damaged.
-    pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        serde_json::from_slice(&read(&self.folder.as_ref()?.join(name)).ok()?).ok()
+    /// Reads a JSON file; `None` when it is missing or damaged. It is an error when another
+    /// program keeps it from being read. Then `save` leaves it as it is until the next start.
+    pub fn load<T: DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
+        let Some(folder) = &self.folder else { return Ok(None) };
+        let end = Instant::now() + READ_WAIT;
+        loop {
+            match read(&folder.join(name)) {
+                Ok(bytes) => return Ok(serde_json::from_slice(&bytes).ok()),
+                Err(error) if !is_held(&error) => return Ok(None),
+                Err(error) if Instant::now() > end => {
+                    self.unread.borrow_mut().insert(name.to_owned());
+                    return Err(error);
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// What reads a text, on any thread. What is damaged in the text shows as "�".
@@ -77,6 +97,9 @@ impl Store {
 
     /// Writes a JSON file in the background. Files are written in the order of the calls.
     pub fn save(&self, name: &str, value: &impl Serialize) {
+        if self.unread.borrow().contains(name) {
+            return;
+        }
         if let Ok(bytes) = serde_json::to_vec_pretty(value) {
             self.send(name, Work::Write(bytes));
         }
@@ -164,6 +187,17 @@ fn work_off(jobs: &mut Vec<Job>) -> Option<String> {
         }
     }
     why
+}
+
+/// True when another program holds the file, or Windows does not give access to it now. After any
+/// other error, such as one of the disk, the file counts as damaged.
+fn is_held(error: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    let code = error.raw_os_error().and_then(|code| u32::try_from(code).ok());
+    matches!(
+        code,
+        Some(ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)
+    )
 }
 
 fn read(path: &Path) -> io::Result<Vec<u8>> {

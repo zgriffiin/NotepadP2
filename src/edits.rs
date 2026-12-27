@@ -63,14 +63,24 @@ fn selected_lines(doc: &Document) -> Range<usize> {
     first..last + usize::from(!only_touched)
 }
 
+/// True when Tab indents the lines of the selection: it goes over a line end, or holds the whole
+/// text of a line.
+pub fn selects_lines(doc: &Document) -> bool {
+    let range = doc.selection().range();
+    let text = doc.text();
+    let line = text.char_to_line(range.start);
+    let ends_line = |at| text.get_char(at).is_none_or(|c| c == '\n' || c == '\r');
+    let is_whole = !range.is_empty() && text.line_to_char(line) == range.start && ends_line(range.end);
+    is_whole || text.char_to_line(range.end) > line
+}
+
 /// Indents the selected lines, or puts a tab at the caret.
 pub fn indent(doc: &mut Document) {
-    let lines = selected_lines(doc);
-    if lines.len() < 2 {
+    if !selects_lines(doc) {
         return insert(doc, "\t", Kind::Typing);
     }
     let text = doc.text();
-    let starts = lines.map(|line| text.line_to_char(line));
+    let starts = selected_lines(doc).map(|line| text.line_to_char(line));
     let edits = starts
         .filter(|&start| text.get_char(start).is_some_and(|c| c != '\n' && c != '\r'))
         .map(|start| Edit::new(start..start, "\t"))

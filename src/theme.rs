@@ -50,7 +50,6 @@ pub struct Palette {
     pub border: Color32,
     pub text: Color32,
     pub text_weak: Color32,
-    pub success: Color32,
     pub danger: Color32,
     /// Behind text that a search found. All text stays readable on it, links and weak text too.
     pub mark: Color32,
@@ -86,7 +85,6 @@ pub const LIGHT: Palette = Palette {
     border: Color32::from_rgb(222, 225, 230),
     text: Color32::from_rgb(31, 35, 40),
     text_weak: Color32::from_rgb(91, 98, 111),
-    success: Color32::from_rgb(21, 128, 61),
     danger: Color32::from_rgb(200, 30, 30),
     mark: Color32::from_rgb(255, 236, 153),
     code: Code {
@@ -112,7 +110,6 @@ const DARK: Palette = Palette {
     border: Color32::from_rgb(52, 56, 63),
     text: Color32::from_rgb(230, 232, 235),
     text_weak: Color32::from_rgb(154, 161, 171),
-    success: Color32::from_rgb(34, 197, 94),
     danger: Color32::from_rgb(248, 113, 113),
     mark: Color32::from_rgb(66, 52, 14),
     code: Code {

@@ -154,10 +154,10 @@ fn at_the_top(app: &mut App, ui: &mut Ui, p: &Palette) {
 
 fn buttons(app: &mut App, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 2.0;
-    if icon_button(ui, icon::OPEN, "Open file (Ctrl+O)", true).clicked() {
+    if icon_button(ui, icon::OPEN, "Open file (Ctrl+O)").clicked() {
         app.later(|app, _| app.ask_open());
     }
-    if icon_button(ui, icon::SAVE, "Save (Ctrl+S)", true).clicked() {
+    if icon_button(ui, icon::SAVE, "Save (Ctrl+S)").clicked() {
         app.later(|app, _| app.save(false));
     }
     ui_commands::button(app, ui);

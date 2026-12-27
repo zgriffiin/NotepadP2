@@ -61,7 +61,7 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
     });
     option(ui, "Text size", |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, icon::MINUS, "Smaller text", true).clicked() {
+        if icon_button(ui, icon::MINUS, "Smaller text").clicked() {
             app.step_text_size(-1.0);
         }
         ui.allocate_ui_with_layout(
@@ -73,7 +73,7 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
                 label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Text size: {size}")));
             },
         );
-        if icon_button(ui, icon::PLUS, "Larger text", true).clicked() {
+        if icon_button(ui, icon::PLUS, "Larger text").clicked() {
             app.step_text_size(1.0);
         }
     });
@@ -103,10 +103,8 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
     });
     ui.add_space(4.0);
     let builder = egui::UiBuilder::new().max_rect(corner);
-    ui.scope_builder(builder, |ui| {
-        icon_button(ui, icon::CLOSE, "Close settings", true).clicked()
-    })
-    .inner
+    ui.scope_builder(builder, |ui| icon_button(ui, icon::CLOSE, "Close settings").clicked())
+        .inner
 }
 
 fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {

@@ -15,6 +15,8 @@ use std::sync::Arc;
 pub const PIECE: usize = 2000;
 /// The longest a piece gets while looking for a good place to cut.
 const PIECE_MAX: usize = PIECE + 400;
+/// With less than this left, a piece is joined with the rest of its line.
+const SHORT: usize = PIECE / 2;
 const CHUNK: usize = 256;
 
 pub struct Piece {
@@ -334,11 +336,19 @@ impl Index {
 
     /// Follows one change of the text. `text` is the text after it.
     pub fn follow(&mut self, change: Change, text: &Rope) {
-        let first = self.at_char(change.start);
-        if self.grow_in_place(first, change, text) {
+        let mut first = self.at_char(change.start);
+        let before = self.prev(first).filter(|&before| !self.piece(before).ends_line);
+        // Where a long line is cut, a piece could end up empty, or with only a line end.
+        if let Some(before) = before.filter(|_| change.start - first.start < 2) {
+            first = before;
+        } else if self.grow_in_place(first, change, text) {
             return;
         }
-        let last = self.at_char(change.start + change.removed);
+        let mut last = self.at_char(change.start + change.removed);
+        let is_short = |end: usize| end - first.start + change.inserted - change.removed < SHORT;
+        if !self.piece(last).ends_line && is_short(last.start + self.piece(last).chars) {
+            last = self.next(last).unwrap_or(last);
+        }
         let end = last.start + self.piece(last).chars - change.removed + change.inserted;
         let at_end = self.next(last).is_none();
         let new = cut(text.slice(first.start..end), at_end, self.estimate);
@@ -352,9 +362,6 @@ impl Index {
         }
         pieces.splice(first.piece..=skipped + last.piece, new);
         self.chunks.splice(first.chunk..=last.chunk, chunked(pieces));
-        if self.chunks.is_empty() {
-            self.chunks = chunked(cut(text.slice(..), true, self.estimate));
-        }
     }
 
     /// Typing inside one line only changes the length of its piece.
@@ -363,7 +370,12 @@ impl Index {
         let line_end = usize::from(piece.ends_line);
         let inside = change.start + change.removed <= at.start + piece.chars - line_end;
         let chars = piece.chars + change.inserted;
-        if !inside || chars - change.removed > 2 * PIECE_MAX {
+        let shortest = if piece.ends_line || self.next(at).is_none() {
+            0
+        } else {
+            SHORT
+        };
+        if !inside || !(shortest..=2 * PIECE_MAX).contains(&(chars - change.removed)) {
             return false;
         }
         let inserted = text.slice(change.start..change.start + change.inserted);
@@ -400,12 +412,19 @@ fn cut(text: RopeSlice<'_>, at_end: bool, estimate: Estimate) -> Vec<Piece> {
         laid: None,
     };
     let mut chars = 0;
-    let mut text = text.chunks().flat_map(str::chars).peekable();
+    let mut text = text.chunks().flat_map(str::chars);
     while let Some(c) = text.next() {
         chars += 1;
         let good_place = chars >= PIECE_MAX || (chars >= PIECE && matches!(c, ' ' | '\t' | '>' | ',' | ';'));
         // A line end stays with the text before it.
-        if c == '\n' || (good_place && text.peek().is_some_and(|&next| next != '\n')) {
+        let ends_here = || {
+            let mut rest = text.clone();
+            matches!(
+                (rest.next(), rest.next()),
+                (None | Some('\n'), _) | (Some('\r'), Some('\n'))
+            )
+        };
+        if c == '\n' || (good_place && !ends_here()) {
             pieces.push(piece(chars, c == '\n'));
             chars = 0;
         }

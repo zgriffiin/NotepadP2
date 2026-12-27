@@ -71,6 +71,9 @@ pub struct App {
     /// Shows a file in Windows Explorer. Tests put their own in place.
     pub explorer: fn(&Path),
     pub(crate) message: Option<Message>,
+    /// What went wrong, until the user dismisses it: the newest first, after the warning that
+    /// notes are not backed up. The first ones show.
+    pub(crate) problems: Vec<Told>,
     /// Closed tabs, to open again.
     pub(crate) closed: Vec<Closed>,
     next_tab: u64,
@@ -95,7 +98,7 @@ pub(crate) enum Front {
 impl Message {
     /// True for one that stays long enough to be in the way.
     pub(crate) fn can_dismiss(&self) -> bool {
-        self.is_problem || self.about.is_some() || self.is_offer()
+        self.about.is_some() || self.is_offer()
     }
 
     /// True for one that offers something at any time. It stays until the user answers.
@@ -104,11 +107,17 @@ impl Message {
     }
 }
 
-/// A line of text over the foot of the window.
+/// A problem that the user was told about.
+pub(crate) struct Told {
+    pub(crate) text: String,
+    /// True when it was on screen in the last frame.
+    pub(crate) is_shown: bool,
+}
+
+/// A line of text over the foot of the window, other than a problem.
 pub struct Message {
     pub text: String,
-    pub is_problem: bool,
-    /// When it goes away, in the time of the UI. A problem stays until it is dismissed.
+    /// When it goes away, in the time of the UI.
     pub until: Option<f64>,
     /// A button beside the text, and what it does.
     pub action: Option<(&'static str, Later)>,
@@ -125,8 +134,8 @@ impl App {
         let mut app = Self {
             tabs: Vec::new(),
             active: 0,
-            settings: store.load(settings::FILE).unwrap_or_default(),
-            recent: store.load(recent::FILE).unwrap_or_default(),
+            settings: store.load(settings::FILE).ok().flatten().unwrap_or_default(),
+            recent: store.load(recent::FILE).ok().flatten().unwrap_or_default(),
             store,
             show: markdown::show,
             find: Find::default(),
@@ -143,6 +152,7 @@ impl App {
             window_title: String::new(),
             explorer: arrange::show_in_explorer,
             message: None,
+            problems: Vec::new(),
             closed: Vec::new(),
             next_tab: 1,
             is_first_start: false,
@@ -202,15 +212,37 @@ impl App {
         self.store.save(settings::FILE, &self.settings);
     }
 
-    /// Shows a message for a few seconds, or until it is dismissed when it `is_problem`.
+    /// Shows a message for a few seconds, or until it is dismissed when it `is_problem`. A
+    /// problem joins those that are told already.
     pub fn tell(&mut self, text: impl Into<String>, is_problem: bool) {
-        self.message = Some(Message {
-            text: text.into(),
-            is_problem,
-            until: None,
-            action: None,
-            about: None,
-        });
+        let text = text.into();
+        if !is_problem {
+            self.message = Some(Message {
+                text,
+                until: None,
+                action: None,
+                about: None,
+            });
+            return;
+        }
+        // Such as that the work has started, which failed now.
+        self.message.take_if(|message| !message.can_dismiss());
+        let is_backup = |text: &str| text.starts_with(session::NOT_KEPT);
+        self.problems
+            .retain(|told| told.text != text && !(is_backup(&text) && is_backup(&told.text)));
+        let place = usize::from(!is_backup(&text) && self.problems.first().is_some_and(|told| is_backup(&told.text)));
+        let is_shown = false;
+        self.problems.insert(place, Told { text, is_shown });
+    }
+
+    /// True while a message or a problem shows.
+    pub(crate) fn is_telling(&self) -> bool {
+        self.message.is_some() || !self.problems.is_empty()
+    }
+
+    /// Takes away the problems that show.
+    pub(crate) fn dismiss_problems(&mut self) {
+        self.problems.retain(|told| !told.is_shown);
     }
 
     /// True while something in front of the text has the keyboard.

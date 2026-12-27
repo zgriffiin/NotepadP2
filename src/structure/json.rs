@@ -58,7 +58,7 @@ fn string_len(rest: &str) -> usize {
     while at < bytes.len() {
         match bytes[at] {
             b'"' => return at + 1,
-            b'\n' => return at,
+            b'\n' => return at - usize::from(at > 1 && bytes[at - 1] == b'\r'),
             b'\\' if bytes.get(at + 1).is_some_and(|b| *b != b'\n') => at += 2,
             _ => at += 1,
         }
