@@ -4,8 +4,9 @@
 mod common;
 
 use common::printer::{Answer, Wrong, all_rows, answer, check, letter, print, rows, text};
-use common::{TestApp, file, folder, note, open, start, start_with};
+use common::{TestApp, file, folder, note, open, start, start_in, start_with};
 use egui::{Key, Modifiers, Rect, pos2};
+use egui_kittest::kittest::{NodeT, Queryable};
 use notepadp2::print::{Choice, GdiPrinter, Ink, Paper, Which};
 use std::sync::mpsc::channel;
 
@@ -14,7 +15,7 @@ fn is_told(app: &TestApp, text: &str) -> bool {
 }
 
 #[test]
-fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
+fn a_file_prints_as_text_dark_on_white_with_page_numbers() {
     let lines: Vec<String> = (1..=200)
         .map(|i| format!("UPDATE fees SET amount = {i}; -- \tline {i}"))
         .collect();
@@ -32,7 +33,7 @@ fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
     assert_eq!(pages.len(), 4, "about 57 rows on a page, and no empty page at the end");
     for (index, page) in pages.iter().enumerate() {
         let foot = all_rows(page).split_off(rows(page).len());
-        assert_eq!(foot, ["fees.sql".to_owned(), format!("Page {}", index + 1)]);
+        assert_eq!(foot, [format!("Page {}", index + 1)]);
     }
     let fonts = pages.iter().flat_map(|p| &p.inks).filter_map(|ink| match ink {
         Ink::Text(text) => Some(text.font.family.clone()),
@@ -42,6 +43,74 @@ fn a_file_prints_as_text_dark_on_white_with_its_name_and_page_numbers() {
     assert_eq!(fixed, 200, "each line is one text in the fixed-width font");
     assert_eq!(std::fs::read_to_string(path).unwrap(), content);
     assert!(!app.app().tab().doc.is_modified());
+}
+
+/// Prints, and returns the text, where it ends on the first page, and the foot of each page.
+fn print_with_foot(app: &mut TestApp) -> (Vec<String>, f32, Vec<Vec<String>>) {
+    let pages = print(app, Answer::default());
+    check(&pages, letter());
+    let is_text = |row: &String| row.starts_with("Line");
+    let (text, foot): (Vec<_>, Vec<_>) = pages
+        .iter()
+        .map(|page| all_rows(page).into_iter().partition::<Vec<_>, _>(is_text))
+        .unzip();
+    let ends = pages[0].inks.iter().filter_map(|ink| match ink {
+        Ink::Text(text) if text.text.starts_with("Line") => Some(text.at.y),
+        _ => None,
+    });
+    (text.concat(), ends.fold(0.0, f32::max), foot)
+}
+
+#[test]
+fn the_foot_of_the_page_is_as_chosen_in_the_settings() {
+    let lines: Vec<String> = (1..=70).map(|i| format!("Line {i}")).collect();
+    let path = file("fees.txt", lines.join("\n"));
+    let data = folder();
+    // Settings from before the footer could be chosen.
+    std::fs::write(data.join("settings.json"), r#"{"wrap": false}"#).unwrap();
+    // Each choice is made in the run before.
+    let cases = [
+        ("Page only", vec![vec!["Page 1"], vec!["Page 2"]]),
+        (
+            "File name and page",
+            vec![vec!["fees.txt", "Page 1"], vec!["fees.txt", "Page 2"]],
+        ),
+        ("None", vec![vec![], vec![]]),
+        ("Page only", vec![vec!["Page 1"], vec!["Page 2"]]),
+    ];
+    let mut ends = Vec::new();
+    for (index, (choice, expected)) in cases.iter().enumerate() {
+        let mut app = start_in(Some(data.clone()), vec![path.clone()]);
+        assert!(!app.app().settings.wrap, "the other settings stay");
+        app.ctrl(Key::Comma);
+        let label = format!("Print footer: {choice}");
+        let chosen = app.harness.get_by_label(&label).accesskit_node().toggled();
+        assert_eq!(chosen, Some(egui::accesskit::Toggled::True), "{choice}");
+        app.press(Key::Escape);
+        let (text, end, foot) = print_with_foot(&mut app);
+        assert_eq!(text, lines, "{choice}");
+        assert_eq!(foot, *expected, "{choice}");
+        ends.push(end);
+        app.ctrl(Key::Comma);
+        app.click(&format!("Print footer: {}", cases[(index + 1) % 4].0));
+    }
+    assert!(
+        ends[2] > ends[0] + 10.0,
+        "without a foot, its room is for the text: {ends:?}"
+    );
+    assert!(ends[2] < letter().sheet.bottom() - 50.0, "the margin stays: {ends:?}");
+    assert!(ends[1] == ends[0] && ends[3] == ends[0], "{ends:?}");
+}
+
+#[test]
+fn the_commands_box_finds_the_settings_of_the_footer() {
+    for words in ["footer", "page number"] {
+        let mut app = start();
+        app.press(Key::F1);
+        app.type_text(words);
+        app.press(Key::Enter);
+        assert!(app.sees("Print footer: Page only"), "{words}");
+    }
 }
 
 #[test]

@@ -130,6 +130,23 @@ fn settings_apply_at_once() {
     assert!(app.harness.ctx.global_style().visuals.dark_mode);
     app.click("Theme: Light");
     assert!(!app.harness.ctx.global_style().visuals.dark_mode);
+    // The smallest window shows all of it.
+    app.harness.set_size(vec2(480.0, 320.0));
+    app.settle();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(480.0, 320.0)).shrink(10.0);
+    for label in [
+        "Close settings",
+        "Tabs: Right",
+        "Theme: Same as Windows",
+        "Larger text",
+        "Wrap long lines",
+        "Show line numbers",
+        "Print footer: File name and page",
+        "Print footer: Page only",
+        "Print footer: None",
+    ] {
+        assert!(window.contains_rect(app.rect(label)), "{label}");
+    }
     app.press(Key::Escape);
     app.type_text("!");
     assert!(app.text().ends_with('!'), "the text has the keyboard again");
