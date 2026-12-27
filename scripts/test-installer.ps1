@@ -54,7 +54,7 @@ function Send-Text([string]$keys) {
 }
 function Test-Running([string]$when, [string]$exe) {
     Wait-For "$when, the window is open, from $exe" {
-        $open = @(Get-App); $open.Count -eq 1 -and $open[0].Path -eq $exe -and $open[0].MainWindowHandle -ne 0
+        $open = @(Get-App); $open.Count -eq 1 -and $open[0].Path -eq $exe -and $open[0].MainWindowTitle -like '*NotepadP2'
     }
     if ($script:failed) { throw 'Stopped, because the rest needs the window' }
 }
