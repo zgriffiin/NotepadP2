@@ -9,6 +9,7 @@ use super::lines::text_of;
 use super::para::Para;
 use super::rich::Rich;
 use crate::doc::{self, Document, Edit};
+use std::ops::Range;
 
 /// Signs that can start or end something. Typed ones are taken as they are.
 pub const SIGNS: &str = "*_`~[]\\<";
@@ -246,22 +247,17 @@ impl Markdown {
             let index = para.index(at);
             let spaces = para.text[..index].iter().rev().take_while(|c| c.is_whitespace());
             let spaces: String = spaces.collect();
-            let start = if before {
-                ""
-            } else if has_blocks {
-                &gap
+            let (start, end) = if has_blocks {
+                gaps(doc, &para, index, &gap)
             } else {
-                &spaces
+                (if before { "" } else { &*spaces }, "")
             };
             let start = start.to_owned() + &lines;
-            let end = if after || !has_blocks { "" } else { &gap };
             let (edit, _) = self.cut_at(doc, &para, index, &(start.clone() + end));
             let signs = edit.text.find(&start).map_or(0, |at| edit.text[..at].chars().count());
             let caret = edit.range.start + signs + start.chars().count();
             let gap = self.gap_before(doc, here.line + 1, here.containers().len());
-            let gap = gap
-                .filter(|_| after || !has_blocks)
-                .filter(|_| is_heading || has_blocks);
+            let gap = gap.filter(|_| end.is_empty()).filter(|_| is_heading || has_blocks);
             make(
                 doc,
                 vec![edit].into_iter().chain(gap).collect(),
@@ -288,6 +284,20 @@ impl Markdown {
         make(doc, vec![Edit::new(from..at, new)], caret, doc::Kind::Whole);
         true
     }
+}
+
+/// What parts blocks from the text before and after them in a paragraph, which can go on in the
+/// lines above and below.
+fn gaps<'a>(doc: &Document, para: &Para, index: usize, gap: &'a str) -> (&'a str, &'a str) {
+    let gap_beside = |part: Range<usize>| {
+        let part = Rich::new(para, part, |r| doc.slice(r));
+        if part.cells.iter().all(|c| c.shown.is_whitespace()) {
+            ""
+        } else {
+            gap
+        }
+    };
+    (gap_beside(0..index), gap_beside(index..para.text.len()))
 }
 
 /// True right before or after a sign, where the looks of the text can change.

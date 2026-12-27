@@ -432,6 +432,26 @@ fn pasted_markdown_becomes_what_it_says() {
             "one\n\n- a\n- b‸\n\ntwo",
             "one\n\n• a\n• b\n\ntwo",
         ),
+        ("a‸\nb", &[Paste("c\n\nd")], "a\n\nc\n\nd‸\n\nb", "a\n\nc\n\nd\n\nb"),
+        ("a\n‸b", &[Paste("c\n\nd")], "a\n\nc\n\nd‸\n\nb", "a\n\nc\n\nd\n\nb"),
+        (
+            "> a\n> ‸b",
+            &[Paste("- c\n- d")],
+            "> a\n>\n> - c\n> - d‸\n>\n> b",
+            "a\n\n• c\n• d\n\nb",
+        ),
+        (
+            "**a‸**\nb",
+            &[Paste("- c\n- d")],
+            "**a**\n\n- c\n- d‸\n\nb",
+            "a\n\n• c\n• d\n\nb",
+        ),
+        (
+            "**‸a** b",
+            &[Paste("- c\n- d")],
+            "- c\n- d‸\n\n**a** b",
+            "• c\n• d\n\na b",
+        ),
         ("- ‸", &[Paste("- a\n- b")], "- a\n- b‸", "• a\n• b"),
         ("> q‸", &[Paste("a\nb")], "> qa\n> b‸", "qa\nb"),
         (

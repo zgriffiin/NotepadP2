@@ -223,6 +223,11 @@ fn enter_tab_and_code_in_one_step() {
             Paste("a\nb"),
             "Onea\nb‸\r\nthree\r\nfour\n",
         ),
+        (
+            "One\r«Two\n\n```\nco»de\n```\nx\r\n",
+            Paste("a\nb"),
+            "Onea\nb‸\r\n\n```\nde\n```\nx\r\n",
+        ),
         ("One\rT‸\nthree\r\nfour\n", BACK, "One‸\r\nthree\r\nfour\n"),
         ("```\na\n  b‸\n```", back, "```\na\nb‸\n```"),
     ] {

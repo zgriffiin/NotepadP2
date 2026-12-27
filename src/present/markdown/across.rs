@@ -87,7 +87,7 @@ impl Markdown {
                 edits.extend(self.left_behind(doc, &range, true));
             }
             make(doc, edits, range.start, kind);
-            return self.insert_after(doc, range.start, text, kind);
+            return self.insert_after(doc, text, kind);
         }
         let first = self.end_of(doc, &range, range.start);
         let last = self.end_of(doc, &range, range.end);
@@ -105,7 +105,7 @@ impl Markdown {
         }
         let (edits, caret) = self.cut_ends(doc, &first, &last);
         make(doc, edits, caret, kind);
-        self.insert_after(doc, caret, text, kind)
+        self.insert_after(doc, text, kind)
     }
 
     /// Deletes between two blocks, of which one is a table or code that keeps its shape.
@@ -140,8 +140,9 @@ impl Markdown {
     }
 
     /// Puts text where other text was deleted.
-    fn insert_after(&mut self, doc: &mut Document, at: usize, text: &str, kind: doc::Kind) -> bool {
+    fn insert_after(&mut self, doc: &mut Document, text: &str, kind: doc::Kind) -> bool {
         self.sync(doc);
+        let at = doc.selection().head;
         if !text.is_empty() && !self.put(doc, at..at, text, doc::Kind::Whole) {
             crate::edits::replace(doc, at..at, text, kind);
         }
@@ -161,7 +162,7 @@ impl Markdown {
             (None, Some(right)) if range.end >= right.start() => self.delete_from_gap(doc, &range, right, kind),
             _ => self.delete_to_gap(doc, range, left.as_ref(), kind),
         }
-        self.insert_after(doc, doc.selection().head, text, kind)
+        self.insert_after(doc, text, kind)
     }
 
     /// Puts the rest of one paragraph after the start of another.
@@ -276,7 +277,7 @@ impl Markdown {
     fn put_in_solid(&mut self, doc: &mut Document, first: End, last: End, text: &str, kind: doc::Kind) -> bool {
         let (edits, caret) = self.cut(doc, &first.block, first.pos..last.pos);
         make(doc, edits, caret, kind);
-        self.insert_after(doc, caret, text, kind)
+        self.insert_after(doc, text, kind)
     }
 
     /// Where the text between the first and the last line of a piece of code is. The last one can
