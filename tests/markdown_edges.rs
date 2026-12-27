@@ -44,98 +44,6 @@ fn edits_beside_unfinished_blocks_leave_the_rest_as_it_is() {
     ]);
 }
 
-#[test]
-fn a_very_long_line_keeps_all_of_its_text() {
-    let long = "long ".repeat(5_000) + "TAIL";
-    let cases: [(&str, &[Do], &str); 6] = [
-        (
-            "«one\n\nLONG\n\nthree»",
-            &[Run("Bulleted list")],
-            "- one\n- LONG\n- three",
-        ),
-        ("first\n\n‸one\nLONG\nlast", &[BACK], "firstone\nLONG\nlast"),
-        ("first\n«\none»\nLONG\nlast", &[Type("x")], "first\n\nx\n\nLONG\nlast"),
-        ("# LONG‸ more", &[Type("XYZ")], "# LONGXYZ more"),
-        ("# LONG‸ more", &[BACK], "# SHORT more"),
-        (
-            "| a | b |\n|--|--|\n| LONG‸ | c |",
-            &[Type("x")],
-            "| a | b |\n|--|--|\n| LONGx | c |",
-        ),
-    ];
-    for (before, steps, after) in cases {
-        let fill = |text: &str| text.replace("LONG", &long).replace("SHORT", &long[..long.len() - 1]);
-        let mut app = open(&fill(before));
-        for step in steps {
-            act(&mut app, *step);
-        }
-        assert!(
-            app.text() == fill(after),
-            "{before:?} {:?}",
-            app.text().replace(&long, "LONG")
-        );
-    }
-}
-
-/// Work on a long block or a long selection takes a time that grows no faster than the text.
-#[test]
-fn long_blocks_and_selections_are_quick() {
-    let code = "```sql\n".to_owned() + &"select 1\n".repeat(60_000) + "```\n";
-    let list = "- item\n".repeat(30_000);
-    let paragraph = "Some words.\n".repeat(30_000);
-    let paragraphs = ("Some words in **bold** text here.\n".repeat(250) + "\n").repeat(40);
-    let up = &[Press(Key::PageUp); 8];
-    let all = With(Modifiers::COMMAND, Key::A);
-    let cases: [(&str, String, &[Do], &str); 6] = [
-        ("up in code", code, up, "select 1\n```\n"),
-        ("numbers", list, &[all, Run("Numbered list")], "\n30000. item\n"),
-        (
-            "bullets of paragraphs",
-            paragraphs,
-            &[all, Run("Bulleted list")],
-            "\n- Some words in **bold** text here.\n\n",
-        ),
-        ("bold", paragraph.clone(), &[all, BOLD], "**Some words.**\n"),
-        (
-            "bold over links",
-            ("Some words [here](a.md) and there.\n".repeat(280) + "\n").repeat(20),
-            &[all, BOLD],
-            " [here](a.md) and there.**\n\n",
-        ),
-        (
-            "check",
-            paragraph,
-            &[all, Run("Check or uncheck item")],
-            "Some words.\n",
-        ),
-    ];
-    for (name, text, steps, end) in cases {
-        let mut app = open(&text);
-        app.ctrl(Key::End);
-        app.wait("all of the text", |app| !app.shown().contains("```"));
-        let start = std::time::Instant::now();
-        for step in steps {
-            act(&mut app, *step);
-        }
-        let time = start.elapsed();
-        println!("{name}: {time:?}");
-        assert!(app.text().ends_with(end), "{name}");
-        assert!(time.as_secs() < 20, "{name}: {time:?}");
-    }
-}
-
-#[test]
-fn a_selection_that_is_too_long_to_format_says_so() {
-    let text = "Some words.\n".repeat(50_000);
-    let mut app = open(&text);
-    app.ctrl(Key::A);
-    app.ctrl(Key::B);
-    assert!(app.sees("Couldn't format that much text at once. Select up to 500,000 characters."));
-    app.ctrl(Key::K);
-    assert!(app.sees("Couldn't make a link of that much text. Select up to 5,000 characters."));
-    assert_eq!(app.text(), text);
-}
-
 /// Ctrl+Enter checks a box, from any line of its item. Elsewhere it does nothing, as Alt+Enter
 /// does without a link.
 #[test]
@@ -257,6 +165,29 @@ fn a_second_word_goes_where_the_first_one_is() {
             "a\tc d e\n",
         ),
         ("# One‸ #", &[Type(" x")], "# One x‸ #", "One x"),
+        // A `#` at the end of a heading is a part of its text too, and not a sign that closes it.
+        (
+            "## Permit‸",
+            &[Type(" #1042 Elm")],
+            "## Permit #1042 Elm‸",
+            "Permit #1042 Elm",
+        ),
+        ("## ‸", &[Type("#5 Elm")], "## #5 Elm‸", "#5 Elm"),
+        ("## In C‸", &[Type(" #")], "## In C \\#‸", "In C #"),
+        ("## In C‸", &[Type("#")], "## In C#‸", "In C#"),
+        // The sign at the end of a cell stays one.
+        (
+            "|a|b|\n|-|-|\n|c‸|d|",
+            &[Type(":\\temp x")],
+            "|a|b|\n|-|-|\n|c:\\temp x‸ |d|",
+            "a\tb\n\nc:\\temp x\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|c\\e‸|d|",
+            &[BACK],
+            "|a|b|\n|-|-|\n|c\\‸ |d|",
+            "a\tb\n\nc\\\td",
+        ),
         // Only one letter goes, also where the line goes on below.
         ("one‸\ntwo", &[Type(" "), BACK], "one‸\ntwo", "one\ntwo"),
         ("one‸\ntwo", &[Type("  "), BACK, BACK], "one‸\ntwo", "one\ntwo"),
@@ -386,6 +317,12 @@ fn numbers_of_a_list_go_on_after_an_edit() {
             "1. a\n   1. b\n   2. c‸\n2. d",
             "1. a\n1. b\n2. c\n2. d",
         ),
+        (
+            "1. a\n2. b‸\n3. c",
+            &[ENTER, ENTER],
+            "1. a\n2. b\n\n‸\n3. c",
+            "1. a\n2. b\n\n\n3. c",
+        ),
     ]);
 }
 
@@ -394,6 +331,10 @@ fn numbers_of_a_list_go_on_after_an_edit() {
 fn a_chosen_look_stays_with_a_sign() {
     check(&[
         ("say ‸", &[BOLD, Type("[draft]")], "say **[draft]‸**", "say [draft]"),
+        // It does not become one with the signs beside it.
+        ("say **a‸** b", &[Type("2*3")], "say **a2\\*3‸** b", "say a2*3 b"),
+        ("**a‸**", &[Type("*b")], "**a\\*b‸**", "a*b"),
+        ("‸", &[Type("**b** ***c***")], "**b** ***c***‸", "b c"),
         (
             "see [site‸](https://a.org)",
             &[Paste("a_b\nc")],
@@ -406,12 +347,20 @@ fn a_chosen_look_stays_with_a_sign() {
 /// Code that is started above other code gets an end of its own.
 #[test]
 fn new_code_above_other_code_has_an_end() {
-    check(&[(
-        "‸\n\ntext\n\n```sql\nselect 1\n```",
-        &[Type("```"), ENTER, Type("x")],
-        "```\nx‸\n```\n\ntext\n\n```sql\nselect 1\n```",
-        "\nx\n\n\ntext\n\nsql\nselect 1\n",
-    )]);
+    check(&[
+        (
+            "‸\n\ntext\n\n```sql\nselect 1\n```",
+            &[Type("```"), ENTER, Type("x")],
+            "```\nx‸\n```\n\ntext\n\n```sql\nselect 1\n```",
+            "\nx\n\n\ntext\n\nsql\nselect 1\n",
+        ),
+        (
+            "> ‸\n\ntext",
+            &[Type("```"), ENTER, Type("x")],
+            "> ```\n> x‸\n> ```\n\ntext",
+            "\nx\n\n\ntext",
+        ),
+    ]);
 }
 
 /// What is cut and pasted at the same place comes back.
@@ -421,12 +370,39 @@ fn text_that_is_cut_and_pasted_again_is_the_same() {
         ("- a\n- «b\n- c»\n- d", "- a\n- b\n- c\n- d"),
         ("# «Head\n\ntext»", "# Head\n\ntext"),
         ("1. a\n2. «b\n3. c»", "1. a\n2. b\n3. c"),
+        ("- a\n  - «b\n  - c»\n- d", "- a\n  - b\n  - c\n- d"),
     ] {
         let mut app = open(before);
         let copied = app.copy().unwrap();
         app.press(Key::Delete);
         app.paste(&copied);
         assert_eq!(app.text(), after, "copied {copied:?}");
+    }
+}
+
+/// Letters that are typed in two places are two steps.
+#[test]
+fn undo_takes_back_one_place_at_a_time() {
+    let mut app = open("one\n\ntwo‸");
+    app.type_text("a");
+    app.press(Key::Home);
+    app.type_text("b");
+    assert_eq!(app.text(), "one\n\nbtwoa");
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "one\n\ntwoa");
+}
+
+/// The signs in a path mean nothing, so they get no backslashes when code ends or starts there.
+#[test]
+fn code_on_and_off_leaves_a_path_as_it_is() {
+    for path in [r"C:\*.txt", r"\\srv\*x*", r"D:\_old\a_b"] {
+        let mut app = open("‸");
+        app.type_text(path);
+        app.ctrl(Key::A);
+        for text in [format!("`{path}`"), path.to_owned()].iter().cycle().take(6) {
+            app.command("Code");
+            assert_eq!(app.text(), *text);
+        }
     }
 }
 

@@ -112,6 +112,20 @@ fn a_key_reads_only_a_few_lines_of_markdown() {
             assert!(read <= 100, "{what} reads {read} of {count} lines");
         }
     }
+    // Code that has ended far above is not read again.
+    let one_code = "```sql\nselect 1\n```\n\n".to_owned() + &"Some **bold** words here.\n\n".repeat(20_000);
+    let mut app = start_with(vec![file("one-code.md", &one_code)]);
+    app.ctrl(Key::End);
+    app.type_text("**last**");
+    app.wait("the lines from the thread", |app| !app.shown().contains("**last**"));
+    app.press(Key::Enter);
+    for letter in "```sql".chars() {
+        let before = lines_read();
+        app.harness.event(egui::Event::Text(letter.into()));
+        app.harness.run_steps(3);
+        let read = lines_read() - before;
+        assert!(read <= 100, "a letter of a sign for code reads {read} lines");
+    }
 }
 
 /// The many matches of a short text are all counted and replaced, but only those near the caret

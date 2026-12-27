@@ -72,6 +72,15 @@ fn nothing_is_lost_at_the_edges_of_the_paper() {
     assert!(foot.contains('…'), "{foot}");
 }
 
+/// The window shows the end of a large text before it is read as Markdown. Paper waits for that.
+#[test]
+fn all_of_a_large_text_prints_formatted() {
+    let mut app = start_with(vec![file("large.md", "Some **bold** words here.\n\n".repeat(9_000))]);
+    let printed = text(&print(&mut app, Answer::default()));
+    assert_eq!(printed.matches("bold").count(), 9_000);
+    assert!(!printed.contains("**"));
+}
+
 #[test]
 fn without_a_foot_the_text_stays_where_the_printer_can_print() {
     let lines = "line\n".repeat(120);

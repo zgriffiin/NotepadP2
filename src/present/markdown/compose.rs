@@ -216,8 +216,10 @@ impl Markdown {
         if left.is_none() && right.is_none() {
             return None;
         }
-        let is_block = |left: &Para| range.start <= left.start() && range.end > left.end();
+        let is_block = |left: &Para| range.start == left.start() && range.end > left.end();
         let is_block = left.as_ref().is_some_and(is_block);
+        // From before the text of a line on, its signs are in the range.
+        let has_signs = left.as_ref().is_some_and(|left| range.start < left.start());
         let (left, right) = (left.unwrap_or_default(), right.unwrap_or_default());
         let sign = |range: &Range<usize>, para: &Para| doc.slice(para.at[range.start]..para.at[range.end]);
         let holds = |s: &&Span, para: &Para, pos: usize| {
@@ -230,7 +232,11 @@ impl Markdown {
         let end = right.spans.iter().rev();
         let end = end.filter(|s| holds(s, &right, range.end) && right.at[s.open.start] >= range.start);
         let end: String = end.map(|s| sign(&s.close, &right)).collect();
-        let (first, text) = self.lines_to_copy(doc, range);
+        let (first, text) = if has_signs {
+            (String::new(), doc.slice(range))
+        } else {
+            self.lines_to_copy(doc, range)
+        };
         let first = if is_block { first } else { String::new() };
         Some(first + &start + &text + &end)
     }

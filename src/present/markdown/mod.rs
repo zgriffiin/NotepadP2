@@ -49,6 +49,7 @@ pub struct Markdown {
 /// before them, as other typed letters are.
 struct Typed {
     version: u64,
+    caret: usize,
     at: Instant,
     ends_word: bool,
 }
@@ -65,19 +66,24 @@ impl Markdown {
     /// show as they are, so they are edited as plain text.
     fn sync_at(&mut self, doc: &Document, range: &Range<usize>) -> bool {
         self.sync(doc);
-        self.lines.knows(doc.text(), range)
+        let knows = self.lines.knows(doc.text(), range);
+        if knows && self.lines.is_cut(doc.text().char_to_line(range.end)) {
+            self.lines.read_all(doc.text());
+        }
+        knows
     }
 
     /// Makes one undo step of those after the first `before`, and of the word that is typed.
-    fn join_typed(&mut self, doc: &mut Document, before: usize, text: &str, was_saved: bool, version: u64) {
+    fn join_typed(&mut self, doc: &mut Document, before: usize, text: &str, was_saved: bool, place: (u64, usize)) {
         let is_space = |c: Option<char>| c.is_some_and(char::is_whitespace);
         let last = self.typed.take().filter(|last| {
             let is_same_word = !last.ends_word || is_space(text.chars().next());
-            last.version == version && is_same_word && last.at.elapsed() < TYPING_PAUSE && !was_saved
+            (last.version, last.caret) == place && is_same_word && last.at.elapsed() < TYPING_PAUSE && !was_saved
         });
         doc.join_steps(before - usize::from(last.is_some() && before > 0));
         self.typed = Some(Typed {
             version: doc.version(),
+            caret: doc.selection().head,
             at: Instant::now(),
             ends_word: is_space(text.chars().last()),
         });
@@ -103,6 +109,13 @@ impl Presenter for Markdown {
     fn changed(&mut self, doc: &Document, _change: Change) -> Option<Range<usize>> {
         self.sync(doc);
         self.lines.take_dirty(doc)
+    }
+
+    fn read_all(&mut self, doc: &Document) {
+        self.sync(doc);
+        if !self.lines.knows(doc.text(), &(0..doc.len())) {
+            self.lines.read_all(doc.text());
+        }
     }
 
     fn poll(&mut self, doc: &Document, ctx: &Context) -> Option<Range<usize>> {
@@ -139,10 +152,10 @@ impl Presenter for Markdown {
         if !self.sync_at(doc, &range) {
             return false;
         }
-        let (steps, was_saved, version) = (doc.steps(), !doc.is_modified(), doc.version());
+        let (steps, was_saved, place) = (doc.steps(), !doc.is_modified(), (doc.version(), range.start));
         let done = self.put(doc, range, text, kind);
         if kind == Kind::Typing && done {
-            self.join_typed(doc, steps, text, was_saved, version);
+            self.join_typed(doc, steps, text, was_saved, place);
         } else {
             doc.join_steps(steps);
         }

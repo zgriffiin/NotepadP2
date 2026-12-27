@@ -128,6 +128,9 @@ impl Markdown {
         let mut edits = vec![Edit::new(here.start..here.end(), text)];
         let end = self.items_end(doc, here.line, outer.len(), here.line);
         edits.extend(self.moved_out(doc, here.line + 1..end, containers[outer.len()].indent()));
+        if let Some((number, _)) = number_of(doc, here) {
+            edits.extend(self.count_on(doc, end, outer.len(), number, -1));
+        }
         make(doc, edits, caret, doc::Kind::Whole);
     }
 
@@ -222,7 +225,7 @@ impl Markdown {
 
     /// The item that an item is inside of.
     fn parent_of(&self, doc: &Document, here: &Here) -> Option<Here> {
-        let depth = here.containers().len() - 1;
+        let depth = here.containers().len().checked_sub(2)? + 1;
         let above = (0..here.line).rev().map(|line| self.here(doc, line));
         let mut above = above.take_while(|h| h.read.kind == Kind::Blank || h.containers().len() >= depth);
         above.find(|h| h.read.item.is_some() && h.containers().len() == depth)
@@ -237,8 +240,8 @@ impl Markdown {
             let inside = self.lines.state(end).containers();
             let is_like = |(a, b): (&Container, &Container)| a.is_quote() == b.is_quote();
             let is_inside = inside.len() > depth && inside.iter().zip(sample).all(is_like);
-            let here = self.here(doc, end);
-            let is_next = here.read.item.is_some() && here.containers().len() == depth + 1;
+            let is_item = |here: Here| here.read.item.is_some() && here.containers().len() == depth + 1;
+            let is_next = !self.is_blank(end) && is_item(self.here(doc, end));
             if !is_inside || (is_next && end > last) {
                 break;
             }

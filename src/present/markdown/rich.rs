@@ -1,7 +1,7 @@
 //! Text with its looks, apart from the signs that make them. Bold, italic and the like change
 //! here, and `write` puts the signs back in places where Markdown accepts them.
 
-use super::escape::Place;
+use super::escape::{Place, Word};
 use super::inline::{self, Addresses, Kind, Span, is_sign};
 use super::para::Para;
 use std::ops::Range;
@@ -213,14 +213,13 @@ impl Rich {
     }
 
     /// Adds text with these looks at the end. In a table, `|` would end the cell without a
-    /// backslash.
+    /// backslash. A sign that has one already keeps it.
     pub fn push(&mut self, text: &str, marks: &[Mark]) {
-        for shown in text.chars() {
-            self.cells.push(Cell {
-                shown,
-                raw: self.raw_of(shown, false),
-                marks: marks.to_vec(),
-            });
+        let sign = text.strip_prefix('\\').filter(|sign| ["*", "_", "~"].contains(sign));
+        for shown in sign.unwrap_or(text).chars() {
+            let raw = self.raw_of(shown, sign.is_some());
+            let marks = marks.to_vec();
+            self.cells.push(Cell { shown, raw, marks });
         }
     }
 
@@ -230,6 +229,8 @@ impl Rich {
     }
 
     pub fn set(&mut self, range: Range<usize>, mark: Mark, on: bool) {
+        let text: Vec<char> = self.cells.iter().map(|c| c.shown).collect();
+        let mut word = Word::default();
         for at in range {
             let (cell, is_new) = (&mut self.cells[at], matches!(mark, Mark::Code(_)));
             cell.marks.retain(|m| !m.is(mark));
@@ -239,7 +240,7 @@ impl Rich {
             }
             // Signs mean nothing inside code; outside of it they need a backslash.
             if is_new && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
-                let is_sign = !on && !is_code && "`*_[]<~".contains(cell.shown);
+                let is_sign = !on && !is_code && "`*_[]<~".contains(cell.shown) && !word.is_in_path(&text, at);
                 self.cells[at].raw = self.raw_of(self.cells[at].shown, is_sign);
             }
         }

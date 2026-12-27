@@ -204,6 +204,7 @@ impl Markdown {
         if self.is_beside_long(doc, &range) {
             return false;
         }
+        self.keep_cell_end(doc, &range, text);
         let first = self.here_at(doc, range.start);
         if first.read.kind == Kind::WideRow && range.end <= first.end() {
             put_in_wide_row(doc, &first, range, text, kind);

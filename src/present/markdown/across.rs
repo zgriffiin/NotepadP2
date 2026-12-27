@@ -349,7 +349,10 @@ impl Markdown {
             return (edits.into_iter().collect(), range.start);
         }
         let (mut edits, mut caret) = (Vec::new(), None);
-        for line in block.clone().filter(|&l| self.lines.kind(l) != Kind::TableRule) {
+        let text = doc.text();
+        let lines = text.char_to_line(range.start)..text.char_to_line(range.end) + 1;
+        let lines = lines.start.max(block.start)..lines.end.min(block.end);
+        for line in lines.filter(|&l| self.lines.kind(l) != Kind::TableRule) {
             let here = self.here(doc, line);
             if here.end() < range.start || here.start >= range.end {
                 continue;

@@ -42,7 +42,7 @@ impl Word {
     }
 
     /// True for a sign in the path of a file or a folder, such as `C:\_old` or `\\server\_old`.
-    fn is_in_path(&mut self, text: &[char], at: usize) -> bool {
+    pub fn is_in_path(&mut self, text: &[char], at: usize) -> bool {
         if !self.range.contains(&at) {
             let is_space = |c: &char| c.is_whitespace();
             let start = text[..at].iter().rposition(is_space).map_or(0, |i| i + 1);

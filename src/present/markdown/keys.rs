@@ -110,7 +110,9 @@ impl Markdown {
             let mut alone = after.filter(|&line| self.lines.kind(line) == Kind::FenceAlone);
             alone.any(|line| sign(line).map(|(sign, _)| sign) == own)
         };
-        block.len() > 2 && is_empty(here.line + 1) && (holds_start() || leaves_end())
+        // The end of a quote or an item ends its code too.
+        let is_open = self.lines.kind(block.end - 1) != Kind::FenceClose;
+        is_open || (block.len() > 2 && is_empty(here.line + 1) && (holds_start() || leaves_end()))
     }
 
     /// On an empty line of a quote, Enter ends the quote.

@@ -219,6 +219,9 @@ pub trait Presenter {
         None
     }
 
+    /// Works out how all of the text looks now, for one that is shown without frames to `poll` in.
+    fn read_all(&mut self, _doc: &Document) {}
+
     /// Called at the start of each frame, for a presenter that works out how text looks on a
     /// thread. Returns the characters that now look different.
     fn poll(&mut self, _doc: &Document, _ctx: &Context) -> Option<Range<usize>> {

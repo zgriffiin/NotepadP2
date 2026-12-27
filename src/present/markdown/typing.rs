@@ -4,7 +4,7 @@ use super::Markdown;
 use super::blocks::{self, Kind};
 use super::compose::{after_spaces, before_spaces, is_link};
 use super::edit::{Here, Pending, make, prefix_of};
-use super::inline::Span;
+use super::inline::{self, Span};
 use super::lines::text_of;
 use super::para::Para;
 use super::rich::Rich;
@@ -32,14 +32,7 @@ impl Markdown {
             Kind::Blank => self.insert_on_blank(doc, &here, at, text, kind),
             Kind::Paragraph | Kind::Heading(_) if text.contains('\n') => self.paste_lines(doc, &here, at, text),
             Kind::Paragraph | Kind::Heading(_) | Kind::TableHead | Kind::TableRow => {
-                let mut text = self.escaped(&here, text);
-                if matches!(here.read.kind, Kind::TableHead | Kind::TableRow) {
-                    text = here.kept_as_row(doc, &(at..at), text);
-                }
-                if !self.insert_in_text(doc, at, &text, kind) {
-                    // A row can have no cells, or have the caret before the first one.
-                    crate::edits::replace(doc, at..at, &text, kind);
-                }
+                self.insert_in_line(doc, &here, at, text, kind);
                 true
             }
             Kind::WideRow => self.put(doc, at..at, text, kind),
@@ -55,6 +48,84 @@ impl Markdown {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Text for the text of a line, which stays one line.
+    fn insert_in_line(&mut self, doc: &mut Document, here: &Here, at: usize, text: &str, kind: doc::Kind) {
+        let mut text = self.escaped(here, text);
+        if matches!(here.read.kind, Kind::TableHead | Kind::TableRow) {
+            text = here.kept_as_row(doc, &(at..at), text);
+        }
+        if let Kind::Heading(_) = here.read.kind
+            && doc.slice(at.min(here.end())..here.end()).trim().is_empty()
+        {
+            if self.goes_after_signs(doc, at, &text, kind) {
+                return;
+            }
+            text = self.kept_in_heading(doc, at, text);
+        }
+        if !self.insert_in_text(doc, at, &text, kind) {
+            // A row can have no cells, or have the caret before the first one.
+            crate::edits::replace(doc, at..at, &text, kind);
+        }
+    }
+
+    /// A `#` after a space at the end of a heading would be a sign that closes it and does not show,
+    /// so it gets a backslash.
+    fn kept_in_heading(&self, doc: &Document, at: usize, mut text: String) -> String {
+        let name = text.trim_end().trim_end_matches('#').len();
+        let is_apart = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        let before = || at.checked_sub(1).and_then(|at| doc.text().get_char(at));
+        if name < text.trim_end().len() && is_apart(text[..name].chars().next_back().or_else(before)) {
+            text.insert(name, '\\');
+        }
+        text
+    }
+
+    /// Puts more text after such a `#`, which then needs no backslash. False when there is none.
+    fn goes_after_signs(&mut self, doc: &mut Document, at: usize, text: &str, kind: doc::Kind) -> bool {
+        let Some(para) = self.para_at(doc, at) else {
+            return false;
+        };
+        let before: String = para.text[..para.index(at)].iter().collect();
+        let before = before.trim_end();
+        let start = before.trim_end_matches('#');
+        let goes_on = !text.trim().is_empty() && !text.trim().starts_with('#');
+        if !goes_on || start.len() == before.len() || !start.ends_with('\\') {
+            return false;
+        }
+        let sign = start.chars().count() - 1;
+        let is_sign = |s: &Span| s.kind == inline::Kind::Escaped && s.open.start == sign;
+        if !para.spans.iter().any(is_sign) {
+            return false;
+        }
+        let sign = para.at[sign];
+        let edits = vec![Edit::new(sign..sign + 1, ""), Edit::new(at..at, text)];
+        make(doc, edits, at - 1 + text.chars().count(), kind);
+        true
+    }
+
+    /// A backslash at the end of a cell would take the `|` after it into the cell.
+    pub fn keep_cell_end(&mut self, doc: &mut Document, range: &Range<usize>, text: &str) {
+        let is_row = matches!(
+            self.lines.kind(doc.text().char_to_line(range.end)),
+            Kind::TableHead | Kind::TableRow | Kind::WideRow
+        );
+        if !is_row || doc.text().get_char(range.end) != Some('|') {
+            return;
+        }
+        let mut before = doc.text().chars_at(range.start);
+        before.reverse();
+        let slashes = text.chars().rev().chain(before).take_while(|c| *c == '\\').count();
+        if slashes % 2 == 1 {
+            make(
+                doc,
+                vec![Edit::new(range.end..range.end, " ")],
+                range.end,
+                doc::Kind::Whole,
+            );
+            self.sync(doc);
         }
     }
 
@@ -196,6 +267,11 @@ impl Markdown {
         };
         let mut index = outside_signs(&para, para.index(at));
         let has_signs = text.contains(|c| SIGNS.contains(c));
+        if pending.is_none() && is_inside_same(&para, index, text) {
+            let change = self.compose(doc, (&para, index), (&para, index), &format!("\\{text}"), None);
+            self.apply(doc, change, Vec::new(), kind);
+            return true;
+        }
         let is_plain = pending.is_none() && (has_signs || !is_beside_sign(&para, index));
         if !is_plain {
             let change = self.compose(doc, (&para, index), (&para, index), text, pending.clone());
@@ -235,6 +311,18 @@ impl Markdown {
             let outer = &here.containers()[..here.containers().len() - 1];
             prefix = prefix_of(outer);
             from = here.start + here.read.item.as_ref().map_or(0, |i| i.marker.start);
+        }
+        let marker = here.read.text.clone().skip_while(|&i| here.chars[i].is_whitespace());
+        let marker = marker.map(|i| here.chars[i]).collect::<String>();
+        if is_item(first)
+            && after
+            && is_item(&format!("{} x", marker.trim_end()))
+            && marker.trim_end().len() + 1 == marker.len()
+        {
+            // An item right below other text is none before it has a text.
+            from = here.end() - marker.chars().count();
+            let indent = from - here.start - here.read.text.start;
+            prefix += &" ".repeat(indent);
         }
         if from == at && is_item(first) && self.paste_items(doc, here, at, text) {
             return true;
@@ -358,6 +446,20 @@ fn is_beside_sign(para: &Para, index: usize) -> bool {
     let touches =
         |s: &Span| !s.open.is_empty() && [s.open.start, s.open.end, s.close.start, s.close.end].contains(&index);
     para.spans.iter().any(touches)
+}
+
+/// True for one sign that is typed inside of bold text, for example, right beside a sign of the same
+/// kind. The two would become one, and the text after it would go before it.
+fn is_inside_same(para: &Para, index: usize, text: &str) -> bool {
+    let mut chars = text.chars();
+    let (Some(sign), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let is_beside = |s: &Span| {
+        let at_edge = s.open.end == index || s.close.start == index;
+        at_edge && !s.open.is_empty() && !s.close.is_empty() && para.text[s.open.start] == sign
+    };
+    "*_~".contains(sign) && para.spans.iter().any(is_beside)
 }
 
 /// The nearest place that is not in the middle of a sign.

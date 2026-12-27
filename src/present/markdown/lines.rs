@@ -130,16 +130,17 @@ impl Lines {
     }
 
     pub fn read_all(&mut self, text: &Rope) {
+        self.unread = None;
         self.seen = RefCell::default();
         self.known = vec![Known::default(); text.len_lines()];
         self.read(text, 0, text.len_lines());
         self.find_addresses(text);
         self.dirty = Some(0..self.known.len());
-        self.unread = None;
     }
 
     /// Reads the first lines of a large text, and leaves the others to a thread.
     fn read_first(&mut self, text: &Rope) {
+        self.unread = None;
         self.seen = RefCell::default();
         self.known = vec![Known::default(); text.len_lines().min(FIRST)];
         self.read(text, 0, FIRST);
@@ -156,12 +157,27 @@ impl Lines {
         let missed = self.version.and_then(|version| doc.changes_since(version));
         let missed = missed.and_then(|changes| changes.copied().reduce(Change::and));
         self.version = Some(doc.version());
-        match missed.filter(|change| self.unread.is_none() && change.inserted <= LARGE) {
+        match missed.filter(|change| self.can_follow(doc.text(), change)) {
             Some(change) => self.follow(doc.text(), change),
             None if doc.len() > LARGE => self.read_first(doc.text()),
             None => self.read_all(doc.text()),
         }
         true
+    }
+
+    /// True for a change of lines that are known, without very much new text.
+    fn can_follow(&self, text: &Rope, change: &Change) -> bool {
+        let last = text.char_to_line(change.start + change.inserted) + self.known.len() - text.len_lines();
+        change.inserted.saturating_sub(change.removed) <= LARGE
+            && self.unread.is_none_or(|unread| last + MARGIN < unread)
+    }
+
+    /// True for a line of a list or another block that goes on where the lines are not read yet.
+    pub fn is_cut(&self, line: usize) -> bool {
+        let goes_on = |known: &Known| known.after.leaf != Leaf::None || !known.after.containers().is_empty();
+        self.unread
+            .and_then(|unread| self.known.get(line..unread))
+            .is_some_and(|known| known.iter().all(goes_on))
     }
 
     /// False when a part of the lines around a range is not read yet.
@@ -187,9 +203,11 @@ impl Lines {
             .known
             .splice(first..=old_last, vec![Known::default(); last + 1 - first]);
         let old: Vec<Kind> = old.map(|k| k.kind).collect();
+        self.unread = self.unread.map(|unread| unread + self.known.len() - before.1);
+        let unread = self.unread;
         let from = self.read_from(text, first..last + 1, &old);
         let (to, is_other) = self.read(text, from, last + 1);
-        if self.unread.is_some() {
+        if self.unread != unread {
             self.dirty = Some(0..self.known.len());
             return;
         }
@@ -232,9 +250,13 @@ impl Lines {
             let alone = self.known[..lines.start]
                 .iter()
                 .position(|k| k.kind == Kind::FenceAlone);
-            let open = self.known[..lines.start]
-                .iter()
-                .rposition(|k| k.kind == Kind::FenceOpen);
+            // Code that has ended before stays as it is.
+            let is_inside = |known: &Known| matches!(known.after.leaf, Leaf::Fence { .. });
+            let open = self.known[..lines.start].last().filter(|k| is_inside(k)).and_then(|_| {
+                self.known[..lines.start]
+                    .iter()
+                    .rposition(|k| k.kind == Kind::FenceOpen)
+            });
             from = from.min(alone.unwrap_or(from)).min(open.unwrap_or(from));
         }
         if old.contains(&Kind::Html) || looks("-->") {
@@ -257,6 +279,9 @@ impl Lines {
             let old = std::mem::replace(&mut self.known[line], known);
             if line >= to && old == known {
                 return (line + 1, is_other);
+            }
+            if self.unread.is_some_and(|unread| line >= unread) {
+                return (line, is_other);
             }
             if line > to + MOST_AT_ONCE {
                 self.unread = Some(line);
