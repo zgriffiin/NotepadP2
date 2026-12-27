@@ -3,10 +3,12 @@
 
 mod common;
 
-use common::file;
 use common::process::{Data, Process, WINDOW_LIMIT, a_window_shows, ends_without_a_window, wait_until};
+use common::{file, folder};
+use notepadp2::instance::{self, Launch};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::Duration;
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE};
 
@@ -71,6 +73,62 @@ fn a_file_opened_while_the_window_closes_gets_a_new_window() {
         old.windows() == title || new.windows() == title
     });
     assert_eq!(old.windows().len() + new.windows().len(), 1);
+}
+
+/// The part of a process that still prints after its window closed. The test below starts it.
+#[test]
+#[ignore = "a part of the test below"]
+fn a_process_without_a_window() {
+    let Some(data) = std::env::var_os("TEST_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let Launch::Open(inbox, lock) = instance::start(&[], Some(&data)) else {
+        panic!("no window yet");
+    };
+    assert!(inbox.close());
+    drop(lock);
+    std::fs::write(data.join(std::process::id().to_string()), "").unwrap();
+    // Until the test ends.
+    let _ = std::io::stdin().read(&mut [0]);
+}
+
+/// Sends a file as a second start does. The test below starts it.
+#[test]
+#[ignore = "a part of the test below"]
+fn a_second_start() {
+    let Some(data) = std::env::var_os("TEST_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let sent = instance::start(&[data.join("sent.txt")], Some(&data));
+    assert!(matches!(sent, Launch::HandedOver));
+}
+
+#[test]
+fn a_file_goes_to_the_window_also_while_closed_ones_still_print() {
+    let data = folder();
+    let start = |test: &str| {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", test, "--ignored"]).env("TEST_DATA", &data);
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap()
+    };
+    let mut closed = Vec::new();
+    for count in 1..=3 {
+        closed.push(start("a_process_without_a_window"));
+        wait_until("the process", WINDOW_LIMIT, || {
+            std::fs::read_dir(&data).unwrap().count() == count
+        });
+    }
+    let Launch::Open(inbox, _lock) = instance::start(&[], Some(&data)) else {
+        panic!("the closed ones hold up a new window");
+    };
+    let mut sender = start("a_second_start");
+    let is_sent = sender.wait().unwrap().success();
+    for mut process in closed {
+        drop(process.stdin.take());
+        process.wait().unwrap();
+    }
+    assert!(is_sent);
+    assert_eq!(inbox.take(), [data.join("sent.txt")]);
 }
 
 #[test]

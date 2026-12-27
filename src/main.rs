@@ -4,14 +4,15 @@ use eframe::egui;
 use notepadp2::app::App;
 use notepadp2::instance::{self, Launch};
 use notepadp2::notepad;
+use notepadp2::print;
 use notepadp2::store::Store;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let data = Store::default_folder();
-    // `_lock` makes this the only window for this data folder until everything is written.
-    let (inbox, _lock) = match instance::start(&files, data.as_deref()) {
+    // `lock` makes this the only window for this data folder until everything is written.
+    let (inbox, lock) = match instance::start(&files, data.as_deref()) {
         Launch::HandedOver => return Ok(()),
         Launch::Open(inbox, lock) => (inbox, lock),
         Launch::Blocked => {
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "NotepadP2",
         options,
         Box::new(move |cc| {
@@ -44,5 +45,9 @@ fn main() -> eframe::Result {
             app.receive_files(inbox, &cc.egui_ctx);
             Ok(Box::new(app))
         }),
-    )
+    );
+    // Another window can open while this one still prints.
+    drop(lock);
+    print::finish();
+    result
 }

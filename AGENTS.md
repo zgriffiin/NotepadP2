@@ -14,6 +14,8 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - **Write end-to-end tests only** (the owner's decision). They are in `tests/`, drive the whole app through `common::TestApp` (keys, clicks, commands), and check what is on screen (`shown`, `sees`), the text, and the files on disk. No unit tests inside `src/`. When there are many cases of one kind, loop over a table in one test.
 - Find widgets by their accessible label, so every widget needs one (`widget_info`).
 - See the UI: `cargo test --test pictures -- --ignored` writes PNG files to `target/pictures`. Add your screen there, look at it in light and dark, and use the pictures for reviews.
+- See the print: `cargo test --test print -- --ignored` writes PDF files to `target/pictures` with "Microsoft Print to PDF", without a dialog. All other print tests use a dialog and a printer of their own (`App::set_print_dialog`): a test never opens the real dialog or reaches a real printer.
+- Installer: `installer/notepadp2.iss` (Inno Setup), built by `scripts/build-installer.ps1` and tested on a GitHub machine by the workflow "Installer", which is started by hand (`gh workflow run installer.yml --ref <branch>`). Never run the setup on the owner's PC.
 - Speed: `tests/speed.rs` counts how many pieces of text a frame lays out. `measure` in it and `scripts/measure-start.ps1` time the release build.
 
 ## Design
@@ -28,6 +30,7 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - There is one window for each data folder (`src/instance`), held by a named mutex, so a run with its own `APPDATA` is separate from the user's window.
 - Something to do whose name is only known at run time, such as a recent file, is an `Extra` (`commands::extras`).
 - **Colors** come from the small scanners in `src/syntax/`: one shape for all languages, with tables in `words.rs`. Pairs, sections, errors and Format are in `src/structure/`, which reads the whole text and so runs on a thread (`src/app/structure.rs`). Any kind of text can have sections that collapse: give them to `View::set_sections`.
+- **Printing** (`src/print/`) shows the text with the same presenters, in an egui context without a window on a thread, one frame for each sheet of paper (`sheets.rs`, `src/view/on_paper.rs`). `page.rs` turns the shapes of that frame into text and simple forms, which `gdi.rs` draws on the printer. A presenter that draws a new kind of shape needs it in `page.rs`; `Look::fits` is true on paper, where nothing may be wider than the page.
 - What opens in front of the text (the commands box, "Go to line", Settings) is a `Front` (`src/app.rs`), one at a time, drawn with `widgets::in_front`. Colors come from `theme::Palette`; text needs a contrast of 4.5 to 1.
 - UI code asks for changes with `app.later(...)`, which runs after the frame is drawn.
 - The app's own files go through `Store` (`src/store.rs`), which writes them in the background and safely. The user's files go through `files::save`, so a failed save never damages them.

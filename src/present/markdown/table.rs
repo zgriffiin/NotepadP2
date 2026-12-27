@@ -34,7 +34,11 @@ struct Key {
     version: u64,
     width: f32,
     size: f32,
+    must_fit: bool,
 }
+
+/// How many tables are known at a time. A print job shows all tables of a text.
+const KNOWN: usize = 100;
 
 /// The tables that were shown last.
 #[derive(Default)]
@@ -43,26 +47,46 @@ pub struct Tables {
 }
 
 impl Tables {
-    /// The table that `line` is a row of.
-    pub fn at(&mut self, lines: &Lines, doc: &Document, line: usize, look: &Look, width: f32) -> Rc<Table> {
+    /// The table that `line` is a row of. When it `must_fit`, long words wrap too, so that it is
+    /// never wider than `width`.
+    pub fn at(
+        &mut self,
+        lines: &Lines,
+        doc: &Document,
+        line: usize,
+        look: &Look,
+        width: f32,
+        must_fit: bool,
+    ) -> Rc<Table> {
         let block = lines.block(line);
         let key = Key {
             line: block.start,
             version: doc.version(),
             width,
             size: look.size,
+            must_fit,
         };
         if let Some((_, table)) = self.known.iter().find(|(k, _)| *k == key) {
             return table.clone();
         }
         self.known.retain(|(k, _)| k.version == key.version);
-        let table = Rc::new(measure(lines, doc, block, look, width));
+        if self.known.len() >= KNOWN {
+            self.known.remove(0);
+        }
+        let table = Rc::new(measure(lines, doc, block, look, width, must_fit));
         self.known.push((key, table.clone()));
         table
     }
 }
 
-fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &Look, room: f32) -> Table {
+fn measure(
+    lines: &Lines,
+    doc: &Document,
+    block: std::ops::Range<usize>,
+    look: &Look,
+    room: f32,
+    must_fit: bool,
+) -> Table {
     let text = doc.text();
     let rule = text_of(text, block.start + 1);
     let aligns = signs::alignments(&rule, lines.line(text, block.start + 1).text).unwrap_or_default();
@@ -86,7 +110,10 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
             break;
         }
     }
-    let gap = style::body(look.size) * 1.5;
+    let mut gap = style::body(look.size) * 1.5;
+    if must_fit {
+        gap = gap.min(room / (3.0 * widths.len() as f32));
+    }
     let spare = room - gap * (widths.len() as f32 - 1.0);
     // An empty column stays wide enough to click in.
     widths.iter_mut().for_each(|width| *width = width.max(gap * 1.5));
@@ -95,6 +122,10 @@ fn measure(lines: &Lines, doc: &Document, block: std::ops::Range<usize>, look: &
         let most = style::body(look.size) * 10.0;
         least.iter_mut().for_each(|width| *width = width.min(most));
         fit(&mut widths, &least, spare);
+        if must_fit && widths.iter().sum::<f32>() > spare {
+            least.fill(0.0);
+            fit(&mut widths, &least, spare);
+        }
     }
     let mut left = 0.0;
     let columns = widths.into_iter().zip(aligns).map(|(width, align)| {
