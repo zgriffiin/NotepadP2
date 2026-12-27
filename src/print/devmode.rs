@@ -5,6 +5,8 @@ use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
 use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, DM_COLLATE, DM_COPIES, DMCOLLATE_FALSE, DeleteDC, HDC};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
+pub const NO_SETTINGS: &str = "The printer's settings couldn't be used. Choose another printer, or try again.";
+
 /// A copy of printer settings: a DEVMODEW, then the driver's own data. It is kept in 4-byte
 /// units, so it is aligned like a DEVMODEW, and always holds at least one whole DEVMODEW.
 pub struct DevMode(Vec<u32>);
@@ -70,14 +72,14 @@ impl Owned {
     pub fn take_dc(&mut self) -> Result<HDC, String> {
         let dc = std::mem::replace(&mut self.dc, std::ptr::null_mut());
         if dc.is_null() {
-            return Err("The printer could not be prepared.".into());
+            return Err(NO_SETTINGS.into());
         }
         Ok(dc)
     }
 
     /// A copy of the printer settings.
     pub fn devmode(&self) -> Result<DevMode, String> {
-        let missing = || "The printer settings could not be read.".to_string();
+        let missing = || NO_SETTINGS.to_string();
         if self.devmode.is_null() {
             return Err(missing());
         }

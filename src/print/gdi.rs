@@ -1,7 +1,7 @@
 //! A print job on a Windows printer. Text goes to the printer as text, in the Windows fonts that
 //! it was laid out with, and each letter at its place.
 
-use super::devmode::DevMode;
+use super::devmode::{DevMode, NO_SETTINGS};
 use super::{Ink, NotStarted, Page, Paper, Printer, Text};
 use crate::theme;
 use eframe::egui::{Color32, FontFamily, Pos2, Rect, Stroke, pos2, vec2};
@@ -20,6 +20,11 @@ use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, Star
 
 /// The points in an inch.
 const POINTS: f32 = 72.0;
+
+const NOT_ACCEPTED: &str =
+    "The printer didn't accept the job. Check that it's on and connected, or choose another printer.";
+const STOPPED: &str =
+    "The printer stopped before the end, so some pages may be missing. Check the printer, then print again.";
 
 /// A font of Windows: its name, its weight, and whether it is italic.
 type Face = (&'static str, i32, bool);
@@ -46,6 +51,8 @@ pub struct GdiPrinter {
     /// A file to print into instead of the printer, as `DOCINFOW.lpszOutput` takes it.
     output: Option<Vec<u16>>,
     started: bool,
+    /// Windows did not draw some text, so a page is not whole.
+    failed: bool,
     /// The fonts that were made, by face and height.
     fonts: HashMap<(Face, i32), HGDIOBJ>,
     /// The face that has a character of a font.
@@ -66,6 +73,7 @@ impl GdiPrinter {
             devmode,
             output,
             started: false,
+            failed: false,
             fonts: HashMap::new(),
             faces: HashMap::new(),
         }
@@ -224,12 +232,12 @@ impl GdiPrinter {
         let font = self.font(from.1, height);
         // SAFETY: `dc` is live and inside a started page. The text and its widths have the same
         // length and live through the call. The font stays until this value is dropped.
-        unsafe {
+        let drawn = unsafe {
             let before = SelectObject(self.dc, font);
             SetBkMode(self.dc, TRANSPARENT as i32);
             SetTextAlign(self.dc, TA_LEFT | TA_BASELINE);
             SetTextColor(self.dc, color(ink));
-            ExtTextOutW(
+            let drawn = ExtTextOutW(
                 self.dc,
                 from.0,
                 y.round() as i32,
@@ -240,7 +248,9 @@ impl GdiPrinter {
                 widths.as_ptr(),
             );
             SelectObject(self.dc, before);
-        }
+            drawn != 0
+        };
+        self.failed |= !drawn;
     }
 
     fn font(&mut self, face: Face, height: i32) -> HGDIOBJ {
@@ -337,7 +347,7 @@ impl Printer for GdiPrinter {
             // SAFETY: `dc` is a live printer device context, and the pointer is to a DEVMODEW
             // with its driver data, which this value owns alone.
             if unsafe { ResetDCW(self.dc, devmode.as_ptr()) }.is_null() {
-                return Err(NotStarted::Failed("The printer did not take its settings.".into()));
+                return Err(NotStarted::Failed(NO_SETTINGS.into()));
             }
         }
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -355,7 +365,7 @@ impl Printer for GdiPrinter {
             return Err(if job == SP_USERABORT || error == ERROR_CANCELLED {
                 NotStarted::Cancelled
             } else {
-                NotStarted::Failed("The printer did not accept the job.".into())
+                NotStarted::Failed(NOT_ACCEPTED.into())
             });
         }
         self.started = true;
@@ -377,15 +387,14 @@ impl Printer for GdiPrinter {
     }
 
     fn page(&mut self, page: &Page) -> Result<(), String> {
-        let stopped = || "The printer stopped taking pages.".to_string();
         // SAFETY: `dc` is a live printer device context with a started job.
         if unsafe { StartPage(self.dc) } <= 0 {
-            return Err(stopped());
+            return Err(STOPPED.into());
         }
         self.draw(page);
         // SAFETY: as for StartPage.
-        if unsafe { EndPage(self.dc) } <= 0 {
-            return Err(stopped());
+        if unsafe { EndPage(self.dc) } <= 0 || self.failed {
+            return Err(STOPPED.into());
         }
         Ok(())
     }
@@ -393,7 +402,7 @@ impl Printer for GdiPrinter {
     fn finish(&mut self) -> Result<(), String> {
         // SAFETY: `dc` is a live printer device context with a started job.
         if unsafe { EndDoc(self.dc) } <= 0 {
-            return Err("The printer did not finish the job.".into());
+            return Err(STOPPED.into());
         }
         self.started = false;
         Ok(())

@@ -20,6 +20,9 @@ const MAX_RANGES: usize = 64;
 /// pages are only laid out after it.
 const LAST_PAGE: u16 = 9999;
 
+const NO_DIALOG: &str =
+    "Windows couldn't open the print dialog. Check in Windows Settings that a printer is installed, then try again.";
+
 /// Shows the Windows print dialog in front of the window. The one of Windows 11 cannot print a
 /// selection, so with a selection it is the classic one, which can.
 pub fn ask(request: &Request) -> Result<Option<Choice>, String> {
@@ -63,7 +66,7 @@ fn ask_usual(owner: HWND) -> Result<Option<Choice>, String> {
         devnames: dialog.hDevNames,
     };
     if result != S_OK {
-        return Err(format!("The print dialog did not open (error {result:#x})."));
+        return Err(NO_DIALOG.into());
     }
     if dialog.dwResultAction != PD_RESULT_PRINT {
         return Ok(None);
@@ -106,7 +109,7 @@ fn ask_classic(owner: HWND) -> Result<Option<Choice>, String> {
         // SAFETY: the function takes nothing. It returns 0 when the user cancelled.
         return match unsafe { last_error() } {
             0 => Ok(None),
-            error => Err(format!("The print dialog did not open (error {error:#x}).")),
+            _ => Err(NO_DIALOG.into()),
         };
     }
     let pages = PRINTPAGERANGE {
@@ -155,12 +158,14 @@ struct Copies {
 /// A driver that makes copies has them in its settings (`devmode_copies`), and then NotepadP2
 /// prints once. Otherwise the settings ask for one copy, and NotepadP2 repeats the pages, as many
 /// times as the dialog's Copies box (`dialog_copies`) says. The copies are never made twice.
+/// When the dialog returns `collate`, the driver does not do that, so the copies are NotepadP2's.
 fn split_copies(devmode_copies: i16, dialog_copies: u32, collate: bool) -> Copies {
-    let by_driver = devmode_copies > 1;
+    let by_driver = devmode_copies > 1 && !collate;
+    let asked = dialog_copies.max(u32::try_from(devmode_copies).unwrap_or(1)).max(1);
     Copies {
         by_driver,
-        count: if by_driver { 1 } else { dialog_copies.max(1) as usize },
-        collate: !by_driver && collate,
+        count: if by_driver { 1 } else { asked as usize },
+        collate,
     }
 }
 
@@ -172,7 +177,7 @@ type Loaded = unsafe extern "system" fn() -> isize;
 /// A function of comdlg32.dll, loaded when a dialog first opens, so NotepadP2 does not load that
 /// library at start-up. It stays loaded afterwards.
 fn load(function: &std::ffi::CStr) -> Result<Loaded, String> {
-    let failed = || "The print dialog could not be loaded.".to_string();
+    let failed = || NO_DIALOG.to_string();
     let name: Vec<u16> = "comdlg32.dll".encode_utf16().chain([0]).collect();
     // SAFETY: `name` is a null-terminated wide string; the library is looked up in System32 only.
     let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };

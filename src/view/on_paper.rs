@@ -53,7 +53,7 @@ impl OnPaper {
         let index = Index::new(doc.text(), estimate);
         let mut range = only.unwrap_or(0..doc.len());
         // Empty lines at the end would make an empty page.
-        while range.end > range.start && matches!(doc.text().char(range.end - 1), '\n' | '\r') {
+        while range.end > range.start && doc.text().char(range.end - 1).is_whitespace() {
             range.end -= 1;
         }
         let next = Some((index.at_char(range.start), 0.0));
@@ -75,20 +75,17 @@ impl OnPaper {
     pub fn page(&mut self, ui: &Ui, room: Rect) {
         let mut y = 0.0;
         while let Some((at, done)) = self.next {
-            let laid = Arc::new(lay_out(
-                ui,
-                &self.doc,
-                &self.index,
-                at,
-                self.presenter.as_mut(),
-                &self.look,
-            ));
+            let laid = Arc::new(self.laid(ui, at));
             let part = self.part(at, &laid);
             let top = part.top.max(done);
             let is_first = y == 0.0;
             let is_space = laid.skip && laid.backdrop.is_none();
             if !(is_first && is_space) {
-                let Some(bottom) = self.bottom(&laid, top, part.bottom, room.height() - y, is_first) else {
+                let free = room.height() - y;
+                if !is_first && laid.keep && part.bottom - top + self.below_heading(ui, at, free) > free {
+                    return;
+                }
+                let Some(bottom) = Self::bottom(&laid, top, part.bottom, free, is_first) else {
                     return;
                 };
                 self.paint(ui, at, &laid, &part, top..bottom, room.translate(vec2(0.0, y)));
@@ -98,21 +95,40 @@ impl OnPaper {
                     return;
                 }
             }
-            let after = self.index.next(at).filter(|at| at.start < self.range.end);
-            self.next = after.map(|at| (at, 0.0));
+            self.next = self.after(at).map(|at| (at, 0.0));
         }
+    }
+
+    fn laid(&mut self, ui: &Ui, at: At) -> Laid {
+        lay_out(ui, &self.doc, &self.index, at, self.presenter.as_mut(), &self.look)
+    }
+
+    /// The next piece to show.
+    fn after(&self, at: At) -> Option<At> {
+        self.index.next(at).filter(|at| at.start < self.range.end)
+    }
+
+    /// The room that has to be below the heading at `at`: for more headings right after it, and
+    /// for some rows of text. What is more than `free` is not measured.
+    fn below_heading(&mut self, ui: &Ui, at: At, free: f32) -> f32 {
+        let mut below = BELOW_HEADING * self.look.row_height();
+        let mut next = self.after(at);
+        while let Some(at) = next.filter(|_| below <= free) {
+            let laid = self.laid(ui, at);
+            if !laid.keep && !laid.skip {
+                break;
+            }
+            below += laid.height;
+            next = self.after(at);
+        }
+        below
     }
 
     /// How far down the piece fits into `free`, when it shows from `top` to `end`. `None` when
     /// it goes to the next page.
-    fn bottom(&self, laid: &Laid, top: f32, end: f32, free: f32, is_first: bool) -> Option<f32> {
+    fn bottom(laid: &Laid, top: f32, end: f32, free: f32, is_first: bool) -> Option<f32> {
         let rest = end - top;
-        let below = if laid.keep {
-            BELOW_HEADING * self.look.row_height()
-        } else {
-            0.0
-        };
-        if !is_first && rest + below > free && (laid.keep || laid.is_table_row()) {
+        if !is_first && rest > free && laid.is_table_row() {
             return None;
         }
         // Heights are sums of many parts.
@@ -123,8 +139,8 @@ impl OnPaper {
         if bottom > top {
             Some(bottom)
         } else if is_first {
-            // A row that is taller than the page.
-            Some(end)
+            // A row that is taller than the page. The ones after it go on pages of their own.
+            Some(laid.row_end(top).min(end))
         } else {
             None
         }
@@ -158,8 +174,9 @@ impl OnPaper {
     fn paint(&self, ui: &Ui, at: At, laid: &Arc<Laid>, part: &Part, rows: Range<f32>, room: Rect) {
         let origin = room.min - vec2(0.0, rows.start);
         let window = Rect::from_min_size(room.min, vec2(room.width(), rows.end - rows.start));
-        // What is behind code is a little wider than the code.
-        let window = window.expand2(vec2(4.0, 0.0));
+        // What is behind code is a little wider than the code, and the long number of a list item
+        // starts in the margin.
+        let window = window.expand2(vec2(4.0, 0.0)).with_min_x(0.0);
         let painter = ui.painter().with_clip_rect(window);
         if let Some(backdrop) = &laid.backdrop {
             backdrop(&painter, Rect::from_min_size(origin, vec2(room.width(), laid.height)));

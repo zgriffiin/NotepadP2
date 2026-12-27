@@ -1,8 +1,9 @@
 //! One window for each data folder. Files opened from Windows Explorer go to the window that is
 //! open, and a start without files brings it to the front.
 //!
-//! The NotepadP2 with the window holds a named mutex until its process ends, so two processes
-//! never write the same notes and settings. The names of the mutex and the pipe come from the
+//! The NotepadP2 with the window holds a named mutex until everything is written, so two processes
+//! never write the same notes and settings. One that still prints after its window closed no
+//! longer holds it, and declines files. The names of the mutex and the pipe come from the
 //! data folder. A test that has a data folder of its own never reaches the user's window.
 //!
 //! The window's process listens on a pipe named after its process ID. A NotepadP2 that starts
@@ -118,13 +119,15 @@ impl Names {
         format!("{}-{}-", self.0, win::session_id())
     }
 
-    /// The process of this program that listens for this data folder.
-    fn listener(&self) -> Option<u32> {
+    /// The processes of this program that listen for this data folder. There can be several: one
+    /// with the window, and others that still print after theirs closed.
+    fn listeners(&self) -> Vec<u32> {
         let prefix = self.pipe_prefix();
-        std::fs::read_dir(r"\\.\pipe\")
-            .ok()?
+        let entries = std::fs::read_dir(r"\\.\pipe\").into_iter().flatten();
+        entries
             .filter_map(|entry| entry.ok()?.file_name().to_str()?.strip_prefix(&prefix)?.parse().ok())
-            .find(|&pid| pipe::runs_this_program(pid))
+            .filter(|&pid| pipe::runs_this_program(pid))
+            .collect()
     }
 }
 
@@ -135,14 +138,16 @@ fn hand_over(names: &Names, files: &[PathBuf]) -> bool {
         .iter()
         .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
         .collect();
-    let (Ok(message), Some(pid)) = (message::encode(&paths), names.listener()) else {
+    let Ok(message) = message::encode(&paths) else {
         return false;
     };
+    let names = names.clone();
     // On a thread of its own, so a receiver that stopped answering cannot hold up this start.
     let (answer, answers) = channel();
-    let name = names.pipe(pid);
     let sender = std::thread::Builder::new().name("hand-over".into()).spawn(move || {
-        let _ = answer.send(send(&name, pid, &message).unwrap_or(false));
+        // One without a window declines at once.
+        let mut listeners = names.listeners().into_iter();
+        let _ = answer.send(listeners.any(|pid| send(&names.pipe(pid), pid, &message).unwrap_or(false)));
     });
     sender.is_ok() && answers.recv_timeout(SEND_WAIT).unwrap_or(false)
 }

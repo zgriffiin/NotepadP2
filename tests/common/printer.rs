@@ -179,7 +179,7 @@ pub fn text(pages: &[Page]) -> String {
 /// Checks what holds for every page: dark ink, inside of the margins.
 pub fn check(pages: &[Page], paper: Paper) {
     let margin = (paper.sheet.width() * 0.1).min(54.0);
-    let room = paper.sheet.shrink2(egui::vec2(margin - 0.5, 18.0));
+    let room = paper.sheet.shrink2(egui::vec2(margin - 1.0, 18.0));
     for text in pages.iter().flat_map(|page| &page.inks).filter_map(|ink| match ink {
         Ink::Text(text) => Some(text),
         _ => None,

@@ -90,10 +90,21 @@ impl Laid {
         self.parts.len() > 1
     }
 
+    /// The rows of text of all parts, relative to the piece.
+    fn rows(&self) -> impl Iterator<Item = Rect> {
+        let rows = self.parts.iter().flat_map(|part| &part.galley.rows);
+        rows.map(|row| row.rect().translate(vec2(0.0, self.above)))
+    }
+
+    /// Where the first row that ends below `y` ends.
+    pub fn row_end(&self, y: f32) -> f32 {
+        let ends = self.rows().map(|row| row.bottom()).filter(|end| *end > y + 0.01);
+        ends.fold(self.height, f32::min)
+    }
+
     /// The lowest place, at or above `y`, that is not in the middle of a row of text.
     pub fn between_rows(&self, y: f32) -> f32 {
-        let rows = self.parts.iter().flat_map(|part| &part.galley.rows);
-        let mut rows: Vec<Rect> = rows.map(|row| row.rect().translate(vec2(0.0, self.above))).collect();
+        let mut rows: Vec<Rect> = self.rows().collect();
         rows.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
         let above = |y: f32, row: &Rect| {
             if row.top() < y && y < row.bottom() {

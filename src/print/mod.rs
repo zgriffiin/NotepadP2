@@ -22,10 +22,11 @@ use eframe::egui::Rect;
 use ropey::Rope;
 use sheets::Sheets;
 use std::ops::{Range, RangeInclusive};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long NotepadP2 stays after its window closed, to print what it was asked to.
+/// How long NotepadP2 waits for the next page after its window closed. A printer that takes longer
+/// does not answer any more.
 const LONGEST: Duration = Duration::from_secs(300);
 
 /// Which pages the user chose in the dialog.
@@ -103,6 +104,10 @@ pub struct Job {
 
 /// How many jobs run.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
+/// How many pages all jobs have sent.
+static SENT: AtomicUsize = AtomicUsize::new(0);
+/// Whether the process ends without waiting for the jobs.
+static STOPPED: AtomicBool = AtomicBool::new(false);
 
 /// Counts as a job that runs until it is dropped.
 pub struct Running(());
@@ -120,10 +125,19 @@ impl Drop for Running {
     }
 }
 
-/// Waits for the jobs that still run after the window closed.
+/// Makes `finish` not wait, because something else that still runs must not go on.
+pub fn stop() {
+    STOPPED.store(true, Ordering::SeqCst);
+}
+
+/// Waits for the jobs that still run after the window closed, for as long as pages come out.
 pub fn finish() {
-    let end = Instant::now() + LONGEST;
-    while RUNNING.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+    let (mut sent, mut since) = (0, Instant::now());
+    while RUNNING.load(Ordering::SeqCst) > 0 && !STOPPED.load(Ordering::SeqCst) && since.elapsed() < LONGEST {
+        let now = SENT.load(Ordering::SeqCst);
+        if now != sent {
+            (sent, since) = (now, Instant::now());
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -156,6 +170,7 @@ pub fn print(job: Job) -> Result<usize, String> {
             if is_wanted(&which, page.number) {
                 for _ in 0..repeats {
                     printer.page(&page)?;
+                    SENT.fetch_add(1, Ordering::SeqCst);
                 }
                 sent += 1;
             }

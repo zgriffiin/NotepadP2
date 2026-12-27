@@ -150,7 +150,10 @@ fn add_text(shape: &TextShape, clip: Rect, inks: &mut Vec<Ink>) {
         // The text being put together, and its section.
         let mut run: Option<(Text, &LayoutSection)> = None;
         for glyph in &row.glyphs {
-            let Some((byte, c)) = chars.next() else { break };
+            // The sign at the end of a name that is too long is not in the text of the job.
+            let (Some((byte, _)), c) = (chars.next(), glyph.chr) else {
+                break;
+            };
             let x = origin.x + glyph.pos.x;
             if !is_in || !clip.x_range().contains(x + glyph.advance_width / 2.0) || is_joined(glyph) {
                 continue;

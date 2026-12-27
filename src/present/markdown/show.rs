@@ -11,7 +11,8 @@ use crate::present::{Action, Look, Part, Run, Shown, Source, SourceMap, Target};
 use eframe::egui::{Align2, CornerRadius, FontId, Painter, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use std::ops::Range;
 
-/// How small the type of a wide table gets on paper. One that is still too wide shows its signs.
+/// How small the type of a wide table gets on paper. In one that is still too wide, long words
+/// wrap.
 const SMALLEST: f32 = 0.55;
 
 type Paint = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
@@ -283,7 +284,7 @@ impl Shower<'_> {
             return self.quiet(line, left);
         }
         let mut look = self.look;
-        let mut table = self.tables.at(self.lines, source.doc, source.line, look, width);
+        let mut table = self.tables.at(self.lines, source.doc, source.line, look, width, false);
         let small;
         if look.fits && table.width > width {
             // Smaller type, a little more so than the width asks for, because of rounding.
@@ -293,10 +294,7 @@ impl Shower<'_> {
                 ..look.clone()
             };
             look = &small;
-            table = self.tables.at(self.lines, source.doc, source.line, look, width);
-            if table.width > width {
-                return self.quiet(line, left);
-            }
+            table = self.tables.at(self.lines, source.doc, source.line, look, width, true);
         }
         let is_head = line.kind == Kind::TableHead;
         let mut base = Base::text(look);

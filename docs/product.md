@@ -75,7 +75,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 ### Printing
 
 - "Print…" (Ctrl+P, and on right-click) opens the Windows print dialog: printer, pages, copies, and only the selected text when there is a selection. The print dialog of Windows 11 cannot offer a selection, so with selected text the classic Windows dialog opens.
-- Markdown in the formatted view prints formatted, without its signs. A heading stays with the text below it, and a table that is too wide for the page prints in smaller type. Everything else, Markdown source included, prints as plain text in a fixed-width font.
+- Markdown in the formatted view prints formatted, without its signs. A heading stays with the text below it, and a table that is too wide for the page prints in smaller type; when that is not enough, long words wrap in their column. Everything else, Markdown source included, prints as plain text in a fixed-width font.
 - Lines wrap at the page and nothing is cut off. Collapsed sections print in full.
 - Print is always dark on white, in one text size, whatever the theme and the zoom are. Each page has the name of the file or note and the page number at its foot.
 - The window stays usable while a long text prints. A job that was started also prints to its end when the window is closed meanwhile. When printing fails, the app says why.
