@@ -6,6 +6,7 @@ use super::blocks::Kind;
 use super::edit::{Here, make, prefix_of, smallest};
 use super::para::Para;
 use super::signs;
+use super::typing::SIGNS;
 use crate::doc::{self, Document, Edit};
 use std::ops::Range;
 
@@ -174,7 +175,10 @@ impl Markdown {
         kind: doc::Kind,
     ) -> bool {
         let (a, b) = (left.index(range.start), right.index(range.end));
-        let change = self.compose(doc, (left, a), (right, b), "", None);
+        // Text without signs takes the place in the same step, with the looks of what was there.
+        let is_plain = !text.trim().is_empty() && !text.contains(|c| c == '\n' || SIGNS.contains(c));
+        let (text, rest) = if is_plain { (text, "") } else { ("", text) };
+        let change = self.compose(doc, (left, a), (right, b), text, None);
         let mut more = self.left_behind(doc, range, false);
         let (here, kept) = (self.here_at(doc, range.end), self.here_at(doc, range.start));
         let was_heading = matches!(here.read.kind, Kind::Heading(_));
@@ -182,7 +186,7 @@ impl Markdown {
             let next = self.lines.block(here.line).end;
             more.splice(0..0, self.gap_before(doc, next, kept.containers().len()));
         }
-        self.then_insert(doc, change, more, text, kind)
+        self.then_insert(doc, change, more, rest, kind)
     }
 
     /// Deletes from an empty line into a paragraph.

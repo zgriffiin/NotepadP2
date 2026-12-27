@@ -93,6 +93,12 @@ fn no_line_end_breaks_after_any_edit() {
     edit_all_over(&mixed.collect::<String>());
 }
 
+/// Text that is typed or deleted never makes a second link of one.
+fn keeps_links_whole(what: usize, before: &str, after: &str) -> bool {
+    let links = |text: &str| text.matches("](").count();
+    !matches!(what, 0..=4 | 13) || links(after) <= links(before)
+}
+
 fn edit_all_over(source: &str) {
     let mut app = open(source);
     let mut random = Random(std::env::var("SEED").map_or(7, |s| s.parse().unwrap()));
@@ -104,6 +110,10 @@ fn edit_all_over(source: &str) {
         let (shown, after) = (app.shown(), marked(&app));
         assert!(
             app.text().split("\r\n").all(|part| !part.contains('\r')),
+            "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}"
+        );
+        assert!(
+            keeps_links_whole(what, &before, &after),
             "step {step}, {what}:\nbefore {before:?}\nafter  {after:?}"
         );
         let is_clean = !shown.contains(['*', '~', '`', '[', ']', '#', '|']);

@@ -164,9 +164,9 @@ impl Markdown {
         let after = Rich::new(para, range.end..around.end, raw);
         if let Some(text) = text {
             let marks = if inside.is_empty() {
-                looks(para, range.start, &rich, &after)
+                looks(para, range.start, &rich.cells, &after.cells)
             } else {
-                looks_of_first(&inside, &rich)
+                looks_of_first(&inside.cells, &rich.cells)
             };
             let is_kept = |m: &&Mark| !matches!(m, Mark::Link(_) | Mark::Code(_));
             let marks: Vec<Mark> = marks.iter().filter(is_kept).copied().collect();

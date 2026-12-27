@@ -217,6 +217,13 @@ fn enter_tab_and_code_in_one_step() {
         ),
         ("> ```\n>   a«b\n> \tc»d\n> ```", back, "> ```\n> a«b\n> c»d\n> ```"),
         ("> t«w\n>\n>     tw»o", Press(Key::Tab), "> t«w\n>\n>     \ttw»o"),
+        ("```\na«b\nc\n```\n»", Press(Key::Tab), "```\n\ta«b\n\tc\n```\n»"),
+        (
+            "One\r«Two»\nthree\r\nfour\n",
+            Paste("a\nb"),
+            "Onea\nb‸\r\nthree\r\nfour\n",
+        ),
+        ("One\rT‸\nthree\r\nfour\n", BACK, "One‸\r\nthree\r\nfour\n"),
         ("```\na\n  b‸\n```", back, "```\na\nb‸\n```"),
     ] {
         let mut app = open(before);

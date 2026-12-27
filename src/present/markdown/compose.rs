@@ -5,7 +5,7 @@ use super::blocks::Kind;
 use super::edit::{Here, smallest};
 use super::inline::{self, Span};
 use super::para::Para;
-use super::rich::{Beside, Mark, Rich, has};
+use super::rich::{Beside, Cell, Mark, Rich, has};
 use crate::doc::{Document, Edit};
 use std::ops::Range;
 
@@ -51,7 +51,7 @@ impl Markdown {
         let around = window(&para, index..index);
         let before = Rich::new(&para, around.start..index, |r| doc.slice(r));
         let after = Rich::new(&para, index..around.end, |r| doc.slice(r));
-        looks(&para, index, &before, &after)
+        looks(&para, index, &before.cells, &after.cells)
     }
 
     /// What it takes to put `text` between the character `a` of one paragraph and the character
@@ -66,7 +66,12 @@ impl Markdown {
     ) -> Change {
         let is_same = left.start() == right.start();
         let is_start = !is_same && left.text[..a].iter().all(|c| c.is_whitespace());
-        let b = if is_start { after_spaces(right, b) } else { b };
+        // Spaces at the start of a text could make code of it.
+        let b = if is_start && text.trim().is_empty() {
+            after_spaces(right, b)
+        } else {
+            b
+        };
         let mut from = a;
         if marks.is_some() {
             // Bold text goes on after the spaces that follow it.
@@ -78,31 +83,34 @@ impl Markdown {
         } else {
             (window(left, from..a).start, end_of_lines(right, b))
         };
-        let mut rich = Rich::new(left, first..a, |r| doc.slice(r));
-        let mut first = first;
-        if is_start {
-            // Spaces before the text could make code of it.
-            (rich, first) = (Rich::default(), 0);
-        }
-        let mut after = Rich::new(right, b..last, |r| doc.slice(r));
-        if !is_same {
+        let first = if is_start { 0 } else { first };
+        let raw = |r| doc.slice(r);
+        let (mut rich, gone, after) = if is_same {
+            // Read as one, so that a link with a part deleted stays one link.
+            let len = |range| Rich::new(left, range, raw).cells.len();
+            Rich::new(left, first..last, raw).parted(len(first..a), len(b..last))
+        } else {
+            let mut after = Rich::new(right, b..last, raw);
             self.start_lines_as(doc, left.at[a], &mut after);
-        }
+            let start = if is_start { a } else { first };
+            let whole = Rich::new(left, start..left.text.len(), raw);
+            let len = Rich::new(left, start..a, raw).cells.len();
+            let (mut rich, gone, _) = whole.parted(len, 0);
+            let after = rich.adopt(after);
+            (rich, gone, after)
+        };
         let marks = match marks {
             Some(marks) => {
                 go_on(&mut rich, &marks);
                 marks
             }
-            None if a == b && is_same => looks(left, a, &rich, &after),
+            None if a == b && is_same => looks(left, a, &rich.cells, &after),
             // Text in place of other text looks like the first of it.
-            None => {
-                let end = if is_same { b } else { left.text.len() };
-                looks_of_first(&Rich::new(left, a..end, |r| doc.slice(r)), &rich)
-            }
+            None => looks_of_first(&gone, &rich.cells),
         };
         rich.push(text, &marks);
         let caret = rich.cells.len();
-        rich.append(after);
+        rich.cells.extend(after);
         let wanted = caret.checked_sub(1).map(|last| rich.cells[last].marks.clone());
         let before = first.checked_sub(1).map(|i| left.text[i]);
         let written = rich.write(self.beside(before, right.text.get(last).copied()));
@@ -268,7 +276,7 @@ pub fn is_link(span: &Span) -> bool {
 
 /// The looks of text typed between two parts of a paragraph: those of the spans that the place
 /// is inside of. A link only counts in the middle of its text.
-pub fn looks(para: &Para, index: usize, before: &Rich, after: &Rich) -> Vec<Mark> {
+pub fn looks(para: &Para, index: usize, before: &[Cell], after: &[Cell]) -> Vec<Mark> {
     let kinds: Vec<&inline::Kind> = para.around(index).map(|s| &s.kind).collect();
     let is_around = |mark: &Mark| match mark {
         Mark::Strong(_) => kinds.contains(&&inline::Kind::Strong),
@@ -280,12 +288,12 @@ pub fn looks(para: &Para, index: usize, before: &Rich, after: &Rich) -> Vec<Mark
             !after.is_empty() && !before.is_empty() && para.spans.iter().any(|s| is_inside(&s))
         }
     };
-    let Some(cell) = before.cells.last().or(after.cells.first()) else {
+    let Some(cell) = before.last().or(after.first()) else {
         return Vec::new();
     };
     // After plain text, bold text can start here.
     let cell = if cell.marks.is_empty() {
-        after.cells.first().unwrap_or(cell)
+        after.first().unwrap_or(cell)
     } else {
         cell
     };
@@ -317,9 +325,9 @@ fn end_of_lines(para: &Para, from: usize) -> usize {
 
 /// The looks of the first character of `gone`, for text in its place. A link and code only go on
 /// when they start before it.
-pub fn looks_of_first(gone: &Rich, before: &Rich) -> Vec<Mark> {
-    let goes_on = |mark: &Mark| before.cells.last().is_some_and(|c| has(&c.marks, *mark));
-    let marks = gone.cells.first().map(|c| c.marks.clone()).unwrap_or_default();
+pub fn looks_of_first(gone: &[Cell], before: &[Cell]) -> Vec<Mark> {
+    let goes_on = |mark: &Mark| before.last().is_some_and(|c| has(&c.marks, *mark));
+    let marks = gone.first().map(|c| c.marks.clone()).unwrap_or_default();
     let is_kept = |m: &Mark| !matches!(m, Mark::Link(_) | Mark::Code(_)) || goes_on(m);
     marks.into_iter().filter(is_kept).collect()
 }

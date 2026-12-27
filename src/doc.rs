@@ -256,7 +256,8 @@ impl Document {
         let selection_before = self.selection;
         self.text = made.text;
         self.note(made.changes);
-        self.selection = Selection::new(after.anchor.min(self.len()), after.head.min(self.len()));
+        // A change can put the two characters of a line end together.
+        self.selection = Selection::new(self.stop(after.anchor), self.stop(after.head));
         let state_before = self.state;
         self.state = self.next_state;
         self.next_state += 1;

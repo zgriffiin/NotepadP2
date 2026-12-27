@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// A paragraph with more signs than this shows them as they are, so it never takes long.
 const MOST_SIGNS: usize = 8000;
 /// The same for spans inside each other.
-const MOST_NESTED: usize = 100;
+const MOST_NESTED: usize = 20;
 /// How long the name of a link can be, and how many brackets an address can have in each other.
 const LONGEST_NAME: usize = 999;
 const DEEPEST: usize = 32;

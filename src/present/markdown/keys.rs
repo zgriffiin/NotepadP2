@@ -330,6 +330,10 @@ impl Markdown {
     fn tab(&mut self, doc: &mut Document, shift: bool) -> bool {
         let selection = doc.selection();
         let here = self.here_at(doc, selection.head);
+        let lines = self.selected_lines(doc);
+        if lines.len() > 1 && self.lines.kind(lines.start) == Kind::Code {
+            return self.tab_in_code(doc, shift);
+        }
         match here.read.kind {
             Kind::TableHead | Kind::TableRow => {
                 self.next_cell(doc, &here, selection.head, shift);

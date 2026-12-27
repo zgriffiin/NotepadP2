@@ -148,7 +148,7 @@ impl Markdown {
         let edits = change.edit.into_iter().chain(more).collect();
         make(doc, edits, change.caret, kind);
         self.pending = change.pending.map(|marks| Pending {
-            at: change.caret,
+            at: doc.selection().head,
             version: doc.version(),
             marks,
         });
@@ -245,9 +245,9 @@ impl Markdown {
         text: &str,
         kind: doc::Kind,
     ) -> bool {
-        let caret = change.caret;
         self.apply(doc, change, more, kind);
         self.sync(doc);
+        let caret = doc.selection().head;
         if !text.is_empty() && !self.insert(doc, caret, text, kind) {
             crate::edits::replace(doc, caret..caret, text, kind);
         }

@@ -259,6 +259,54 @@ fn deleting_a_selection_leaves_no_sign_behind() {
     ]);
 }
 
+/// A link stays one link, whatever happens to its text.
+#[test]
+fn an_edit_inside_a_link_leaves_one_link() {
+    check(&[
+        (
+            "a [our sitte‸ map](x) b",
+            &[BACK],
+            "a [our sitt‸ map](x) b",
+            "a our sitt map b",
+        ),
+        (
+            "a [our si‸te map](x) b",
+            &[DELETE],
+            "a [our si‸e map](x) b",
+            "a our sie map b",
+        ),
+        (
+            "a [our old‸ site](x) b",
+            &[With(Modifiers::COMMAND, Key::Backspace)],
+            "a [our ‸ site](x) b",
+            "a our  site b",
+        ),
+        (
+            "a [our «old» site](x) b",
+            &[Type("q")],
+            "a [our q‸ site](x) b",
+            "a our q site b",
+        ),
+        (
+            "a [**our «old** site](x)» b",
+            &[Type("q")],
+            "a [**our q‸**](x) b",
+            "a our q b",
+        ),
+        ("![al‸t](p.png) b", &[BACK], "![a‸t](p.png) b", "at b"),
+        (
+            "<https://a.o‸rg/x> b",
+            &[BACK],
+            "<https://a.‸rg/x> b",
+            "https://a.rg/x b",
+        ),
+        // Text over a selection of several paragraphs keeps the space after it.
+        ("«abc\n\nde» fgh", &[Type("q")], "q‸ fgh", "q fgh"),
+        ("«abc\n\nde» **fgh**", &[Type("q")], "q‸ **fgh**", "q fgh"),
+        ("«abc\n\nde» fgh", &[DELETE], "‸fgh", "fgh"),
+    ]);
+}
+
 #[test]
 fn bold_and_italic_apply_to_the_selection_or_to_what_is_typed_next() {
     check(&[

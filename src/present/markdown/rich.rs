@@ -181,17 +181,29 @@ impl Rich {
 
     /// Adds the text after this one.
     pub fn append(&mut self, other: Self) {
+        let cells = self.adopt(other);
+        self.cells.extend(cells);
+    }
+
+    /// The characters of another text, with the links that they have added to those of this one.
+    pub fn adopt(&mut self, other: Self) -> Vec<Cell> {
         let moved = self.wraps.len();
         self.wraps.extend(other.wraps);
-        self.cells.extend(other.cells.into_iter().map(|mut cell| {
-            for mark in &mut cell.marks {
-                match mark {
-                    Mark::Link(wrap) | Mark::Code(wrap) if *wrap != NEW_CODE => *wrap += moved,
-                    _ => {}
-                }
+        let mut cells = other.cells;
+        for mark in cells.iter_mut().flat_map(|cell| &mut cell.marks) {
+            match mark {
+                Mark::Link(wrap) | Mark::Code(wrap) if *wrap != NEW_CODE => *wrap += moved,
+                _ => {}
             }
-            cell
-        }));
+        }
+        cells
+    }
+
+    /// The first `start` characters, those between, and the last `end` ones.
+    pub fn parted(mut self, start: usize, end: usize) -> (Self, Vec<Cell>, Vec<Cell>) {
+        let after = self.cells.split_off(self.cells.len() - end);
+        let gone = self.cells.split_off(start);
+        (self, gone, after)
     }
 
     /// Adds text with these looks at the end.
