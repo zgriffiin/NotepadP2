@@ -2,7 +2,9 @@
 
 use std::mem::offset_of;
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
-use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, DM_COLLATE, DM_COPIES, DMCOLLATE_FALSE, DeleteDC, HDC};
+use windows_sys::Win32::Graphics::Gdi::{
+    DEVMODEW, DM_COLLATE, DM_COPIES, DM_DUPLEX, DMCOLLATE_FALSE, DMDUP_HORIZONTAL, DMDUP_VERTICAL, DeleteDC, HDC,
+};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
 pub const NO_SETTINGS: &str = "The printer's settings couldn't be used. Choose another printer, or try again.";
@@ -43,6 +45,12 @@ impl DevMode {
         // SAFETY: printer settings use the printer part of the union; all its fields are
         // integers, so any bits are valid.
         unsafe { self.fields().Anonymous1.Anonymous1.dmCopies }
+    }
+
+    /// Whether the printer prints on both sides of the paper.
+    pub fn two_sided(&self) -> bool {
+        let fields = self.fields();
+        fields.dmFields & DM_DUPLEX != 0 && matches!(fields.dmDuplex, DMDUP_VERTICAL | DMDUP_HORIZONTAL)
     }
 
     /// Makes the driver print one copy, not collated, so that NotepadP2's own repeats are the

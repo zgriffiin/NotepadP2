@@ -53,6 +53,8 @@ pub struct Choice {
     pub copies: usize,
     /// Print each copy whole before the next, and not each page several times in a row.
     pub collate: bool,
+    /// The printer prints on both sides of the paper, so each copy has to start on a new sheet.
+    pub two_sided: bool,
     pub printer: Box<dyn Printer>,
 }
 
@@ -156,14 +158,19 @@ pub fn print(job: Job) -> Result<usize, String> {
         which,
         copies,
         collate,
+        two_sided,
         mut printer,
     } = choice;
     let copies = copies.max(1);
-    let (sets, repeats) = if collate { (copies, 1) } else { (1, copies) };
+    let (sets, repeats) = if collate || two_sided { (copies, 1) } else { (1, copies) };
     let selection = selection.filter(|_| which == Which::Selection);
     let mut sheets = Sheets::new(name, &text, kind, selection, printer.paper());
     let mut sent = 0;
     for _ in 0..sets {
+        if two_sided && sent % 2 == 1 {
+            let (number, inks) = (0, Vec::new());
+            printer.page(&Page { number, inks })?;
+        }
         sheets.start();
         sent = 0;
         while let Some(page) = sheets.next().filter(|page| page.number <= last(&which)) {

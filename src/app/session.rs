@@ -378,7 +378,7 @@ impl Drop for App {
             self.write_session();
             // A save that hangs must end with the process. Later, it could replace what another
             // window has saved since.
-            if self.tabs.iter().any(|tab| self.files.is_saving(tab.id)) {
+            if !self.files.saving.is_empty() {
                 crate::print::stop();
             }
         }

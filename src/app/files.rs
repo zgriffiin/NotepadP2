@@ -72,7 +72,7 @@ pub(super) struct Saved {
 }
 
 /// What to do after a save of a tab, asked for while it runs.
-enum Next {
+pub(super) enum Next {
     Nothing,
     /// Save once more, to the same file.
     Again,
@@ -110,7 +110,7 @@ pub struct Files {
     /// How many other reads are at work: of restored tabs, and of Notepad++.
     reading: usize,
     /// The tabs that are being saved, one save at a time, so the last one is what the file holds.
-    saving: HashMap<u64, Next>,
+    pub(super) saving: HashMap<u64, Next>,
     /// How many links are being followed.
     pub(super) links: usize,
     /// How many looks at files were started.

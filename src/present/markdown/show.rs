@@ -12,7 +12,7 @@ use eframe::egui::{Align2, CornerRadius, FontId, Painter, Rect, Shape, Stroke, S
 use std::ops::Range;
 
 /// How small the type of a wide table gets on paper. In one that is still too wide, long words
-/// wrap.
+/// wrap. One with so many columns that not even a letter fits in each shows its signs.
 const SMALLEST: f32 = 0.55;
 
 type Paint = Box<dyn Fn(&Painter, Rect) + Send + Sync>;
@@ -293,6 +293,9 @@ impl Shower<'_> {
                 size: look.size * factor,
                 ..look.clone()
             };
+            if table.columns.len() as f32 * small.size > width * 0.65 {
+                return self.quiet(line, left);
+            }
             look = &small;
             table = self.tables.at(self.lines, source.doc, source.line, look, width, true);
         }

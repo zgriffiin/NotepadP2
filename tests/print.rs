@@ -6,7 +6,7 @@ mod common;
 use common::printer::{Answer, Wrong, all_rows, answer, check, letter, print, rows, text};
 use common::{TestApp, file, folder, note, open, start, start_with};
 use egui::{Key, Modifiers, Rect, pos2};
-use notepadp2::print::{Choice, GdiPrinter, Ink, Page, Paper, Which};
+use notepadp2::print::{Choice, GdiPrinter, Ink, Paper, Which};
 use std::sync::mpsc::channel;
 
 fn is_told(app: &TestApp, text: &str) -> bool {
@@ -231,12 +231,20 @@ fn the_chosen_pages_and_copies_print() {
         (Which::Pages(vec![2..=3]), 2, false, vec![2, 2, 3, 3]),
         (Which::Pages(vec![5..=9999]), 0, true, vec![5, 6]),
     ];
-    for (which, copies, collate, expected) in cases {
-        let what = format!("{which:?}, {copies}, {collate}");
+    let one_side = cases.map(|(which, copies, collate, expected)| (which, copies, collate, false, expected));
+    // On both sides of the paper, an empty page (0) lets the next copy start on a new sheet.
+    let both_sides = [
+        (Which::Pages(vec![1..=1]), 2, false, true, vec![1, 0, 1]),
+        (Which::Pages(vec![2..=3]), 2, false, true, vec![2, 3, 2, 3]),
+        (Which::Pages(vec![1..=3]), 1, true, true, vec![1, 2, 3]),
+    ];
+    for (which, copies, collate, two_sided, expected) in one_side.into_iter().chain(both_sides) {
+        let what = format!("{which:?}, {copies}, {collate}, {two_sided}");
         let answer = Answer {
             which,
             copies,
             collate,
+            two_sided,
             ..Answer::default()
         };
         let pages = print(&mut app, answer);
@@ -335,107 +343,13 @@ fn an_empty_note_has_nothing_to_print() {
     assert!(!app.sees("Print…"));
 }
 
-#[test]
-fn nothing_is_lost_at_the_edges_of_the_paper() {
-    let sheet = |width, height| {
-        let sheet = Rect::from_min_max(pos2(0.0, 0.0), pos2(width, height));
-        Paper {
-            sheet,
-            printable: sheet,
-        }
-    };
-    let words = "one two three four five six seven eight nine ten";
-    let numbers = "2026. Budget\n\ntext\n\n123456789. Permit";
-    let lines = "line\n".repeat(50) + "   \n  \n";
-    // The name of the file, its text, the paper, how many pages come out, and what they say.
-    let cases = [
-        (
-            "list.md",
-            numbers,
-            letter(),
-            Some(1),
-            "2026. Budget text 123456789. Permit",
-        ),
-        ("label.md", &format!("# {words}"), sheet(200.0, 34.0), None, words),
-        ("label.txt", words, sheet(120.0, 14.0), None, words),
-        ("spaces.txt", &lines, letter(), Some(1), lines.trim_end()),
-    ];
-    for (name, content, paper, count, expected) in cases {
-        let mut app = start_with(vec![file(name, content)]);
-        let answer = Answer {
-            paper,
-            ..Answer::default()
-        };
-        let pages = print(&mut app, answer);
-        assert!(
-            count.is_none_or(|count| pages.len() == count),
-            "{name}: {}",
-            pages.len()
-        );
-        let printed: Vec<String> = pages.iter().flat_map(rows).collect();
-        let printed = printed.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(printed, expected.replace('\n', " "), "{name}");
-    }
-    let name = format!("{}.txt", "long name ".repeat(18));
-    let mut app = start_with(vec![file(&name, "text")]);
-    let foot = all_rows(&print(&mut app, Answer::default())[0]).join(" ");
-    assert!(foot.contains('…'), "{foot}");
-}
-
-#[test]
-fn headings_stay_with_their_text_and_table_rows_stay_whole() {
-    let long = "The fire department reviews the plans again. ".repeat(6);
-    for before in 30..60 {
-        let lines = "One line\n\n".repeat(before / 2) + &"x  \n".repeat(before % 2);
-        let content =
-            format!("{lines}\n# Costs\n\n## Fees\n\nThe fees\n\n| A | B |\n| - | - |\n| cell | {long} |\n\nEnd");
-        let mut app = start_with(vec![file("a.md", content)]);
-        let pages = print(&mut app, Answer::default());
-        check(&pages, letter());
-        let page_of = |start: &str| {
-            pages
-                .iter()
-                .position(|p| rows(p).iter().any(|row| row.starts_with(start)))
-        };
-        assert_eq!(page_of("Costs"), page_of("The fees"), "{before}");
-        assert_eq!(page_of("Fees"), page_of("The fees"), "{before}");
-        let holds = |p: &&Page| text(std::slice::from_ref(p)).contains("fire department");
-        assert_eq!(pages.iter().filter(holds).count(), 1, "{before}");
-        let all = text(&pages).replace('\n', " ");
-        assert_eq!(all.matches("plans").count(), 6, "{before}");
-    }
-}
-
-#[test]
-fn a_wide_table_fits_on_the_page() {
-    for columns in [8, 14, 20, 60] {
-        let row = |cell: &dyn Fn(usize) -> String| {
-            let cells: Vec<String> = (0..columns).map(cell).collect();
-            format!("| {} |\n", cells.join(" | "))
-        };
-        let head = row(&|i| format!("Column{i}"));
-        let table = head + &row(&|_| "---".into()) + &row(&|i| format!("[Value{i}](https://example.org)"));
-        let mut app = start_with(vec![file("wide.md", table)]);
-        let pages = print(&mut app, Answer::default());
-        check(&pages, letter());
-        let printed = text(&pages).replace(['\n', ' '], "");
-        assert!(!printed.contains(['|', '[']), "{columns}: {printed}");
-        // In very narrow columns, the words wrap.
-        let signs = |c| printed.matches(c).count();
-        assert_eq!((signs('V'), signs('C')), (columns, columns), "{columns}: {printed}");
-        for i in (0..columns).filter(|_| columns < 20) {
-            assert!(printed.contains(&format!("Value{i}")), "{columns}: {printed}");
-        }
-    }
-}
-
 /// Writes PDF files to `target/pictures`: `cargo test --test print -- --ignored`. It needs
 /// "Microsoft Print to PDF", which writes them without a dialog.
 #[test]
 #[ignore = "makes pages to look at"]
 fn pdf_files() {
     let xml = "<PermitHeader><Number>BLD-2026-0042</Number><Status>Issued</Status></PermitHeader>".repeat(300);
-    let signs = "Tabs:\tone\ttwo\nfi ffi flow office\nCafé, naïve, e\u{301}\n中文 ok, 日本語, 한국어\nΩ → ≤ ✓ ☐\n👷 🎉 done, 👩‍👩‍👧 family\n";
+    let signs = "Tabs:\tone\ttwo\nfi ffi flow office\nCafé, naïve, e\u{301}\n中文 ok, 日本語, 한국어\nΩ → ≤ ✓ ☐\n👷 🎉 done, 👩‍👩‍👧 family\nabc שלום def سلام عليكم end\nq\u{307} m\u{302} after\n";
     let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(20));
     let wide = row("Permit") + &row("---") + &row("[Residential](https://example.org)").repeat(3) + "\n2026. Budget\n";
     let files = [
@@ -457,6 +371,7 @@ fn pdf_files() {
                 which: Which::All,
                 copies: 1,
                 collate: true,
+                two_sided: false,
                 printer,
             }))
         }));

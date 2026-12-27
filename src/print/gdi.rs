@@ -17,12 +17,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_BASELINE, TA_LEFT, TRANSPARENT, VERTRES,
 };
 use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage};
+use windows_sys::core::BOOL;
 
 /// The points in an inch.
 const POINTS: f32 = 72.0;
 
-const NOT_ACCEPTED: &str =
-    "The printer didn't accept the job. Check that it's on and connected, or choose another printer.";
+const NOT_ACCEPTED: &str = "The printer didn't accept the job. Check that it's on and connected. If you print to a PDF that is open in another program, close it there first.";
 const STOPPED: &str =
     "The printer stopped before the end, so some pages may be missing. Check the printer, then print again.";
 
@@ -51,7 +51,7 @@ pub struct GdiPrinter {
     /// A file to print into instead of the printer, as `DOCINFOW.lpszOutput` takes it.
     output: Option<Vec<u16>>,
     started: bool,
-    /// Windows did not draw some text, so a page is not whole.
+    /// Windows did not draw something, so a page is not whole.
     failed: bool,
     /// The fonts that were made, by face and height.
     fonts: HashMap<(Face, i32), HGDIOBJ>,
@@ -122,7 +122,7 @@ impl GdiPrinter {
                         let (right, bottom) = (rect.right().round() as i32, rect.bottom().round() as i32);
                         let (right, bottom) = (right.max(left + 1) + edge, bottom.max(top + 1) + edge);
                         // SAFETY: `dc` is live and inside a started page.
-                        unsafe { RoundRect(dc, left, top, right, bottom, round, round) };
+                        unsafe { RoundRect(dc, left, top, right, bottom, round, round) }
                     });
                 }
                 Ink::Circle {
@@ -143,7 +143,7 @@ impl GdiPrinter {
                                 max.x.round() as i32 + 1,
                                 max.y.round() as i32 + 1,
                             )
-                        };
+                        }
                     });
                 }
                 Ink::Line { points, line } => {
@@ -156,7 +156,7 @@ impl GdiPrinter {
                         .collect();
                     self.with_tools(Color32::TRANSPARENT, *line, scale.y, |dc| {
                         // SAFETY: as for `RoundRect`; the points live through the call.
-                        unsafe { Polyline(dc, points.as_ptr(), points.len() as i32) };
+                        unsafe { Polyline(dc, points.as_ptr(), points.len() as i32) }
                     });
                 }
             }
@@ -164,7 +164,7 @@ impl GdiPrinter {
     }
 
     /// Draws with a brush of the color `fill` and a pen for `line`.
-    fn with_tools(&self, fill: Color32, line: Stroke, scale: f32, draw: impl FnOnce(HDC)) {
+    fn with_tools(&mut self, fill: Color32, line: Stroke, scale: f32, draw: impl FnOnce(HDC) -> BOOL) {
         // SAFETY: `dc` is live. The two objects are made here, and are deleted after the ones
         // that were there before are back in place. Objects of the system are not deleted by it.
         unsafe {
@@ -186,7 +186,7 @@ impl GdiPrinter {
                 ExtCreatePen(kind as u32, width, &raw const style, 0, std::ptr::null())
             };
             let before = [SelectObject(self.dc, brush), SelectObject(self.dc, pen)];
-            draw(self.dc);
+            self.failed |= draw(self.dc) == 0;
             for object in before {
                 SelectObject(self.dc, object);
             }

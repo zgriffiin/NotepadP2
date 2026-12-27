@@ -131,11 +131,13 @@ fn choice(flags: u32, copies: u32, ranges: &[PRINTPAGERANGE], mut owned: Owned) 
     if !copies.by_driver {
         devmode.one_copy();
     }
+    let two_sided = devmode.two_sided();
     let printer = GdiPrinter::new(owned.take_dc()?, Some(devmode), output(flags));
     Ok(Choice {
         which: chosen(flags, ranges),
         copies: copies.count,
         collate: copies.collate,
+        two_sided,
         printer: Box::new(printer),
     })
 }

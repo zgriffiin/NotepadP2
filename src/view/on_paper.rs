@@ -52,9 +52,13 @@ impl OnPaper {
         };
         let index = Index::new(doc.text(), estimate);
         let mut range = only.unwrap_or(0..doc.len());
-        // Empty lines at the end would make an empty page.
+        // Empty lines at the end would make an empty page. The last line with text stays whole.
+        let end = range.end;
         while range.end > range.start && doc.text().char(range.end - 1).is_whitespace() {
             range.end -= 1;
+        }
+        while range.end < end && !matches!(doc.text().char(range.end), '\n' | '\r') {
+            range.end += 1;
         }
         let next = Some((index.at_char(range.start), 0.0));
         Self {
@@ -82,8 +86,12 @@ impl OnPaper {
             let is_space = laid.skip && laid.backdrop.is_none();
             if !(is_first && is_space) {
                 let free = room.height() - y;
-                if !is_first && laid.keep && part.bottom - top + self.below_heading(ui, at, free) > free {
-                    return;
+                if !is_first && laid.keep {
+                    let height = part.bottom - top + self.below_heading(ui, at, room.height());
+                    // What does not fit on one page anyway, such as a long list of headings, goes on.
+                    if height > free && height <= room.height() {
+                        return;
+                    }
                 }
                 let Some(bottom) = Self::bottom(&laid, top, part.bottom, free, is_first) else {
                     return;
@@ -109,11 +117,11 @@ impl OnPaper {
     }
 
     /// The room that has to be below the heading at `at`: for more headings right after it, and
-    /// for some rows of text. What is more than `free` is not measured.
-    fn below_heading(&mut self, ui: &Ui, at: At, free: f32) -> f32 {
+    /// for some rows of text. What is more than `most` is not measured.
+    fn below_heading(&mut self, ui: &Ui, at: At, most: f32) -> f32 {
         let mut below = BELOW_HEADING * self.look.row_height();
         let mut next = self.after(at);
-        while let Some(at) = next.filter(|_| below <= free) {
+        while let Some(at) = next.filter(|_| below <= most) {
             let laid = self.laid(ui, at);
             if !laid.keep && !laid.skip {
                 break;
