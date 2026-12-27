@@ -393,6 +393,36 @@ fn a_change_while_a_save_is_being_written_is_not_overwritten() {
     }
 }
 
+#[test]
+fn a_file_that_takes_the_name_during_a_save_does_not_cost_the_one_before() {
+    for round in 0..10 {
+        let path = file("plan.txt", "one\n");
+        let mut app = start_with(vec![path.clone()]);
+        app.type_text("x");
+        let (done, over) = std::sync::mpsc::channel();
+        let other = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                while over.try_recv().is_err() {
+                    if let Ok(mut new) = std::fs::File::create_new(&path) {
+                        new.write_all(b"theirs\n").unwrap();
+                        return;
+                    }
+                }
+            }
+        });
+        save(&mut app);
+        let _ = done.send(());
+        other.join().unwrap();
+        if std::fs::read(&path).unwrap() == b"theirs\n" {
+            let folder = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+            let mut texts = folder.map(|f| std::fs::read(f.path()).unwrap());
+            assert!(texts.any(|text| text == b"one\n"), "round {round}");
+            app.wait("the question", |app| app.sees(TWO_VERSIONS));
+        }
+    }
+}
+
 /// Waits until the new version of a save is there beside the file, and is written.
 fn wait_for_new_version(path: &Path) {
     let end = Instant::now() + Duration::from_secs(3);

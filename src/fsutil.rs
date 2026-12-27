@@ -45,69 +45,40 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// there is not `expected`, it stays as it is, and the answer is false: another program wrote
 /// it at the last moment.
 pub fn put(path: &Path, temp: &Path, expected: impl Fn(&Metadata) -> bool) -> io::Result<bool> {
+    let mut swap = Swap {
+        path,
+        temp,
+        expected,
+        new: None,
+        kept: None,
+    };
+    let done = patiently(|| swap.attempt());
+    for end in [TEMPORARY, NEXT, OLD, ASIDE] {
+        let left = temp.with_extension(end);
+        if swap.kept.as_ref() != Some(&left) {
+            let _ = std::fs::remove_file(left);
+        }
+    }
+    done
+}
+
+/// Tries again for a while when another program is using the file, or created it just now.
+fn patiently<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_SHARING_VIOLATION};
     let end = Instant::now() + PATIENCE;
-    let mut new = None;
-    let done = loop {
-        match attempt(path, temp, &mut new, &expected) {
-            Err(error) if passes(&error) && Instant::now() < end => {
+    loop {
+        match attempt() {
+            Err(error)
+                if matches!(
+                    code(&error),
+                    Some(ERROR_SHARING_VIOLATION | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)
+                ) && Instant::now() < end =>
+            {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            done => break done,
+            done => return done,
         }
-    };
-    if done.is_ok() || path.exists() {
-        for end in [TEMPORARY, NEXT, OLD, ASIDE] {
-            let _ = std::fs::remove_file(temp.with_extension(end));
-        }
-        return done;
     }
-    // One of the files beside it may be the only copy, so they stay.
-    done.map_err(|error| {
-        let message = format!(
-            "{error} Look for the file under the name {}",
-            temp.with_extension("*").display()
-        );
-        io::Error::new(error.kind(), message)
-    })
-}
-
-/// True when another program is using the file, or created it just now.
-fn passes(error: &io::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_SHARING_VIOLATION};
-    matches!(
-        code(error),
-        Some(ERROR_SHARING_VIOLATION | ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS)
-    )
-}
-
-/// Tries once. `new` is the name of the new file once it is ready to be moved to `path`.
-fn attempt(
-    path: &Path,
-    temp: &Path,
-    new: &mut Option<PathBuf>,
-    expected: impl Fn(&Metadata) -> bool,
-) -> io::Result<bool> {
-    if new.is_none() {
-        *new = prepare(path, temp)?;
-    }
-    let held = match hold(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let new = new.as_deref().unwrap_or(temp);
-            // A link whose target is gone is replaced itself.
-            let done = if path.is_symlink() {
-                std::fs::rename(new, path)
-            } else {
-                move_to_free_name(new, path)
-            };
-            return done.map(|()| true);
-        }
-        held => held?,
-    };
-    // No one writes to the file from here on, so this is the time to compare it.
-    if !expected(&held.metadata()?) {
-        return Ok(false);
-    }
-    replace(path, temp, new.as_deref(), expected)
 }
 
 /// Opens the file so that no other program can write to it until the handle is closed. It
@@ -121,53 +92,99 @@ fn hold(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Gives the new file what `take_over` takes from the old one, and returns its name then. The
-/// old file stays in place, because this works on a second name of it. The answer is `None`
-/// when it cannot have a second name, as on some drives and in some cloud folders.
-fn prepare(path: &Path, temp: &Path) -> io::Result<Option<PathBuf>> {
-    let next = temp.with_extension(NEXT);
-    match std::fs::hard_link(path, &next) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(temp.to_owned())),
-        Err(error) if passes(&error) => return Err(error),
-        Err(_) => return Ok(None),
-    }
-    let taken = take_over(&next, temp).inspect_err(|_| {
-        // The next try starts again.
-        let _ = std::fs::remove_file(&next);
-        let _ = std::fs::remove_file(temp.with_extension(OLD));
-    });
-    Ok(Some(if taken? { next } else { temp.to_owned() }))
+/// The work of `put`.
+struct Swap<'a, F> {
+    path: &'a Path,
+    temp: &'a Path,
+    expected: F,
+    /// The name of the new file once it is ready to be moved to `path`.
+    new: Option<PathBuf>,
+    /// The name of a file that could not be moved back to `path`. It may be the only copy.
+    kept: Option<PathBuf>,
 }
 
-/// Replaces the held file at `path` without overwriting anything: the old file moves aside, and
-/// then the new one moves in. The answer is false when another program puts its own file at
-/// `path` just before or in between. That file stays.
-fn replace(path: &Path, temp: &Path, new: Option<&Path>, expected: impl Fn(&Metadata) -> bool) -> io::Result<bool> {
-    let (aside, old) = (temp.with_extension(ASIDE), temp.with_extension(OLD));
-    move_to_free_name(path, &aside)?;
-    // A program that saves by renaming can do so while the file is held.
-    if !std::fs::metadata(&aside).is_ok_and(|old| expected(&old)) {
-        return match move_to_free_name(&aside, path) {
-            Err(error) if !path.exists() => Err(error),
-            _ => Ok(false),
+impl<F: Fn(&Metadata) -> bool> Swap<'_, F> {
+    fn attempt(&mut self) -> io::Result<bool> {
+        if self.new.is_none() {
+            self.new = self.prepare()?;
+        }
+        let held = match hold(self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let new = self.new.as_deref().unwrap_or(self.temp);
+                // A link whose target is gone is replaced itself.
+                let done = if self.path.is_symlink() {
+                    std::fs::rename(new, self.path)
+                } else {
+                    move_to_free_name(new, self.path)
+                };
+                return done.map(|()| true);
+            }
+            held => held?,
         };
+        // No one writes to the file from here on, so this is the time to compare it.
+        if !(self.expected)(&held.metadata()?) {
+            return Ok(false);
+        }
+        self.replace()
     }
-    let (new, original) = match new {
-        Some(new) => (Ok(new), &aside),
-        None => match take_over(&aside, temp) {
-            Ok(true) => (Ok(aside.as_path()), &old),
-            Ok(false) => (Ok(temp), &aside),
-            Err(error) => (Err(error), if aside.exists() { &aside } else { &old }),
-        },
-    };
-    let Err(error) = new.and_then(|new| move_to_free_name(new, path)) else {
-        return Ok(true);
-    };
-    if move_to_free_name(original, path).is_err() && path.exists() {
-        return Ok(false);
+
+    /// Gives the new file what `take_over` takes from the old one, and returns its name then.
+    /// The old file stays in place, because this works on a second name of it. The answer is
+    /// `None` when it cannot have a second name, as on some drives and in some cloud folders.
+    fn prepare(&self) -> io::Result<Option<PathBuf>> {
+        let next = self.temp.with_extension(NEXT);
+        match std::fs::hard_link(self.path, &next) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(self.temp.to_owned())),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
+            Err(_) => return Ok(None),
+        }
+        let taken = take_over(&next, self.temp).inspect_err(|_| {
+            // The next try starts again.
+            let _ = std::fs::remove_file(&next);
+            let _ = std::fs::remove_file(self.temp.with_extension(OLD));
+        });
+        Ok(Some(if taken? { next } else { self.temp.to_owned() }))
     }
-    Err(error)
+
+    /// Replaces the held file at `path` without overwriting anything: the old file moves aside,
+    /// and then the new one moves in.
+    fn replace(&mut self) -> io::Result<bool> {
+        let (aside, old) = (self.temp.with_extension(ASIDE), self.temp.with_extension(OLD));
+        move_to_free_name(self.path, &aside)?;
+        // A program that saves by renaming can do so while the file is held.
+        if !std::fs::metadata(&aside).is_ok_and(|old| (self.expected)(&old)) {
+            return self.put_back(&aside).map(|()| false);
+        }
+        let (new, original) = match &self.new {
+            Some(new) => (Ok(new.as_path()), &aside),
+            None => match take_over(&aside, self.temp) {
+                Ok(true) => (Ok(aside.as_path()), &old),
+                Ok(false) => (Ok(self.temp), &aside),
+                Err(error) => (Err(error), if aside.exists() { &aside } else { &old }),
+            },
+        };
+        let Err(error) = new.and_then(|new| move_to_free_name(new, self.path)) else {
+            return Ok(true);
+        };
+        self.put_back(original)?;
+        Err(error)
+    }
+
+    /// Moves a file back to `path`. When another program has put its own file there, both stay,
+    /// and the error says where this one is.
+    fn put_back(&mut self, original: &Path) -> io::Result<()> {
+        let taken = "Another program wrote its own version.";
+        let back = patiently(|| match move_to_free_name(original, self.path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(io::Error::other(taken)),
+            done => done,
+        });
+        back.map_err(|error| {
+            self.kept = Some(original.to_owned());
+            let message = format!("{error} The file from before is now {}", original.display());
+            io::Error::other(message)
+        })
+    }
 }
 
 /// Writes a file of the app: to a new temporary file, which then replaces it. A plain rename
