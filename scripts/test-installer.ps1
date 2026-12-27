@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Older
 $ErrorActionPreference = 'Stop'
 # Installs, updates and uninstalls NotepadP2 for real, for the current user and for all users, and
 # checks the files, the registry, opening files, and that no note is lost. Run by the workflow
-# .github/workflows/installer.yml. $OlderSetup is the same program with a lower version number.
+# .github/workflows/installer.yml. $OlderSetup has a lower version number, and a program that differs in its last byte.
 # Logs and pictures of the wizard go to the folder $Out. The account of these machines always has
 # admin rights, so a standard user is made to prove that an install for one user needs none.
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This changes the registry and the notes of the user, so it only runs on a GitHub machine.' }
@@ -220,8 +220,16 @@ Check 'there is no desktop shortcut, because nobody asked for one' (-not (Test-P
 Check 'no default changed' (-not (Compare-Object $defaults @(Get-Defaults)))
 Open-EveryType 'user' "$($copies.HKCU)\notepadp2.exe"
 
-# A NotepadP2 that does not answer: setup changes nothing and says so.
+# When the notes cannot be written, closing NotepadP2 could lose text: setup leaves it open.
 $app = Get-App
+$null = icacls $data /deny "$(whoami):(WD,AD)"
+$run = Start-Program 'user-4-no-write' $Setup '/SILENT /SUPPRESSMSGBOXES'
+Wait-For 'setup gives up when the notes cannot be written' { $run.HasExited } 60
+Check "it reports that (code $($run.ExitCode)), and the installed version stays" ($run.ExitCode -ne 0 -and (Get-Uninstall 'HKCU').DisplayVersion -eq '0.0.1')
+Check 'NotepadP2 was not closed' (-not $app.HasExited)
+$null = icacls $data /remove:d "$(whoami)"
+
+# A NotepadP2 that does not answer: setup changes nothing and says so.
 [Win]::Suspend($app.Handle)
 $run = Start-Program 'user-4-stuck' $Setup '/SILENT /SUPPRESSMSGBOXES'
 Wait-For 'setup gives up on a NotepadP2 that does not answer' { $run.HasExited } 60
@@ -236,7 +244,10 @@ Send-Text 'Typed before the update'
 Wait-For 'typing works again' { Test-Title 'Typed before the update' }
 Send-Text '^o'
 Wait-For 'the window for choosing a file is open' { [Win]::Find('Open') }
+$old = (Get-FileHash "$($copies.HKCU)\notepadp2.exe").Hash
+$app = Get-App
 Invoke-Setup 'user-4-update' $Setup '/SILENT'
+Check 'the update closed the old NotepadP2 and replaced its program' ($app.HasExited -and (Get-FileHash "$($copies.HKCU)\notepadp2.exe").Hash -ne $old)
 Test-Running 'after the update' "$($copies.HKCU)\notepadp2.exe"
 Wait-For 'the text typed before the update is in view again' { Test-Title 'Typed before the update' }
 Check "the list of installed apps has the new version, $((Get-Uninstall 'HKCU').DisplayVersion)" ((Get-Uninstall 'HKCU').DisplayVersion -eq $version -and @(Get-Uninstall 'HKCU').Count -eq 1)

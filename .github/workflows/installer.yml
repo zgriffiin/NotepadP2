@@ -22,7 +22,8 @@ jobs:
         shell: powershell
         run: |
           ./scripts/build-installer.ps1
-          # The same program with a lower version number, to update from.
+          # A lower version to update from. One more byte tells its program from the real one.
+          Add-Content target\x86_64-pc-windows-msvc\release\notepadp2.exe ([byte]0) -Encoding Byte
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DAppVersion=0.0.1 /Otarget\older installer\notepadp2.iss
           if ($LASTEXITCODE) { throw 'Inno Setup could not build the older installer' }
       - name: Install, open files, update and uninstall

@@ -82,8 +82,7 @@ Root: HKA; Subkey: "Software\NotepadP2"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\NotepadP2\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "NotepadP2"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\NotepadP2\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A simple text editor."
 #for {I = 0; I < Count; I++} FileType
-; The last entry, so everything is in place before the user's own entries go.
-Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "NotepadP2"; ValueData: "Software\NotepadP2\Capabilities"; Flags: uninsdeletevalue; AfterInstall: RemoveUserEntries
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "NotepadP2"; ValueData: "Software\NotepadP2\Capabilities"; Flags: uninsdeletevalue
 
 [Run]
 ; runasoriginaluser: Settings and NotepadP2 open as the signed-in user, without admin rights, unless
@@ -108,9 +107,9 @@ begin
   Result := Closed;
 end;
 
-{ Asks each open NotepadP2 that runs the program Exe to close, as a click on its X does. Gives back
-  how many there were. }
-function AskToClose(const Exe: String): Integer;
+{ How many open NotepadP2 windows run the program Exe. With Ask, it asks each to close, as a click
+  on its X does. }
+function CountOpen(const Exe: String; Ask: Boolean): Integer;
 var
   Wmi, Found, Process: Variant;
   I, Code: Integer;
@@ -126,8 +125,9 @@ begin
       if not VarIsNull(Process.ExecutablePath) then
         if CompareText(Process.ExecutablePath, Exe) = 0 then begin
           Result := Result + 1;
-          Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(Process.ProcessId), '', SW_HIDE,
-            ewWaitUntilTerminated, Code);
+          if Ask then
+            Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(Process.ProcessId), '', SW_HIDE,
+              ewWaitUntilTerminated, Code);
         end;
     end;
   except
@@ -136,20 +136,42 @@ begin
   end;
 end;
 
+{ Whether NotepadP2 can keep its text when it closes: the folder takes a file of 1 MB. }
+function CanKeepText: Boolean;
+var
+  Probe: String;
+begin
+  Probe := ExpandConstant('{userappdata}\NotepadP2');
+  Result := not DirExists(Probe);
+  if Result then
+    Exit;
+  Probe := Probe + '\setup-test.tmp';
+  Result := SaveStringToFile(Probe, StringOfChar(' ', 1000000), False);
+  DeleteFile(Probe);
+end;
+
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can
-  take 10 seconds when the disk is slow. False when one is still open. It asks again each second,
-  because the first time can close only a window for choosing a file. }
-function CloseOpen(const Exe: String): Boolean;
+  take 10 seconds when the disk is slow. Gives back why one is still open, or nothing. It asks
+  again each second, because the first time can close only a window for choosing a file. }
+function CloseOpen(const Exe: String): String;
 var
   Tries: Integer;
 begin
+  Result := '';
+  if CountOpen(Exe, False) = 0 then
+    Exit;
+  if not CanKeepText then begin
+    Result := 'NotepadP2 cannot save to the folder %APPDATA%\NotepadP2 now, so your latest text could be lost. ' +
+      'Save your notes and changes to files in another folder, and close NotepadP2. Then try again.';
+    Exit;
+  end;
+  Closed := True;
   for Tries := 1 to 20 do begin
-    Result := AskToClose(Exe) = 0;
-    if Result then
+    if CountOpen(Exe, True) = 0 then
       Exit;
-    Closed := True;
     Sleep(1000);
   end;
+  Result := 'NotepadP2 is still open. Close it, and then try again.';
 end;
 
 { The program that opens files in NotepadP2 now: '"C:\folder\notepadp2.exe" "%1"' without the rest. }
@@ -166,12 +188,12 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe: String;
 begin
-  Result := '';
   Exe := ExpandConstant('{app}\notepadp2.exe');
   Updating := FileExists(Exe);
+  Result := CloseOpen(Exe);
   { A copy in another folder closes too: while it is open, files do not open in the new one. }
-  if not CloseOpen(Exe) or not CloseOpen(RegisteredExe) then
-    Result := 'NotepadP2 is still open. Close it, and then run Setup again.';
+  if Result = '' then
+    Result := CloseOpen(RegisteredExe);
 end;
 
 { Who updates has seen the choice of the default apps before. }
@@ -198,9 +220,10 @@ end;
 { Windows puts a user's own entries before those for all users. An install for all users therefore
   removes the ones of the user who started setup, such as those of a copy that was registered by
   hand. The names are the same, so what the user chose as default stays, and opens the new copy. }
-procedure RemoveUserEntries;
+procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if not IsAdminInstallMode then
+  { Only when all is installed: a failed install must leave them. }
+  if (CurStep <> ssPostInstall) or not IsAdminInstallMode then
     Exit;
 #sub DeleteFileType
   DeleteForUser('Classes\NotepadP2.{#Ext[I]}');
@@ -214,11 +237,15 @@ end;
 
 { Inno Setup calls this after the user said yes and before anything is removed. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Problem: String;
 begin
   if CurUninstallStep <> usAppMutexCheck then
     Exit;
-  while not CloseOpen(ExpandConstant('{app}\notepadp2.exe')) do
-    if SuppressibleMsgBox('NotepadP2 is still open. Close it, and then select Retry.', mbError, MB_RETRYCANCEL,
-        IDCANCEL) = IDCANCEL then
-      Abort;
+  repeat
+    Problem := CloseOpen(ExpandConstant('{app}\notepadp2.exe'));
+    if Problem <> '' then
+      if SuppressibleMsgBox(Problem, mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+        Abort;
+  until Problem = '';
 end;
