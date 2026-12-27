@@ -261,6 +261,11 @@ pub trait Presenter {
         false
     }
 
+    /// True when an item with a check box is selected, or has the caret in it.
+    fn has_check(&self, _doc: &Document) -> bool {
+        false
+    }
+
     /// The link at the caret, or the selected text to make one of; `None` where there cannot be
     /// a link.
     fn link(&mut self, _doc: &Document) -> Option<Link> {

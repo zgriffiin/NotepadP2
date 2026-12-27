@@ -15,6 +15,8 @@ const DOCUMENTS: &str = " pdf docx xlsx pptx doc xls ppt png jpg jpeg gif webp b
 
 /// The longest selection to format at once, in characters. A longer one would hold the app up.
 const MOST_FORMATTED: usize = 500_000;
+/// The same for the text of a link, which goes into a field.
+const MOST_LINKED: usize = 5_000;
 
 /// What the commands that change the formatted text have in common.
 const FORMAT: Command = Command {
@@ -129,6 +131,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Text,
         run: |app, _| {
             let tab = app.tab_mut();
+            if tab.doc.selection().range().len() > MOST_LINKED {
+                return app.tell(
+                    "Couldn't make a link of that much text. Select up to 5,000 characters.",
+                    true,
+                );
+            }
             match tab.view.link(&tab.doc) {
                 Some(link) => app.toggle(Front::Link(LinkBox::new(link))),
                 None => app.tell("There can't be a link in this part of the text.", true),

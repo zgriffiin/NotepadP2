@@ -35,6 +35,18 @@ impl Markdown {
         }
     }
 
+    fn picture_here(&self, doc: &Document) -> Option<Arc<str>> {
+        let at = doc.selection().head;
+        let para = self.para_at(doc, at)?;
+        let index = para.index(at);
+        para.spans.iter().find_map(|span| match &span.kind {
+            inline::Kind::Image(address) if span.whole().start <= index && index <= span.whole().end => {
+                Some(address.clone())
+            }
+            _ => None,
+        })
+    }
+
     /// The link at the caret, or the selected text to make one of. `None` where there cannot be
     /// one, as in code.
     pub fn link_here(&self, doc: &Document) -> Option<Link> {
@@ -192,13 +204,18 @@ impl Markdown {
 
     /// What is at the caret, for those who cannot see how it looks.
     pub fn name_here(&self, doc: &Document) -> String {
-        let block = match self.lines.kind(doc.text().char_to_line(doc.selection().head)) {
+        let line = doc.text().char_to_line(doc.selection().head);
+        // The line under a heading can say that it is one.
+        let last = self.lines.kind(self.lines.block(line).end - 1);
+        let block = match self.lines.kind(line) {
             Kind::Heading(level) => format!("Heading {level}"),
+            Kind::Paragraph if let Kind::Underline(level) = last => format!("Heading {level}"),
             Kind::Code => "Code".into(),
             Kind::TableHead | Kind::TableRow => "Table".into(),
             _ => String::new(),
         };
         let link = self.address_here(doc).map(|address| format!("Link, {address}"));
+        let link = link.or_else(|| Some(format!("Picture, {}", self.picture_here(doc)?)));
         let names: Vec<String> = [block].into_iter().chain(link).filter(|n| !n.is_empty()).collect();
         names.join(", ")
     }

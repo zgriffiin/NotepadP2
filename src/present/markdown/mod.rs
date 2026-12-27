@@ -122,6 +122,10 @@ impl Presenter for Markdown {
         self.is_on(doc, format)
     }
 
+    fn has_check(&self, doc: &Document) -> bool {
+        self.is_check_near(doc)
+    }
+
     fn name_here(&self, doc: &Document) -> String {
         if self.lines.is_current(doc) {
             self.name_here(doc)

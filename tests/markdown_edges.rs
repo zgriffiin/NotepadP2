@@ -83,11 +83,18 @@ fn long_blocks_and_selections_are_quick() {
     let code = "```sql\n".to_owned() + &"select 1\n".repeat(60_000) + "```\n";
     let list = "- item\n".repeat(30_000);
     let paragraph = "Some words.\n".repeat(30_000);
+    let paragraphs = ("Some words in **bold** text here.\n".repeat(250) + "\n").repeat(40);
     let up = &[Press(Key::PageUp); 8];
     let all = With(Modifiers::COMMAND, Key::A);
-    let cases: [(&str, String, &[Do], &str); 4] = [
+    let cases: [(&str, String, &[Do], &str); 5] = [
         ("up in code", code, up, "select 1\n```\n"),
         ("numbers", list, &[all, Run("Numbered list")], "\n30000. item\n"),
+        (
+            "bullets of paragraphs",
+            paragraphs,
+            &[all, Run("Bulleted list")],
+            "\n- Some words in **bold** text here.\n\n",
+        ),
         ("bold", paragraph.clone(), &[all, BOLD], "**Some words.**\n"),
         (
             "check",
@@ -118,5 +125,48 @@ fn a_selection_that_is_too_long_to_format_says_so() {
     app.ctrl(Key::A);
     app.ctrl(Key::B);
     assert!(app.sees("Couldn't format that much text at once. Select up to 500,000 characters."));
+    app.ctrl(Key::K);
+    assert!(app.sees("Couldn't make a link of that much text. Select up to 5,000 characters."));
     assert_eq!(app.text(), text);
+}
+
+/// Ctrl+Enter checks a box, from any line of its item. Elsewhere it does nothing, as Alt+Enter
+/// does without a link.
+#[test]
+fn enter_with_ctrl_or_alt_breaks_nothing() {
+    const CTRL_ENTER: Do = With(Modifiers::COMMAND, Key::Enter);
+    const ALT_ENTER: Do = With(Modifiers::ALT, Key::Enter);
+    let table = "| a | b‸b |\n|---|---|\n| c | d |";
+    let two = &[CTRL_ENTER, ALT_ENTER];
+    check(&[
+        (table, two, table, "a\tbb\n\nc\td"),
+        ("# He‸ad", two, "# He‸ad", "Head"),
+        ("te‸xt", two, "te‸xt", "text"),
+        ("```\nco‸de\n```", two, "```\nco‸de\n```", "\ncode\n"),
+        ("- [ ] one\n  tw‸o", &[CTRL_ENTER], "- [x] one\n  tw‸o", "☑ one\ntwo"),
+        ("a\n\n- [ ] «one»", &[CTRL_ENTER], "a\n\n- [x] «one»", "a\n\n☑ one"),
+    ]);
+}
+
+/// Screen readers say what the text at the caret is.
+#[test]
+fn what_is_at_the_caret_has_a_name() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    for (text, name) in [
+        ("## a‸b", "Heading 2. "),
+        ("a‸b\n===", "Heading 1. "),
+        ("```\na‸b\n```", "Code. "),
+        ("| a‸ | b |\n|--|--|", "Table. "),
+        ("see [a‸b](u.md)", "Link, u.md. "),
+        ("see ![a‸b](c.png)", "Picture, c.png. "),
+        ("a‸b", ""),
+    ] {
+        let app = open(text);
+        let area = app.harness.get_by_label("Text");
+        let description = area.accesskit_node().description().unwrap_or_default();
+        assert!(
+            description.starts_with(&format!("{name}Line ")),
+            "{text}: {description}"
+        );
+    }
 }

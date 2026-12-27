@@ -171,13 +171,13 @@ impl Markdown {
     }
 
     /// The text of a line, with the signs it needs when it is no longer in one paragraph with
-    /// the lines beside it.
-    pub fn line_alone(&self, doc: &Document, here: &Here) -> String {
-        let Some(para) = self.para_at(doc, here.end()).filter(|p| p.text.contains(&'\n')) else {
+    /// the lines beside it. `para` is that paragraph, when it has several lines.
+    pub fn line_alone(&self, doc: &Document, here: &Here, para: Option<&Para>) -> String {
+        let Some(para) = para else {
             return here.chars[here.read.text.clone()].iter().collect();
         };
         let line = para.index(here.text_start())..para.index(here.end());
-        Rich::new(&para, line, |r| doc.slice(r))
+        Rich::new(para, line, |r| doc.slice(r))
             .write(self.beside(None, None))
             .text
     }

@@ -31,9 +31,9 @@ impl View {
         laid.address(at).map(str::to_owned)
     }
 
-    /// True when the caret is in an item with a check box, or items may be selected.
+    /// True when the caret is in an item with a check box, or such an item is selected.
     pub fn has_check(&self, doc: &Document) -> bool {
-        !doc.selection().is_empty() || self.laid_at_caret(doc).is_some_and(|(laid, _)| laid.has_check())
+        self.presenter.has_check(doc)
     }
 
     /// The piece with the caret, when it is in view, and the place of the caret in it.

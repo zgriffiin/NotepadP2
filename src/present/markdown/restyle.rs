@@ -4,6 +4,7 @@ use super::Markdown;
 use super::blocks::Kind;
 use super::edit::{Here, prefix_of, smallest};
 use super::items::base_of;
+use super::para::Para;
 use super::signs;
 use crate::doc::{self, Document, Selection};
 use std::ops::Range;
@@ -29,7 +30,7 @@ impl Markdown {
         }
         // Lines that share bold text belong together.
         let block = self.lines.block(lines.start).start..self.lines.block(lines.end - 1).end;
-        if (block.start..block.end).any(|line| self.shares_span(doc, line)) {
+        if self.shares_span(doc, &block) {
             lines = block;
         }
         let all: Vec<Here> = lines.clone().map(|l| self.here(doc, l)).collect();
@@ -59,16 +60,18 @@ impl Markdown {
         new.finish(doc);
     }
 
-    /// True when a span goes on from this line of a paragraph to the next one.
-    pub fn shares_span(&self, doc: &Document, line: usize) -> bool {
-        let here = self.here(doc, line);
-        let para = self
-            .para_at(doc, here.end())
-            .filter(|_| here.read.kind == Kind::Paragraph);
-        para.is_some_and(|para| {
-            let end = para.index(here.end());
-            para.spans.iter().any(|s| s.whole().start < end && end < s.whole().end)
-        })
+    /// True when a span goes on from one line of a paragraph in these blocks to the next one.
+    fn shares_span(&self, doc: &Document, lines: &Range<usize>) -> bool {
+        let mut line = lines.start;
+        while line < lines.end {
+            let is_text = self.lines.kind(line) == Kind::Paragraph;
+            let para = self.para_at(doc, self.here(doc, line).end()).filter(|_| is_text);
+            if para.is_some_and(|p| p.spans.iter().any(|s| p.text[s.whole()].contains(&'\n'))) {
+                return true;
+            }
+            line = self.lines.block(line).end;
+        }
+        false
     }
 }
 
@@ -98,6 +101,8 @@ pub struct Restyled {
     /// How many lines there are up to the last one with the new style.
     listed: usize,
     blank_before: bool,
+    /// The paragraph that lines were taken from last, and which lines it has.
+    para: (Range<usize>, Option<Para>),
 }
 
 fn is_blank(line: &str) -> bool {
@@ -124,6 +129,7 @@ impl Restyled {
             number: 1,
             listed: 0,
             blank_before: lines.start == 0 || markdown.is_blank(lines.start - 1),
+            para: (0..0, None),
         }
     }
 
@@ -209,7 +215,18 @@ impl Restyled {
         }
         self.moved.push(self.lines.len());
         self.listed = self.lines.len() + 1;
-        self.push_moved(here.line, prefix + &sign + &markdown.line_alone(doc, here));
+        if !self.para.0.contains(&here.line) {
+            let para = markdown.para_at(doc, here.end()).filter(|p| p.text.contains(&'\n'));
+            // A very long paragraph is read line by line.
+            let lines = if para.is_some() {
+                markdown.lines.block(here.line)
+            } else {
+                here.line..here.line + 1
+            };
+            self.para = (lines, para);
+        }
+        let text = markdown.line_alone(doc, here, self.para.1.as_ref());
+        self.push_moved(here.line, prefix + &sign + &text);
         if let (Some(_), Some(container)) = (item, containers.last()) {
             let end = markdown.items_end(doc, here.line, containers.len() - 1, here.line);
             // The marker is as wide as the text inside the item is indented.

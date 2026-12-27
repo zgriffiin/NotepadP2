@@ -274,7 +274,7 @@ impl Markdown {
             && !lines.contains(|c| SIGNS.contains(c))
             && let Some(para) = self.para_at(doc, at)
         {
-            let index = para.index(at);
+            let index = outside_signs(&para, para.index(at));
             if !is_beside_sign(&para, index) {
                 crate::edits::replace(doc, para.at[index]..para.at[index], &lines, doc::Kind::Whole);
                 return true;

@@ -352,6 +352,7 @@ fn block_commands_change_the_selected_lines() {
 fn pasted_markdown_becomes_what_it_says() {
     check(&[
         ("a ‸ b", &[Paste("**bold**")], "a **bold**‸ b", "a bold b"),
+        ("[a](b‸c.md) d", &[Paste("x\ny")], "[a](bc.md)x\ny‸ d", "ax\ny d"),
         (
             "‸",
             &[Paste("# Title\n\n- a\n- b\n")],

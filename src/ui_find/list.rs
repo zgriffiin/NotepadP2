@@ -179,7 +179,7 @@ fn hit_row(ui: &mut Ui, hit: &Hit, title: &str, chosen: bool, p: &Palette) -> Re
     let mut line = LayoutJob::default();
     let plain = TextFormat::simple(font, p.text);
     let marked = TextFormat {
-        background: if chosen { p.mark_current } else { p.mark },
+        background: p.mark,
         ..plain.clone()
     };
     line.append(&shown[..mark.start], 0.0, plain.clone());

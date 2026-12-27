@@ -30,7 +30,7 @@ impl View {
         let selected = if is_match {
             Color32::TRANSPARENT
         } else {
-            selection_color(p, cx.look.dark, focused)
+            selection_color(p, focused)
         };
         for placed in &self.placed {
             let origin = pos2(cx.area.left() - self.left, cx.area.top() + placed.y);
@@ -45,6 +45,9 @@ impl View {
                     underline(&text, placed, origin, range, p.danger);
                 } else {
                     let rects = unseen::mark_rects(placed, range, &piece);
+                    if *mark == Mark::CurrentMatch {
+                        outline(&text, &rects, origin, p.code.warning);
+                    }
                     fill_rects(&text, rects, origin, mark_color(p, *mark));
                 }
             }
@@ -146,6 +149,14 @@ fn fill(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2, range: &Ra
     fill_rects(painter, rects(placed, range), origin, color);
 }
 
+/// Around the match a search is at. A stronger color behind it would make its text hard to read.
+fn outline(painter: &egui::Painter, rects: &[Rect], origin: egui::Pos2, color: Color32) {
+    for rect in rects {
+        let rect = rect.translate(origin.to_vec2());
+        painter.rect_stroke(rect, 2.0, Stroke::new(1.5, color), egui::StrokeKind::Outside);
+    }
+}
+
 fn fill_rects(painter: &egui::Painter, rects: Vec<Rect>, origin: egui::Pos2, color: Color32) {
     for rect in rects {
         let rect = rect.translate(origin.to_vec2());
@@ -177,18 +188,15 @@ pub(super) fn rects(placed: &Placed, range: &Range<usize>) -> Vec<Rect> {
 
 fn mark_color(p: &Palette, mark: Mark) -> Color32 {
     match mark {
-        Mark::Match => p.mark,
-        Mark::CurrentMatch => p.mark_current,
+        Mark::Match | Mark::CurrentMatch => p.mark,
         Mark::Pair => p.accent.gamma_multiply(0.22),
         Mark::Problem => p.danger,
     }
 }
 
 /// Behind selected text. Weak text on it keeps a contrast of 4.5 to 1.
-fn selection_color(p: &Palette, dark: bool, focused: bool) -> Color32 {
-    let strength = if dark { 0.15 } else { 0.2 };
-    p.accent
-        .gamma_multiply(if focused { strength } else { strength * 0.65 })
+fn selection_color(p: &Palette, focused: bool) -> Color32 {
+    p.accent.gamma_multiply(if focused { 0.15 } else { 0.1 })
 }
 
 fn fills(painter: &egui::Painter, placed: &Placed, origin: egui::Pos2) {

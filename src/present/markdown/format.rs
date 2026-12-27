@@ -11,6 +11,7 @@ use std::ops::Range;
 
 /// The looks of a longer selection are not worked out only to show them.
 const MOST_LOOKED_AT: usize = 20_000;
+const MOST_LINES: usize = 2_000;
 
 impl Markdown {
     pub fn change(&mut self, doc: &mut Document, format: Format) {
@@ -201,6 +202,17 @@ impl Markdown {
         let mut edits: Vec<Edit> = marks.iter().map(|at| Edit::new(*at..at + 1, mark)).collect();
         edits.dedup();
         doc.apply(joined(doc, edits), doc.selection(), doc::Kind::Whole);
+    }
+
+    /// True when an item with a check box is selected, or has the caret in it. A very long
+    /// selection is not looked through only to know that.
+    pub fn is_check_near(&self, doc: &Document) -> bool {
+        let mut lines = self.selected_lines(doc);
+        let has_box = |line: usize| {
+            let first = self.here(doc, self.lines.block(line).start);
+            first.read.item.is_some_and(|item| item.task.is_some())
+        };
+        self.lines.is_current(doc) && (lines.len() > MOST_LINES || lines.any(has_box))
     }
 
     /// True when the selected text, or the text typed next, looks like this.

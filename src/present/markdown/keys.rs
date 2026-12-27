@@ -10,6 +10,11 @@ use eframe::egui::{Key, Modifiers};
 
 impl Markdown {
     pub fn press(&mut self, doc: &mut Document, key: Key, modifiers: Modifiers) -> bool {
+        if key == Key::Enter && (modifiers.command || modifiers.alt) {
+            // Without a box to check or a link to open, they do nothing. A bare line end would
+            // break a table.
+            return true;
+        }
         if modifiers.command || modifiers.alt || self.is_beside_long(doc, &doc.selection().range()) {
             return false;
         }

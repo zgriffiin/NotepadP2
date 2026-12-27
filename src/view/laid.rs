@@ -176,10 +176,6 @@ impl Laid {
         before.min(range.start)..after.max(range.end)
     }
 
-    pub fn has_check(&self) -> bool {
-        self.targets.iter().any(|t| matches!(t.action, Action::Check(_)))
-    }
-
     /// The left and the right edge of the room of the part that shows `at`.
     pub fn room(&self, at: usize) -> (f32, f32) {
         let part = self.spot(at).part;
