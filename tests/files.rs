@@ -380,3 +380,27 @@ fn files_opened_together_have_their_tabs_in_the_order_given() {
     let app = start_with(paths.to_vec());
     assert_eq!(app.tabs(), names);
 }
+
+#[test]
+fn a_save_keeps_the_permissions_and_the_mark_of_a_downloaded_file() {
+    let path = file("plan.txt", "one");
+    let mark = format!("{}:Zone.Identifier", path.display());
+    std::fs::write(&mark, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    let icacls = |more: &[&str]| {
+        let run = std::process::Command::new("icacls").arg(&path).args(more).output();
+        String::from_utf8_lossy(&run.unwrap().stdout).into_owned()
+    };
+    let before = icacls(&[]);
+    // "Everyone", by its number, because its name depends on the language of Windows.
+    icacls(&["/grant", "*S-1-1-0:(R)"]);
+    let granted = icacls(&[]);
+    assert_ne!(granted, before);
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("my ");
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "my one");
+    assert!(std::fs::read_to_string(&mark).unwrap().contains("ZoneId=3"));
+    assert_eq!(icacls(&[]), granted);
+    let folder = std::fs::read_dir(path.parent().unwrap()).unwrap();
+    assert_eq!(folder.count(), 1, "nothing is left beside the file");
+}

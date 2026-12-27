@@ -397,6 +397,38 @@ fn write_during_save(path: &Path) {
 }
 
 #[test]
+fn a_program_that_has_the_file_open_during_a_save_keeps_what_it_writes() {
+    let path = file("plan.txt", "one\n");
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("x");
+    let mut open = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        open.write_all(b"theirs\n").unwrap();
+    });
+    save(&mut app);
+    writer.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
+    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    assert_eq!(app.text(), "xone\n");
+}
+
+#[test]
+fn a_file_that_another_program_keeps_open_to_write_is_not_replaced() {
+    let path = file("plan.txt", "one\n");
+    let mut app = start_with(vec![path.clone()]);
+    app.type_text("x");
+    let open = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    save(&mut app);
+    let told = |l: &String| l.contains("used by another process");
+    assert!(app.labels().iter().any(told), "{:?}", app.labels());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    drop(open);
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "xone\n");
+}
+
+#[test]
 fn redo_keeps_what_another_program_did_to_the_line_ends_last() {
     let path = file("plan.txt", "one\r\ntwo\n");
     let mut app = start_with(vec![path.clone()]);
