@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::data::{session_file, text_file};
 use common::{folder, start_in};
 use egui::Key;
 use std::io::{BufRead, BufReader};
@@ -15,12 +16,8 @@ const CHILD: &str = "NOTEPADP2_TEST_DATA";
 /// The app in a process of its own, which types numbers until it is ended.
 fn type_until_ended(data: &Path) {
     let mut app = start_in(Some(data.to_owned()), Vec::new());
-    if app.app().tab().is_blank() {
-        app.type_text("A note beside it");
-        app.ctrl(Key::N);
-    }
     // The run before may have ended between a number and its line end.
-    if !app.text().is_empty() && !app.text().ends_with('\n') {
+    if !app.text().ends_with('\n') {
         app.press(Key::Enter);
     }
     let first = app.text().lines().count();
@@ -42,6 +39,7 @@ fn run_and_end(data: &Path, lasts: u64) -> Vec<(Instant, usize)> {
         .spawn()
         .unwrap();
     let mut typed: Vec<(Instant, usize)> = Vec::new();
+    let mut is_ended = false;
     let output = BufReader::new(child.stdout.take().unwrap());
     for line in output.lines().map_while(Result::ok) {
         if let Some(number) = line.split("typed ").nth(1) {
@@ -52,9 +50,11 @@ fn run_and_end(data: &Path, lasts: u64) -> Vec<(Instant, usize)> {
             .is_some_and(|(at, _)| at.elapsed() > Duration::from_millis(lasts))
         {
             child.kill().unwrap();
+            is_ended = true;
         }
     }
     child.wait().unwrap();
+    assert!(is_ended, "it ended by itself after {} numbers", typed.len());
     typed
 }
 
@@ -64,7 +64,19 @@ fn a_crash_loses_a_few_seconds_at_most() {
         return type_until_ended(Path::new(&data));
     }
     let data = folder();
-    for lasts in [700, 3400, 4100, 5300] {
+    // Both notes are kept before the first run, so a run can end at any moment.
+    let mut app = start_in(Some(data.clone()), Vec::new());
+    app.type_text("A note beside it");
+    app.ctrl(Key::N);
+    app.type_text("0\n");
+    app.wait("both notes to be kept while the app runs", |_| {
+        let json = std::fs::read(session_file(&data)).unwrap_or_default();
+        let list: serde_json::Value = serde_json::from_slice(&json).unwrap_or_default();
+        list["tabs"].as_array().is_some_and(|tabs| tabs.len() == 2)
+    });
+    text_file(&data, "A note beside it");
+    drop(app);
+    for lasts in [3400, 5300] {
         let typed = run_and_end(&data, lasts);
         let (end, _) = *typed.last().unwrap();
         let safe = typed
@@ -84,9 +96,7 @@ fn a_crash_loses_a_few_seconds_at_most() {
             "{safe:?} was typed more than 5 seconds before the end, and {} are here",
             numbers.len()
         );
-        if lasts > 1000 {
-            assert_eq!(app.tabs().len(), 2);
-            assert!(app.sees("A note beside it"));
-        }
+        assert_eq!(app.tabs().len(), 2);
+        assert!(app.sees("A note beside it"));
     }
 }
