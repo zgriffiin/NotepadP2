@@ -6,6 +6,7 @@ mod common;
 use common::data::{hold, note, session_file, session_json, start_on, text_file, texts};
 use common::{TestApp, file, folder, start_in, start_with};
 use egui::Key;
+use egui_kittest::kittest::Queryable;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
@@ -131,6 +132,14 @@ fn long_problems_fit_in_the_smallest_window() {
         app.press(Key::Escape);
     }
     assert_eq!(seen, ["gone4", "gone3", "gone2", "gone1"]);
+
+    // One that comes in the moment of the click stays.
+    app.app_mut().tell("Couldn't open gone5.txt.", true);
+    app.settle();
+    app.harness.get_by_label("Dismiss").click_accesskit();
+    app.app_mut().tell("Couldn't open gone6.txt.", true);
+    app.settle();
+    assert_eq!(told(&app), ["gone6"]);
 }
 
 #[test]

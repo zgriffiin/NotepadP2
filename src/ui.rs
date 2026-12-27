@@ -168,22 +168,20 @@ fn problems(app: &mut App, ctx: &egui::Context, p: &Palette, above: f32) -> f32 
     // Room for the frame, for the line about the others, and for a message.
     let taken = if app.message.is_some() { 120.0 } else { 60.0 };
     let mut room = ctx.content_rect().height() - above - taken;
+    let mut shown = 0;
     let (dismissed, height) = over_foot(ctx, "problems", above, p.danger, p, |ui| {
         ui.vertical(|ui| {
-            for (i, problem) in app.problems.iter_mut().enumerate() {
-                problem.is_shown = false;
-                if i >= PROBLEMS_SHOWN {
-                    continue;
-                }
+            for problem in app.problems.iter().take(PROBLEMS_SHOWN) {
                 let text = wrapped(ui, &problem.text, 1, p);
                 room -= text.size().y + ui.spacing().item_spacing.y;
                 // One shows always, or it could not be dismissed.
-                problem.is_shown = i == 0 || room > 0.0;
-                if problem.is_shown {
-                    says_itself(&ui.label(text));
+                if shown > 0 && room <= 0.0 {
+                    break;
                 }
+                says_itself(&ui.label(text));
+                shown += 1;
             }
-            let more = match app.problems.iter().filter(|problem| !problem.is_shown).count() {
+            let more = match app.problems.len() - shown {
                 0 => return,
                 1 => "Dismiss to see 1 more problem.".into(),
                 more => format!("Dismiss to see {more} more problems."),
@@ -193,9 +191,13 @@ fn problems(app: &mut App, ctx: &egui::Context, p: &Palette, above: f32) -> f32 
         button(ui, "Dismiss", Kind::Secondary).clicked()
     });
     if dismissed {
+        // Those of the last frame: the user has not seen one that is new in this frame.
         app.dismiss_problems();
-        // This frame still shows them.
         ctx.request_repaint();
+    } else {
+        for (i, problem) in app.problems.iter_mut().enumerate() {
+            problem.is_shown = i < shown;
+        }
     }
     height + 8.0
 }

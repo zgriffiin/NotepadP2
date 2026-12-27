@@ -132,18 +132,48 @@ fn a_save_through_a_link_that_leads_elsewhere_now_replaces_nothing() {
     save(&mut app);
     app.wait("the question", |app| app.sees("Keep my version"));
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "two");
+    drop(app);
 
-    // The folder that the link leads to is away, as a server can be. The link stays.
-    let mut app = start_with(vec![link.clone()]);
+    // It leads back to the first file while the app is closed.
+    let data = folder();
+    let mut app = start_in(Some(data.clone()), vec![link.clone()]);
     app.type_text("my ");
-    std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
+    drop(app);
+    std::fs::remove_file(&link).unwrap();
+    symlink_file(&one, &link).unwrap();
+    let mut app = start_in(Some(data), Vec::new());
     save(&mut app);
-    assert!(
-        app.labels().iter().any(|l| l.starts_with("Couldn't save")),
-        "{:?}",
-        app.labels()
-    );
-    assert!(link.is_symlink() && app.sees("link.txt (unsaved changes)"));
+    app.wait("the question", |app| app.sees("Keep my version"));
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "one");
+    app.click("Keep my version");
+    save(&mut app);
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "my two");
+}
+
+/// As when a server is away.
+#[test]
+fn a_link_to_a_folder_that_is_away_stays_a_link() {
+    use std::os::windows::fs::symlink_file;
+    let (real, links) = (file("real.txt", "real"), folder());
+    let (link, second) = (links.join("link.txt"), links.join("second.txt"));
+    symlink_file(&real, &link).unwrap();
+    symlink_file("link.txt", &second).unwrap();
+    for path in [&link, &second] {
+        let mut app = start_with(vec![path.clone()]);
+        app.type_text("my ");
+        let (away, back) = (real.parent().unwrap(), links.join("away"));
+        std::fs::rename(away, &back).unwrap();
+        save(&mut app);
+        assert!(
+            app.labels().iter().any(|l| l.starts_with("Couldn't save")),
+            "{:?}",
+            app.labels()
+        );
+        assert!(link.is_symlink() && second.is_symlink());
+        std::fs::rename(&back, away).unwrap();
+        save(&mut app);
+        assert!(std::fs::read_to_string(&real).unwrap().starts_with("my "));
+    }
 }
 
 #[test]

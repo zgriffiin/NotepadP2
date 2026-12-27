@@ -296,6 +296,10 @@ impl App {
         }
         let now = Instant::now();
         self.tell_problem();
+        if self.session.told {
+            // The warning goes away as soon as writing works again.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         let seen = self.fingerprint();
         if seen != std::mem::replace(&mut self.session.seen, seen) {
             let first = self.session.changed.map_or(now, |(first, _)| first);

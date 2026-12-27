@@ -307,7 +307,7 @@ fn unchanged(
     let Some(now) = Stamp::read(path).map_err(|e| NotSaved::Failed(reason(&e)))? else {
         return Ok(None);
     };
-    if seen == Some(now) && base.is_none_or(|base| !base.grown && !is_linked) {
+    if seen == Some(now) && !is_linked && base.is_none_or(|base| !base.grown) {
         return Ok(Some(now));
     }
     let Some(base) = base else {
