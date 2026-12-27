@@ -45,6 +45,22 @@ fn a_file_prints_as_text_dark_on_white_with_page_numbers() {
     assert!(!app.app().tab().doc.is_modified());
 }
 
+/// Prints, and returns the text, where it ends on the first page, and the foot of each page.
+fn print_with_foot(app: &mut TestApp) -> (Vec<String>, f32, Vec<Vec<String>>) {
+    let pages = print(app, Answer::default());
+    check(&pages, letter());
+    let is_text = |row: &String| row.starts_with("Line");
+    let (text, foot): (Vec<_>, Vec<_>) = pages
+        .iter()
+        .map(|page| all_rows(page).into_iter().partition::<Vec<_>, _>(is_text))
+        .unzip();
+    let ends = pages[0].inks.iter().filter_map(|ink| match ink {
+        Ink::Text(text) if text.text.starts_with("Line") => Some(text.at.y),
+        _ => None,
+    });
+    (text.concat(), ends.fold(0.0, f32::max), foot)
+}
+
 #[test]
 fn the_foot_of_the_page_is_as_chosen_in_the_settings() {
     let lines: Vec<String> = (1..=70).map(|i| format!("Line {i}")).collect();
@@ -52,49 +68,31 @@ fn the_foot_of_the_page_is_as_chosen_in_the_settings() {
     let data = folder();
     // Settings from before the footer could be chosen.
     std::fs::write(data.join("settings.json"), r#"{"wrap": false}"#).unwrap();
+    // Each choice is made in the run before.
+    let cases = [
+        ("Page only", vec![vec!["Page 1"], vec!["Page 2"]]),
+        (
+            "File name and page",
+            vec![vec!["fees.txt", "Page 1"], vec!["fees.txt", "Page 2"]],
+        ),
+        ("None", vec![vec![], vec![]]),
+        ("Page only", vec![vec!["Page 1"], vec!["Page 2"]]),
+    ];
     let mut ends = Vec::new();
-    let mut choice = "Print footer: Page only";
-    for (next, foot) in [
-        ("Print footer: File name and page", &["Page "][..]),
-        ("Print footer: None", &["fees.txt", "Page "]),
-        ("Print footer: Page only", &[]),
-        ("", &["Page "]),
-    ] {
+    for (index, (choice, expected)) in cases.iter().enumerate() {
         let mut app = start_in(Some(data.clone()), vec![path.clone()]);
         assert!(!app.app().settings.wrap, "the other settings stay");
-        for words in ["footer", "page number"] {
-            app.press(Key::Escape);
-            app.press(Key::F1);
-            app.type_text(words);
-            app.press(Key::Enter);
-            assert!(app.sees(choice), "{words}");
-        }
-        let chosen = app.harness.get_by_label(choice).accesskit_node().toggled();
+        app.ctrl(Key::Comma);
+        let label = format!("Print footer: {choice}");
+        let chosen = app.harness.get_by_label(&label).accesskit_node().toggled();
         assert_eq!(chosen, Some(egui::accesskit::Toggled::True), "{choice}");
         app.press(Key::Escape);
-        let pages = print(&mut app, Answer::default());
-        check(&pages, letter());
-        let mut printed = Vec::new();
-        for page in &pages {
-            let mut rows = all_rows(page);
-            let number = format!("Page {}", page.number);
-            for expected in foot.iter().rev() {
-                let expected = if *expected == "Page " { &number } else { *expected };
-                assert_eq!(rows.pop().as_deref(), Some(expected), "{choice}");
-            }
-            printed.extend(rows);
-        }
-        assert_eq!(printed, lines, "{choice}");
-        let last = pages[0].inks.iter().filter_map(|ink| match ink {
-            Ink::Text(text) if text.text.starts_with("Line") => Some(text.at.y),
-            _ => None,
-        });
-        ends.push(last.fold(0.0, f32::max));
-        if !next.is_empty() {
-            app.ctrl(Key::Comma);
-            app.click(next);
-            choice = next;
-        }
+        let (text, end, foot) = print_with_foot(&mut app);
+        assert_eq!(text, lines, "{choice}");
+        assert_eq!(foot, *expected, "{choice}");
+        ends.push(end);
+        app.ctrl(Key::Comma);
+        app.click(&format!("Print footer: {}", cases[(index + 1) % 4].0));
     }
     assert!(
         ends[2] > ends[0] + 10.0,
@@ -102,6 +100,17 @@ fn the_foot_of_the_page_is_as_chosen_in_the_settings() {
     );
     assert!(ends[2] < letter().sheet.bottom() - 50.0, "the margin stays: {ends:?}");
     assert!(ends[1] == ends[0] && ends[3] == ends[0], "{ends:?}");
+}
+
+#[test]
+fn the_commands_box_finds_the_settings_of_the_footer() {
+    for words in ["footer", "page number"] {
+        let mut app = start();
+        app.press(Key::F1);
+        app.type_text(words);
+        app.press(Key::Enter);
+        assert!(app.sees("Print footer: Page only"), "{words}");
+    }
 }
 
 #[test]
