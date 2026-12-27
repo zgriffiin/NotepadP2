@@ -248,20 +248,18 @@ Test-Refused $run
 [Win]::Resume($app.Handle)
 Wait-For 'NotepadP2 closes once it answers again' { -not (Get-App) }
 
-# A NotepadP2 that could not make its folder keeps nothing, also when the folder is possible later.
-Rename-Item "$data\session" kept
-Set-Content "$data\session" 'a file in the way'
+# A NotepadP2 that could not use its folder when it started keeps nothing, though setup can write there.
+Set-ItemProperty "$data\session\lock" IsReadOnly $true
 Start-Process "$($copies.HKCU)\notepadp2.exe"
-Test-Running 'without a folder for the notes' "$($copies.HKCU)\notepadp2.exe"
+Test-Running 'without a place for the notes' "$($copies.HKCU)\notepadp2.exe"
 $app = Get-App
-Remove-Item "$data\session"
-$run = Start-Program 'user-4-no-folder' $Setup '/SILENT /SUPPRESSMSGBOXES'
+$run = Start-Program 'user-4-keeps-nothing' $Setup '/SILENT /SUPPRESSMSGBOXES'
 Wait-For 'setup gives up on a NotepadP2 that keeps nothing' { $run.HasExited } 60
 Test-Refused $run
 Check 'NotepadP2 was not closed' (-not $app.HasExited)
 $null = $app.CloseMainWindow()
 Wait-For 'the user can close it' { $app.HasExited }
-Rename-Item "$data\kept" session
+Set-ItemProperty "$data\session\lock" IsReadOnly $false
 
 Start-Process "$($copies.HKCU)\notepadp2.exe"
 Test-Running 'after starting it again' "$($copies.HKCU)\notepadp2.exe"

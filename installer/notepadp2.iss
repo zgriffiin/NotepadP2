@@ -148,22 +148,45 @@ begin
   Result := DeleteFile(Probe) and Result;
 end;
 
-{ Whether NotepadP2 surely keeps its text when it closes: in the folder "session", and in
-  "session-2" and so on for more windows. It makes "session" when it starts, so without that it
-  keeps nothing, or it runs for another user than setup, whose notes setup cannot check. }
+function LockFile(Handle: THandle; Start, StartHigh, Count, CountHigh: DWORD): BOOL;
+  external 'LockFile@kernel32.dll stdcall';
+
+{ Whether an open NotepadP2 keeps its notes in this folder: it holds a lock on the file "lock". }
+function IsInUse(const Folder: String): Boolean;
+var
+  Lock: TFileStream;
+begin
+  Result := False;
+  try
+    Lock := TFileStream.Create(Folder + '\lock', fmOpenRead or fmShareDenyNone);
+    try
+      { A lock that this gets ends with Free. 33: another program has it. }
+      if not LockFile(Lock.Handle, 0, 0, 1, 0) then
+        Result := DLLGetLastError = 33;
+    finally
+      Lock.Free;
+    end;
+  except
+    Log('No lock: ' + GetExceptionMessage);
+  end;
+end;
+
+{ Whether the open NotepadP2 surely keeps its text when it closes: it uses one of the folders
+  "session", "session-2" and so on, and can write there. If not, it could not start one, or it runs
+  for another user than setup, whose notes setup cannot check. }
 function CanKeepText: Boolean;
 var
   Data: String;
   Found: TFindRec;
 begin
+  Result := False;
   Data := ExpandConstant('{userappdata}\NotepadP2\');
-  Result := DirExists(Data + 'session') and CanWrite(Data) and CanWrite(Data + 'session');
-  if FindFirst(Data + 'session-*', Found) then
+  if CanWrite(Data) and FindFirst(Data + 'session*', Found) then
     try
       repeat
-        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
-          Result := Result and CanWrite(Data + Found.Name);
-      until not FindNext(Found);
+        if IsInUse(Data + Found.Name) then
+          Result := CanWrite(Data + Found.Name);
+      until Result or not FindNext(Found);
     finally
       FindClose(Found);
     end;
