@@ -1,12 +1,12 @@
 # NotepadP2: what it is
 
-A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs, and four buttons.
+A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs with a button for a new note at its end, and three more buttons.
 
 ## Principles
 
 1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
 2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
-3. **One bar.** The tabs and four buttons (New note, Open file, Save, All commands) are the only controls in the window. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
+3. **One bar.** The tabs, a New note button after the last tab, and three buttons (Open file, Save, All commands) are the only controls in the window. A new note opens at the end of the list, so its button is where the note appears; when the tabs do not fit, the button stays in view and the tabs scroll. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
 
 ## How the owner works
 
@@ -37,6 +37,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - Files open from the command line, by drag and drop, and from Windows Explorer into the window that is open.
 - Encoding and line ends are detected and kept: UTF-8 with or without a byte order mark, UTF-16, and Windows-1252. A save changes nothing but what the user changed. When a character does not fit the file's encoding, the app says so and offers to save as UTF-8.
 - When another program changes an open file, the tab shows the new text if there are no unsaved changes, and otherwise asks which version to keep. A file that was deleted stays open and says so.
+- "Save as" onto a file that another tab has leaves one tab. When the other tab has unsaved changes, both stay.
 - Recent files are in the commands box.
 - A file that is not text opens read-only or is refused with a clear message, and is never damaged.
 

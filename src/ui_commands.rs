@@ -204,7 +204,7 @@ fn row(app: &App, ui: &mut Ui, found: &Found, chosen: bool, p: &Palette) -> egui
 
 /// The button that opens the box.
 pub fn button(app: &mut App, ui: &mut Ui) {
-    if crate::widgets::icon_button(ui, theme::icon::MORE, "All commands (Ctrl+Shift+P)", true).clicked() {
+    if crate::widgets::icon_button(ui, theme::icon::MORE, "All commands (Ctrl+Shift+P)").clicked() {
         app.toggle(Front::Commands(CommandsBox::default()));
     }
 }

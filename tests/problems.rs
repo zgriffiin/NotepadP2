@@ -158,6 +158,12 @@ const JSON: &[(&str, &str, &str)] = &[
     ),
     ("[01]", "The number 01 on line 1 is not written as JSON allows.", "01"),
     ("[\"a]", "The text that starts on line 1 has no closing quote.", "\"a]"),
+    // A file with both kinds of line ends.
+    (
+        "[\"a\r\n]\n",
+        "The text that starts on line 1 has no closing quote.",
+        "\"a",
+    ),
     (
         "[\"C:\\Data\"]",
         "The \\ in the text on line 1 must be written as \\\\.",

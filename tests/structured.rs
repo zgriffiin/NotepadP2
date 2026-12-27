@@ -252,15 +252,19 @@ fn color(app: &TestApp, word: &str) -> Color32 {
             _ => None,
         }
     }
-    let shapes = &app.harness.output().shapes;
-    let found = shapes.iter().find_map(|s| find(&s.shape, word));
+    // The tab bar can show the same word.
+    let text = app.rect("Text");
+    let mut shapes = app.harness.output().shapes.iter();
+    let found = shapes.find_map(|s| find(&s.shape, word).filter(|_| s.shape.visual_bounding_rect().intersects(text)));
     found.unwrap_or_else(|| panic!("{word} is not on screen: {}", app.shown()))
 }
 
 #[test]
 fn each_kind_of_text_has_its_colors() {
     // Words with the same color, for each color.
-    let cases: [(&str, &str, &[&[&str]]); 8] = [
+    let cases: [(&str, &str, &[&[&str]]); 9] = [
+        // Its name has no extension.
+        (".env", "# top\nname=yes", &[&["top"], &["name"], &["yes"]]),
         (
             "a.xml",
             "<!-- note --><Row id=\"seven\" by='x < 1'>words</Row><!-- last -->",

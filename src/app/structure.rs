@@ -308,10 +308,12 @@ impl App {
                     Err(problem) => {
                         tab.doc.select(Selection::caret(problem.range.start));
                         tab.view.reveal_caret();
-                        self.tell(format!("Couldn't format this text. {}", problem.text), false);
-                        if let Some(message) = &mut self.message {
-                            message.about = Some((id, version));
-                        }
+                        self.message = Some(Message {
+                            text: format!("Couldn't format this text. {}", problem.text),
+                            until: None,
+                            action: None,
+                            about: Some((id, version)),
+                        });
                     }
                 }
             }
@@ -322,13 +324,12 @@ impl App {
     fn offer_format(&mut self) {
         let tab = self.tab();
         let can = data_kind(tab).is_some() && tab.checked.structure.problem.is_none();
-        if !can || !tab.has_long_lines() || self.message.is_some() {
+        if !can || !tab.has_long_lines() || self.is_telling() {
             return;
         }
         let id = tab.id;
         self.message = Some(Message {
             text: "This file has very long lines. Format indents them; the file changes only when you save.".into(),
-            is_problem: false,
             until: None,
             about: Some((id, tab.doc.version())),
             action: Some((
@@ -348,7 +349,7 @@ impl App {
         let (id, version, text) = (tab.id, tab.doc.version(), tab.doc.text().clone());
         let caret = tab.doc.selection().head;
         self.structure.laying_out = true;
-        self.message.take_if(|m| !m.is_problem);
+        self.message = None;
         self.structure.start(ctx, move || Done::LaidOut {
             tab: id,
             version,

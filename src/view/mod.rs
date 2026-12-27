@@ -83,6 +83,14 @@ pub struct Anchor {
     pub below: f32,
 }
 
+/// The column the caret goes back to while it moves up and down.
+#[derive(Clone, Copy)]
+struct Goal {
+    /// The version of the text and the caret in it that this is for.
+    place: (u64, usize),
+    x: f32,
+}
+
 /// A piece in view. `y` is from the top of the view.
 #[derive(Clone)]
 struct Placed {
@@ -103,8 +111,7 @@ pub struct View {
     left: f32,
     widest: f32,
     placed: Vec<Placed>,
-    /// The column the caret goes back to while it moves up and down.
-    goal_x: Option<f32>,
+    goal: Option<Goal>,
     /// Scroll to the caret in the next frame.
     reveal: bool,
     /// The marks of each layer, the first drawn first.
@@ -183,7 +190,7 @@ impl View {
             left: 0.0,
             widest: 0.0,
             placed: Vec::new(),
-            goal_x: None,
+            goal: None,
             reveal: false,
             marks: Default::default(),
             sections: Sections::default(),

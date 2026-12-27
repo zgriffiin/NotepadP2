@@ -2,6 +2,8 @@
 
 use super::{TestApp, start_in};
 use egui::Key;
+use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub fn start_on(data: &Path) -> TestApp {
@@ -36,4 +38,10 @@ pub fn texts(data: &Path) -> Vec<PathBuf> {
     let files = std::fs::read_dir(data.join("session")).unwrap();
     let paths = files.map(|f| f.unwrap().path());
     paths.filter(|p| p.extension().is_some_and(|e| e == "txt")).collect()
+}
+
+/// Holds a file, so no other program can read or replace it.
+pub fn hold(path: &Path) -> File {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).share_mode(0).open(path).unwrap()
 }

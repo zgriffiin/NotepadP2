@@ -3,6 +3,7 @@
 use super::saved::{ClosedRecord, Origin, Record};
 use super::session::now;
 use super::{App, Tab};
+use crate::fsutil::same_path;
 
 /// A closed tab, to open again.
 pub struct Closed {
@@ -43,6 +44,47 @@ impl App {
         };
         if !matches!(&what, What::Tab(tab) if tab.is_blank()) {
             self.closed.push(Closed { at: now(), what });
+        }
+    }
+
+    /// Closes a tab that was waiting for its save, unless its text changed meanwhile. When it
+    /// stays, another tab with the same file is no longer needed, unless that has unsaved changes.
+    pub(super) fn close_saved(&mut self, id: u64) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if std::mem::take(&mut tab.close_when_saved) && !tab.doc.is_modified() {
+            self.close_now(id);
+        } else {
+            self.close_doubles(id);
+        }
+    }
+
+    /// Closes the other tabs that hold the file of this one, and nothing else.
+    fn close_doubles(&mut self, id: u64) {
+        let path = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.path.clone());
+        let Some(path) = path else { return };
+        let is_double = |t: &&Tab| {
+            let same = t.path.as_deref().is_some_and(|p| same_path(p, &path));
+            let unread = t.loading.as_ref().is_some_and(|l| l.record.text.is_some());
+            t.id != id && same && !t.doc.is_modified() && !unread && !self.files.is_saving(t.id)
+        };
+        let doubles: Vec<u64> = self.tabs.iter().filter(is_double).map(|t| t.id).collect();
+        for double in doubles {
+            let Some(index) = self.tabs.iter().position(|t| t.id == double) else {
+                continue;
+            };
+            // The tab that stays takes over what the user did to the other one.
+            if self.active == index {
+                self.activate(id);
+            }
+            if self.tabs[index].pinned
+                && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && !t.pinned)
+            {
+                tab.pinned = true;
+                self.move_tab(id, index);
+            }
+            self.close_now(double);
         }
     }
 

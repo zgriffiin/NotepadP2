@@ -21,6 +21,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 const LONGEST: Duration = Duration::from_secs(3);
 /// Closed tabs are kept for 30 days, in seconds.
 const CLOSED_KEPT: u64 = 30 * 24 * 60 * 60;
+/// How the warning starts that writing fails.
+pub(super) const NOT_KEPT: &str = "Couldn't back up your notes and unsaved changes.";
 
 /// The text of a tab as it is on disk.
 pub struct Kept {
@@ -113,11 +115,22 @@ impl App {
             let text =
                 "Some notes or unsaved changes couldn't be restored, because their text is no longer on this PC.";
             self.tell(text, true);
-        } else if found.is_held {
+        }
+        if let Some(why) = found.unread {
+            let text = format!(
+                "Your tabs couldn't be restored yet, because the file that lists them can't be read. Your notes and \
+                 unsaved changes are still on this PC. Close NotepadP2 and start it again to restore them. New \
+                 notes are kept too, and all tabs come back together then. {}",
+                files::reason(&why)
+            );
+            self.tell(text, true);
+        }
+        if found.is_held {
             let text = "Some tabs of another window couldn't be restored yet, because another program is using their \
                         files. Close NotepadP2 and start it again to restore them.";
             self.tell(text, true);
-        } else if !not_saved.is_empty() {
+        }
+        if !not_saved.is_empty() {
             let names = not_saved.join(", ");
             let text = format!(
                 "Couldn't save {names} before NotepadP2 closed. Your changes are restored here, but they are not in \
@@ -283,6 +296,10 @@ impl App {
         }
         let now = Instant::now();
         self.tell_problem();
+        if self.session.told {
+            // The warning goes away as soon as writing works again.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         let seen = self.fingerprint();
         if seen != std::mem::replace(&mut self.session.seen, seen) {
             let first = self.session.changed.map_or(now, |(first, _)| first);
@@ -305,11 +322,14 @@ impl App {
     fn tell_problem(&mut self) {
         let problem = self.store.problem();
         let is_new = problem.is_some() && !self.session.told;
-        self.session.told = problem.is_some();
+        let was_told = std::mem::replace(&mut self.session.told, problem.is_some());
+        if problem.is_none() && was_told {
+            self.problems.retain(|problem| !problem.text.starts_with(NOT_KEPT));
+        }
         if let Some(why) = problem.filter(|_| is_new) {
             let text = format!(
-                "Couldn't back up your notes and unsaved changes. If you close NotepadP2 now, the latest text may be \
-                 lost. It tries again every second. {why}"
+                "{NOT_KEPT} Keep NotepadP2 open, or save them to files, because the latest text may be lost when \
+                 it closes. NotepadP2 tries again every second. {why}"
             );
             self.tell(text, true);
         }

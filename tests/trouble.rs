@@ -3,22 +3,16 @@
 
 mod common;
 
-use common::data::{note, session_file, session_json, start_on, text_file, texts};
+use common::data::{hold, note, session_file, session_json, start_on, text_file, texts};
 use common::{TestApp, file, folder, start_in, start_with};
 use egui::Key;
-use std::fs::File;
+use egui_kittest::kittest::Queryable;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
 use windows_sys::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
-
-/// Holds a file, so no other program can read or replace it.
-fn hold(path: &Path) -> File {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).share_mode(0).open(path).unwrap()
-}
 
 fn is_told(app: &TestApp, start: &str) -> bool {
     app.labels().iter().any(|l| l.starts_with(start))
@@ -72,6 +66,80 @@ fn the_user_is_told_each_time_writing_starts_to_fail() {
         std::thread::sleep(Duration::from_millis(500));
         app.settle();
     }
+}
+
+/// The files whose problem shows, in the order on screen.
+fn told(app: &TestApp) -> Vec<String> {
+    let labels = app.labels().into_iter().filter(|l| l.starts_with("Couldn't open"));
+    labels
+        .map(|l| l[l.find("gone").unwrap()..l.find(".txt").unwrap()].to_owned())
+        .collect()
+}
+
+#[test]
+fn the_warning_that_notes_are_not_backed_up_stays_beside_other_messages() {
+    let problem = "Couldn't back up your notes and unsaved changes.";
+    let data = folder();
+    let mut app = start_on(&data);
+    note(&mut app, "0");
+    drop(app);
+    let mut app = start_on(&data);
+    let gone: Vec<_> = (1..=6).map(|i| folder().join(format!("gone{i}.txt"))).collect();
+    app.app_mut().open(gone.clone());
+    wait(&mut app);
+    assert_eq!(told(&app), ["gone6", "gone5", "gone4"], "the newest ones show");
+    // One that comes again shows again.
+    app.app_mut().open(gone[..1].to_vec());
+    wait(&mut app);
+    let held = hold(&text_file(&data, "0"));
+    app.click("0");
+    app.type_text("1");
+    app.wait("the warning", |app| is_told(app, problem));
+    app.ctrl(Key::N);
+    app.command("Close other tabs");
+    assert!(is_told(&app, "1 tab closed.") && is_told(&app, problem));
+    assert_eq!(told(&app), ["gone1", "gone6"]);
+    assert!(app.sees("Dismiss to see 4 more problems."), "{:?}", app.labels());
+    // It goes away when the notes are backed up again. The other problems stay.
+    drop(held);
+    app.wait("the end of the warning", |app| !is_told(app, problem));
+    for shown in [&["gone1", "gone6", "gone5"][..], &["gone4", "gone3", "gone2"], &[]] {
+        assert_eq!(told(&app), shown);
+        app.press(Key::Escape);
+    }
+}
+
+/// No problem goes away before it could be read.
+#[test]
+fn long_problems_fit_in_the_smallest_window() {
+    let mut app = start_with(Vec::new());
+    app.harness.set_size(egui::vec2(480.0, 320.0));
+    let long = "Permit fees, final version ".repeat(5);
+    let gone = (1..=4).map(|i| folder().join(format!("gone{i}.txt {long}.txt")));
+    app.app_mut().open(gone.collect());
+    wait(&mut app);
+    let mut seen = Vec::new();
+    while app.sees("Dismiss") {
+        let labels = app.labels();
+        for label in labels
+            .iter()
+            .filter(|l| l.starts_with("Couldn't") || l.starts_with("Dismiss"))
+        {
+            let place = app.rect(label);
+            assert!(place.top() > 0.0 && place.bottom() < 320.0, "{label} is at {place}");
+        }
+        seen.extend(told(&app));
+        app.press(Key::Escape);
+    }
+    assert_eq!(seen, ["gone4", "gone3", "gone2", "gone1"]);
+
+    // One that comes in the moment of the click stays.
+    app.app_mut().tell("Couldn't open gone5.txt.", true);
+    app.settle();
+    app.harness.get_by_label("Dismiss").click_accesskit();
+    app.app_mut().tell("Couldn't open gone6.txt.", true);
+    app.settle();
+    assert_eq!(told(&app), ["gone6"]);
 }
 
 #[test]

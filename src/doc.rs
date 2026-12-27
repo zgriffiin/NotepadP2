@@ -293,19 +293,12 @@ impl Document {
         {
             self.replace(&edits);
         } else if !edits.is_empty() {
-            let mut after = self.selection;
-            for edit in edits.iter().rev() {
-                let change = Change {
-                    start: edit.range.start,
-                    removed: edit.range.len(),
-                    inserted: edit.text.chars().count(),
-                };
-                after = Selection::new(change.moved(after.anchor), change.moved(after.head));
-            }
+            let made = Made::new(std::mem::take(&mut self.text), edits);
+            let moved = |at: usize| made.changes.iter().fold(at, |at, change| change.moved(at));
+            let after = Selection::new(moved(self.selection.anchor), moved(self.selection.head));
             let read_only = std::mem::take(&mut self.read_only);
-            self.apply(edits, after, Kind::Whole);
+            self.put(made, after, Kind::Whole);
             self.read_only = read_only;
-            self.select(self.selection);
             if let Some(step) = self.undo.last_mut() {
                 step.formats = (format != self.format).then_some((self.format, format));
             }
