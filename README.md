@@ -6,7 +6,7 @@ It is in development. [docs/product.md](docs/product.md) describes what it does 
 
 ## Installing
 
-The setup wizard, `NotepadP2-setup-<version>.exe`, installs NotepadP2 for you only, without admin rights, or for all users of the PC. It adds NotepadP2 to the Start menu and to "Open with" for text, Markdown, XML, JSON, SQL, log and settings files. It does not change which app opens them by default: the last page offers to open Windows Settings, where you choose. An install for all users replaces the "Open with" entries of NotepadP2 that belong to the person who runs it, because Windows would otherwise prefer those.
+The setup wizard, `NotepadP2-setup-<version>.exe`, installs NotepadP2 for you only, without admin rights, or for all users of the PC. It adds NotepadP2 to the Start menu and to "Open with" for text, Markdown, XML, JSON, SQL, log and settings files. It does not change which app opens them by default: the last page offers to open Windows Settings, where you choose. Windows itself uses NotepadP2 for a file type that no other app opens. An install for all users replaces the "Open with" entries of NotepadP2 that belong to the person who runs it, because Windows would otherwise prefer those.
 
 To update, run the newer setup. It closes NotepadP2 and opens it again with all tabs and text. To change between "for you only" and "for all users", uninstall first.
 

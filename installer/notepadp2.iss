@@ -93,10 +93,13 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 
 [Run]
 ; runasoriginaluser: Settings and NotepadP2 open as the signed-in user, not as the admin that installed.
-Filename: "{app}\notepadp2.exe"; Flags: nowait runasoriginaluser; Check: WasClosed
+; A NotepadP2 that setup closed opens again: after the last page, so it does not cover that, or at
+; once when there are no pages.
+Filename: "{app}\notepadp2.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: WasClosed
+Filename: "{app}\notepadp2.exe"; Description: "Start NotepadP2"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: WasClosed
+Filename: "{app}\notepadp2.exe"; Description: "Start NotepadP2"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: not WasClosed
 Filename: "ms-settings:defaultapps?registeredAppMachine=NotepadP2"; Description: "Choose which files open in NotepadP2 by default (opens Windows Settings)"; Flags: postinstall shellexec skipifsilent runasoriginaluser; Check: IsAdminInstallMode
 Filename: "ms-settings:defaultapps?registeredAppUser=NotepadP2"; Description: "Choose which files open in NotepadP2 by default (opens Windows Settings)"; Flags: postinstall shellexec skipifsilent runasoriginaluser; Check: not IsAdminInstallMode
-Filename: "{app}\notepadp2.exe"; Description: "Start NotepadP2"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: not WasClosed
 
 [Code]
 var

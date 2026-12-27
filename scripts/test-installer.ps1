@@ -133,6 +133,7 @@ function Invoke-Windows([string]$name, [string[]]$titles, [string[]]$buttons, [s
         if ((Get-Date) -gt $until) { Check "$name ends" $false; break }
         foreach ($window in $titles | ForEach-Object { [Win]::Find($_) }) {
             $text = [Win]::Texts($window) -join "`n"
+            if ($text -match 'Completing the') { Check "$name, NotepadP2 does not cover the last page" (-not (Get-App)) }
             if ($text -and $seen -notcontains $text) { $seen += $text; Start-Sleep -Milliseconds 700; Save-Picture "$name-$($seen.Count)" }
             foreach ($button in $buttons) { if ([Win]::Click($window, $button)) { break } }
         }
