@@ -5,7 +5,7 @@ A fast text editor for Windows that replaces Notepad++ for daily work: notes tha
 ## Principles
 
 1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
-2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
+2. **Nothing is lost.** Closing the app or restarting the PC loses no text, saved or not. A crash or a power cut loses a few seconds at most.
 3. **One bar.** The tabs, a New note button after the last tab, and three buttons (Open file, Save, All commands) are the only controls in the window. A new note opens at the end of the list, so its button is where the note appears; when the tabs do not fit, the button stays in view and the tabs scroll. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
 
 ## How it is used

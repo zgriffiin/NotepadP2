@@ -15,7 +15,7 @@ $types = 'txt log md markdown xml xsd xsl xslt config json jsonc ionapi sql yaml
 $data = "$env:APPDATA\NotepadP2"
 $version = [regex]::Match($Setup, 'setup-(.+)\.exe$').Groups[1].Value
 $work = Join-Path $env:RUNNER_TEMP 'installer-test'
-$byHand = "$work\by hand\notepadp2.exe"  # as David's copy, which was registered by hand
+$byHand = "$work\by hand\notepadp2.exe"  # a copy that was registered by hand
 $copies = @{ HKCU = "$env:LOCALAPPDATA\Programs\NotepadP2"; HKLM = "$env:ProgramFiles\NotepadP2" }
 $startMenus = @{ HKCU = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"; HKLM = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" }
 $roots = @{ HKCU = 'HKEY_CURRENT_USER'; HKLM = 'HKEY_LOCAL_MACHINE' }
@@ -174,9 +174,18 @@ function Test-Uninstalled([string]$when, [string]$hive) {
 
 # --- OpenGL --------------------------------------------------------------------------------------
 
-# These machines have no graphics card, and NotepadP2 needs OpenGL to show its window. Mesa draws
-# with the processor. Pinned, and checked by its hash. It becomes the OpenGL driver of Windows, so
-# the program folder stays exactly as setup makes it.
+# These machines have no graphics card, and NotepadP2 needs OpenGL to show its window. Without it, a
+# message says so.
+$appData = $env:APPDATA
+$env:APPDATA = "$work\no-opengl"
+$app = Start-Process "$PSScriptRoot\..\target\x86_64-pc-windows-msvc\release\notepadp2.exe" -PassThru
+$env:APPDATA = $appData
+Wait-For 'without OpenGL, a message says that NotepadP2 cannot start' { $app.Refresh(); $app.MainWindowTitle -eq "NotepadP2 can't start" }
+Save-Picture 'no-opengl'
+if (-not $app.HasExited) { Stop-Process -Id $app.Id; $app.WaitForExit() }
+
+# Mesa draws with the processor. Pinned, and checked by its hash. It becomes the OpenGL driver of
+# Windows, so the program folder stays exactly as setup makes it.
 $mesa = '26.2.8'
 Write-Host "Mesa $mesa"
 & curl.exe -sfL --retry 3 "https://github.com/pal1000/mesa-dist-win/releases/download/$mesa/mesa3d-$mesa-release-msvc.7z" -o "$work\mesa.7z"

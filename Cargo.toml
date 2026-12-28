@@ -3,7 +3,7 @@ name = "notepadp2"
 version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
-description = "A fast, simple text editor for Windows that never loses a note"
+description = "A fast, simple text editor for Windows that keeps your unsaved notes"
 license = "MIT"
 publish = false
 

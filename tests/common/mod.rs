@@ -119,7 +119,7 @@ pub fn notes(texts: &[&str]) -> TestApp {
     app
 }
 
-/// Titles of notes as the owner has them: many, and long.
+/// Invented titles of notes, long ones too.
 const NOTES: [&str; 9] = [
     "Permit review meeting, questions for the building department",
     "Utility billing go-live checklist",
