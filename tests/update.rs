@@ -18,9 +18,9 @@ use world::{DOWNLOADS, LATEST, OTHER_KEY, SETUP, SUMS, World, gate};
 
 const OFFER: &str = "NotepadP2 9.9.9 is available. Updating closes NotepadP2 and opens it again with all tabs, notes \
                      and unsaved changes.";
-const ONLY_PAGE: &str = "NotepadP2 9.9.9 is available. Download the installer from the web page and run it. Your tabs, \
-                         notes and unsaved changes stay.";
-const DOWNLOADING: &str = "Downloading NotepadP2 9.9.9… When it is done, NotepadP2 closes and opens again.";
+const ONLY_PAGE: &str = "NotepadP2 9.9.9 is available. Download the installer from GitHub and run it. Your tabs, notes \
+                         and unsaved changes are kept.";
+const DOWNLOADING: &str = "Downloading NotepadP2 9.9.9… NotepadP2 then restarts and keeps all your text.";
 const SWITCH: &str = "Check for updates when NotepadP2 starts";
 
 /// A data folder in which the user turned the check on in Settings.
@@ -114,7 +114,7 @@ fn an_installer_that_is_not_the_signed_one_never_starts() {
             w.put("NotepadP2-setup-9.9.9.exe", "another program");
         }),
         (
-            "The connection to GitHub failed. Check your internet connection, and then try again.",
+            "The download from GitHub didn't finish. Check your internet connection, and then try again.",
             |w| {
                 w.pages.remove(&format!("{DOWNLOADS}v9.9.9/NotepadP2-setup-9.9.9.exe"));
             },
@@ -224,7 +224,7 @@ fn the_offer_can_wait_and_shows_what_is_new() {
 }
 
 #[test]
-fn the_offer_waits_for_other_things_and_never_covers_what_is_typed() {
+fn the_offer_waits_for_other_things() {
     let (mut app, _) = World::new().start(turned_on());
     app.wait("the offer", |app| app.sees(OFFER));
     app.app_mut().tell("Something else comes first.", true);
@@ -245,14 +245,29 @@ fn the_offer_waits_for_other_things_and_never_covers_what_is_typed() {
     app.press(Key::Escape);
     app.ctrl(Key::N);
     assert!(app.sees(OFFER));
-    // It never covers what is typed.
+}
+
+#[test]
+fn the_offer_never_covers_what_is_typed() {
+    let mut world = World::new();
+    // Its text is longer: it also tells about administrator rights.
+    world.install = Install::AllUsers;
+    let (mut app, _) = world.start(turned_on());
+    let offer = format!("{OFFER} Windows asks for administrator rights.");
+    app.wait("the offer", |app| app.sees(&offer));
+    // Tabs at the top leave the least height for the text.
+    app.command("Show tabs at the top");
     for size in [common::SIZE, egui::vec2(480.0, 320.0)] {
         app.harness.set_size(size);
         app.paste(&"A line\n".repeat(60));
         app.settle();
         let ime = app.harness.output().platform_output.ime;
         let caret = ime.expect("the text has the keyboard").cursor_rect;
-        assert!(caret.bottom() < app.rect(OFFER).top(), "{caret:?} at {size:?}");
+        assert!(
+            caret.bottom() < app.rect(&offer).top(),
+            "{caret:?} {:?} at {size:?}",
+            app.rect(&offer)
+        );
     }
 }
 

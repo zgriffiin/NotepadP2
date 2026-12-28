@@ -81,8 +81,8 @@ fn contents(app: &App) -> Option<(String, Vec<Choice>)> {
             }
             None => (
                 format!(
-                    "NotepadP2 {} is available. Download the installer from the web page and run it. Your tabs, notes \
-                     and unsaved changes stay.",
+                    "NotepadP2 {} is available. Download the installer from GitHub and run it. Your tabs, notes and \
+                     unsaved changes are kept.",
                     found.version
                 ),
                 vec![
@@ -93,7 +93,7 @@ fn contents(app: &App) -> Option<(String, Vec<Choice>)> {
         },
         State::Downloading(found) => (
             format!(
-                "Downloading NotepadP2 {}… When it is done, NotepadP2 closes and opens again.",
+                "Downloading NotepadP2 {}… NotepadP2 then restarts and keeps all your text.",
                 found.version
             ),
             vec![cancel],

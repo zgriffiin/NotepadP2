@@ -20,6 +20,8 @@
 [Setup]
 ; Setup follows no link that a program without admin rights made. Needs Inno Setup 6.7.
 RedirectionGuard=yes
+; Two setups at once would get in each other's way.
+SetupMutex=NotepadP2-setup
 AppId={{60C78FA5-F787-43AE-BAFA-EBD48156E67A}
 AppName=NotepadP2
 AppVersion={#AppVersion}
@@ -172,9 +174,21 @@ begin
   end;
 end;
 
+{ "Update now" in NotepadP2 says so with /TEXTISKEPT (src/update). CanKeepText cannot see
+  it when somebody else types the password of an admin, because it then looks in that account's folder. }
+function SaysTextIsKept: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/TEXTISKEPT') = 0 then
+      Result := True;
+end;
+
 { Whether the open NotepadP2 surely keeps its text when it closes: it uses one of the folders "session",
   "session-2" and so on, and all of them can be written. If it uses none, it could not start one, or it
-  runs for another user than setup, whose notes setup cannot check. }
+  runs for another user than setup, whose notes setup cannot check. Then only NotepadP2 itself knows. }
 function CanKeepText: Boolean;
 var
   Data: String;
@@ -183,6 +197,10 @@ var
 begin
   InUse := False;
   Data := ExpandConstant('{userappdata}\NotepadP2\');
+  if not DirExists(Data) then begin
+    Result := SaysTextIsKept;
+    Exit;
+  end;
   Result := CanWrite(Data);
   if FindFirst(Data + 'session*', Found) then
     try
@@ -195,19 +213,7 @@ begin
     finally
       FindClose(Found);
     end;
-  Result := Result and InUse;
-end;
-
-{ "Update now" in NotepadP2 says so with /TEXTISKEPT (src/update). It knows better than CanKeepText, which
-  looks in the wrong folder when somebody else types the password of an admin. }
-function SaysTextIsKept: Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if CompareText(ParamStr(I), '/TEXTISKEPT') = 0 then
-      Result := True;
+  Result := Result and (InUse or SaysTextIsKept);
 end;
 
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can
@@ -220,7 +226,7 @@ begin
   Result := '';
   if CountOpen(Exe, False) = 0 then
     Exit;
-  if not SaysTextIsKept and not CanKeepText then begin
+  if not CanKeepText then begin
     Result := 'NotepadP2 may not be able to keep your latest text. Close NotepadP2 yourself. If it warns about ' +
       'your notes, save them to files first. Then try again.';
     Exit;

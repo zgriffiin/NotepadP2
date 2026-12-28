@@ -43,7 +43,7 @@ impl View {
             Some(y) => {
                 let (top, bottom) = (
                     y + caret.top() - spare,
-                    y + caret.bottom() + spare.max(foot.min(height / 2.0)),
+                    y + caret.bottom() + spare.max(foot.min((height - 2.0 * caret.height()).max(0.0))),
                 );
                 if top < 0.0 {
                     self.anchor.below += top;
@@ -87,15 +87,16 @@ impl View {
     pub(super) fn settle(&mut self, cx: Cx<'_>, foot: f32) {
         self.settle_top(cx);
         let height = cx.area.height();
-        // Text can scroll up until its end is in the middle of the view.
+        // Text can scroll up until its end is in the middle of the view, or above what covers the foot.
+        let end = (height / 2.0).min((height - foot).max(40.0));
         let mut left = -self.anchor.below;
         let mut next = Some(self.index.at_char(self.anchor.start));
-        while let Some(at) = next.filter(|_| left < height / 2.0) {
+        while let Some(at) = next.filter(|_| left < end) {
             left += self.laid(cx, at).height;
             next = self.index.next_shown(at);
         }
-        if left < height / 2.0 {
-            self.anchor.below -= height / 2.0 - left;
+        if left < end {
+            self.anchor.below -= end - left;
             self.settle_top(cx);
         }
         // Text that fits does not scroll at all.

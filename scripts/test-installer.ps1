@@ -228,14 +228,18 @@ $denied = @{ 'new files' = $data, '(WD,AD)'; 'new notes' = "$data\session", '(WD
 foreach ($what in $denied.Keys) {
     $folder, $rights = $denied[$what]
     $null = icacls $folder /deny "$(whoami):$rights"
-    $run = Start-Program "user-4-denied-$what" $Setup '/SILENT /SUPPRESSMSGBOXES'
-    Wait-For "setup gives up when Windows denies $what" { $run.HasExited } 60
-    Test-Refused $run
-    Check 'NotepadP2 was not closed' (-not $app.HasExited)
+    # "Update now" also says that the text is kept. Setup believes that only about notes it cannot see.
+    $says = if ($what -eq 'all access to notes') { @('') } else { '', ' /TEXTISKEPT' }
+    foreach ($keeps in $says) {
+        $run = Start-Program "user-4-denied-$what$($keeps -replace ' /', '-')" $Setup "/SILENT /SUPPRESSMSGBOXES$keeps"
+        Wait-For "setup$keeps gives up when Windows denies $what" { $run.HasExited } 60
+        Test-Refused $run
+        Check 'NotepadP2 was not closed' (-not $app.HasExited)
+    }
     $null = icacls $folder /remove:d "$(whoami)"
     # Only where deleting is denied, setup cannot take its own test file, is-*.tmp, away.
     $left = @(Get-ChildItem $data -Recurse -Filter is-*.tmp)
-    Check "setup left $($left.Count) files" ($left.Count -eq [int]($what -eq 'deleting notes'))
+    Check "setup left $($left.Count) files" ($left.Count -eq $(if ($what -eq 'deleting notes') { $says.Count } else { 0 }))
     $left | Remove-Item
 }
 

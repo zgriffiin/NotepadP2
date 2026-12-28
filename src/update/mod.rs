@@ -153,7 +153,7 @@ impl Outside {
         let deadline = Instant::now() + DOWNLOAD_TIME;
         // Windows' own reasons are only codes here.
         let get = |url: &str, limit| {
-            let failed = "The connection to GitHub failed. Check your internet connection, and then try again.";
+            let failed = "The download from GitHub didn't finish. Check your internet connection, and then try again.";
             (self.get)(url, limit, deadline).map_err(|_| failed.to_owned())
         };
         let sums = get(&setup.sums_url, MAX_SUMS)?;
