@@ -54,7 +54,35 @@ fn a_number_sign_stays_in_its_heading() {
         ("## \\#a \\#‸", &[BACK], "## \\#a ‸", "\\#a "),
         ("# C:\\a\\#1 \\#‸", &[BACK], "# C:\\a\\#1 ‸", "C:\\a\\#1 "),
         ("# \\\\srv\\#x a« \\#»", &[BACK], "# \\\\srv\\#x a‸", "\\\\srv\\#x a"),
+        ("## «C:\\#x y \\#»", &[BOLD, BOLD], "## «C:\\#x y \\#»", "C:\\#x y #"),
+        ("## «C:\\#x \\#»", &[BOLD], "## **«C:\\#x #»**", "C:\\#x #"),
+        (
+            "«## C:\\#x \\#\n\n## b \\#»",
+            &[BOLD, BOLD],
+            "## «C:\\#x \\#\n\n## b \\#»",
+            "C:\\#x #\n\nb #",
+        ),
+        ("## «Lot \\#»", &[Paste("D:\\#q")], "## D:\\#q‸", "D:\\#q"),
+        (
+            "«## Lot \\#\n\nb»",
+            &[Paste("x\n\n## D:\\#q")],
+            "x\n\n## D:\\#q‸",
+            "x\n\nD:\\#q",
+        ),
         ("‸", &[Paste("# One #")], "# One #‸", "One"),
+        // A list moves the lines in its item, and their headings stay as they are.
+        (
+            "- a‸\n\n  # One #\n\n  b\n- c",
+            &[Run("Normal text")],
+            "a‸\n\n# One #\n\nb\n- c",
+            "a\n\nOne\n\nb\n• c",
+        ),
+        (
+            "- a‸\n\n  # One #\n\n  b\n- c",
+            &[Run("Numbered list")],
+            "1. a‸\n\n   # One #\n\n   b\n- c",
+            "1. a\n\nOne\n\nb\n• c",
+        ),
         ("# One‸ #", &[BACK], "# On‸ #", "On"),
         (
             "a «b\n\n# One #\n\n»c",

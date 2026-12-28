@@ -41,11 +41,13 @@ impl Markdown {
         let headings = (first.line..=last.line).rev().filter(is_heading);
         let mut headings = headings.take(if text.is_some() { 1 } else { usize::MAX });
         let is_closed = closing(&first).is_some() || headings.any(|line| closing(&self.here(doc, line)).is_some());
+        let escaped = self.escaped_end(doc, &last).or_else(|| self.escaped_end(doc, &first));
         Some(Ends {
             version: doc.version(),
             is_open: is_text && !is_closed && !text.is_some_and(|text| text.contains('\n')),
             is_look: text.is_none(),
-            escaped: self.escaped_end(doc, &last).or_else(|| self.escaped_end(doc, &first)),
+            // It goes with the text that is replaced.
+            escaped: escaped.filter(|at| text.is_none() || !range.contains(at)),
         })
     }
 
@@ -84,7 +86,9 @@ impl Markdown {
         let line = |at| doc.text().char_to_line(at);
         let mut lines = vec![line(change.start), line(caret)];
         if ends.is_look {
-            lines = (lines[0]..=line(change.start + change.inserted)).collect();
+            // The change can hold more lines, and those were not looked at before it.
+            let range = doc.selection().range();
+            lines = (line(range.start)..=line(range.end)).collect();
         }
         lines.dedup();
         for line in lines.into_iter().filter(|_| ends.is_open) {
@@ -118,17 +122,22 @@ impl Markdown {
         }
     }
 
-    /// Where the backslash of a `#` is after a change: the last one in the new text when the change
-    /// wrote it again.
+    /// Where the backslash of a `#` is after a change: the last one at the end of a line in the new
+    /// text when the change wrote it again. Any other one belongs to the text, such as a path.
     fn moved_sign(doc: &Document, change: &Change, at: usize) -> Option<usize> {
         let text = doc.text();
         let is_sign = |at: usize| text.get_char(at) == Some('\\') && text.get_char(at + 1) == Some('#');
         if !(change.start..change.start + change.removed).contains(&at) {
             return Some(change.moved(at)).filter(|at| is_sign(*at));
         }
+        let is_end = |at: usize| {
+            let mut rest = text.chars_at(at + 1).take_while(|c| *c != '\n');
+            let is_after_space = at == 0 || text.get_char(at - 1).is_some_and(char::is_whitespace);
+            is_after_space && rest.all(|c| c.is_whitespace() || "#*_~`".contains(c))
+        };
         (change.start..change.start + change.inserted)
             .rev()
-            .find(|at| is_sign(*at))
+            .find(|at| is_sign(*at) && is_end(*at))
     }
 
     /// The space after a backslash that would take the `|` after it into the cell.
