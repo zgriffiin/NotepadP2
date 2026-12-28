@@ -4,7 +4,7 @@ mod common;
 
 use common::printer::{Answer, all_rows, check, letter, print, rows, text};
 use common::{file, start_with};
-use egui::{Rect, pos2};
+use egui::{Key, Rect, pos2};
 use notepadp2::print::{Ink, Page, Paper};
 
 #[test]
@@ -65,8 +65,40 @@ fn nothing_is_lost_at_the_edges_of_the_paper() {
     }
     let name = format!("{}.txt", "long name ".repeat(18));
     let mut app = start_with(vec![file(&name, "text")]);
+    app.ctrl(Key::Comma);
+    app.click("Print footer: File name and page");
+    app.press(Key::Escape);
     let foot = all_rows(&print(&mut app, Answer::default())[0]).join(" ");
     assert!(foot.contains('…'), "{foot}");
+}
+
+/// The window shows the end of a large text before it is read as Markdown. Paper waits for that.
+#[test]
+fn all_of_a_large_text_prints_formatted() {
+    let mut app = start_with(vec![file("large.md", "Some **bold** words here.\n\n".repeat(9_000))]);
+    let printed = text(&print(&mut app, Answer::default()));
+    assert_eq!(printed.matches("bold").count(), 9_000);
+    assert!(!printed.contains("**"));
+}
+
+#[test]
+fn without_a_foot_the_text_stays_where_the_printer_can_print() {
+    let lines = "line\n".repeat(120);
+    let mut app = start_with(vec![file("lines.txt", &lines)]);
+    app.ctrl(Key::Comma);
+    app.click("Print footer: None");
+    app.press(Key::Escape);
+    let mut paper = letter();
+    paper.printable.max.y -= 100.0;
+    let answer = Answer {
+        paper,
+        ..Answer::default()
+    };
+    let pages = print(&mut app, answer);
+    assert_eq!(pages.iter().flat_map(all_rows).count(), 120);
+    let mut inks = pages.iter().flat_map(|page| &page.inks);
+    let is_in = |ink: &Ink| matches!(ink, Ink::Text(text) if text.at.y < paper.printable.bottom());
+    assert!(inks.all(is_in));
 }
 
 #[test]

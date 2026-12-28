@@ -3,7 +3,7 @@
 //! needs no button.
 
 use crate::app::{App, Front, Later};
-use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 
 pub struct Command {
     /// What it does, as the commands box shows it.
@@ -105,8 +105,8 @@ pub fn shortcuts(app: &mut App, ctx: &Context) {
     let in_field = ctx.text_edit_focused() && !app.find.undo_is_for_text;
     for (keys, command) in shortcuts {
         // `when` can take a while, so it is only asked for the keys that are pressed.
-        let is_pressed = ctx.input(|i| i.key_pressed(keys.logical_key));
-        if is_pressed
+        if let Some(held) = held_with(ctx, keys.logical_key)
+            && !(held.shift && has_own_with_shift(keys))
             && !belongs_to_field(keys, in_field)
             && (command.when)(app)
             && ctx.input_mut(|i| i.consume_shortcut(keys))
@@ -114,6 +114,27 @@ pub fn shortcuts(app: &mut App, ctx: &Context) {
             app.run_shortcut(command, ctx);
         }
     }
+}
+
+/// The modifier keys that are held while this key is pressed; `None` when it is not pressed.
+fn held_with(ctx: &Context, wanted: Key) -> Option<Modifiers> {
+    let held = |event: &Event| match event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } if *key == wanted => Some(*modifiers),
+        _ => None,
+    };
+    ctx.input(|i| i.events.iter().find_map(held))
+}
+
+/// True for a shortcut without Shift that means something else with Shift, also when that
+/// cannot be used now. For others Shift makes no difference: many keyboards need it for "+".
+fn has_own_with_shift(keys: &KeyboardShortcut) -> bool {
+    let with_shift = key(keys.modifiers.plus(Modifiers::SHIFT), keys.logical_key);
+    !keys.modifiers.shift && all().any(|command| command.keys.contains(&with_shift))
 }
 
 /// Selecting all and the clipboard belong to what has the keyboard: the text area does them

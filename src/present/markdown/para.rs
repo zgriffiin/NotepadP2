@@ -2,6 +2,7 @@
 //! take several lines; the signs of quotes and lists before each of them are left out.
 
 use super::blocks::Kind;
+use super::escape::Place;
 use super::inline::{self, Span};
 use super::lines::{Lines, is_long, text_of};
 use super::signs;
@@ -19,22 +20,24 @@ pub struct Para {
     /// The position of each character in the document, and of the end.
     pub at: Vec<usize>,
     pub spans: Vec<Span>,
+    pub place: Place,
 }
 
 impl Para {
     /// The text `range` of a line that starts at `start`.
-    pub fn new(lines: &Lines, line: &[char], range: Range<usize>, start: usize) -> Self {
+    pub fn new(lines: &Lines, line: &[char], range: Range<usize>, start: usize, place: Place) -> Self {
         let mut para = Self {
             text: line[range.clone()].to_vec(),
             at: (start + range.start..=start + range.end).collect(),
             spans: Vec::new(),
+            place,
         };
         para.find_spans(lines);
         para
     }
 
     fn find_spans(&mut self, lines: &Lines) {
-        self.spans = inline::spans(&self.text, lines.addresses());
+        self.spans = inline::spans(&self.text, lines.addresses(), self.place);
     }
 
     /// The whole paragraph that `line` is part of.
@@ -70,18 +73,19 @@ impl Para {
         let text = doc.text();
         let line = text.char_to_line(pos);
         let start = text.line_to_char(line);
+        let caret = pos - start;
         match lines.kind(line) {
             _ if is_long(text, line) => None,
             Kind::Paragraph => Some(Self::of_paragraph(lines, doc, line)),
             Kind::Heading(_) => {
                 let chars = text_of(text, line);
-                Some(Self::new(lines, &chars, lines.line(text, line).text, start))
+                let range = signs::reach(&chars, lines.line(text, line).text, caret);
+                Some(Self::new(lines, &chars, range, start, Place::Heading))
             }
             Kind::TableHead | Kind::TableRow => {
                 let chars = text_of(text, line);
-                let cells = signs::cells(&chars, lines.line(text, line).text);
-                let cell = cells.iter().find(|c| start + c.end >= pos).or(cells.last())?;
-                Some(Self::new(lines, &chars, cell.clone(), start))
+                let (_, cell) = signs::cell_at(&chars, lines.line(text, line).text, caret)?;
+                Some(Self::new(lines, &chars, cell, start, Place::Cell))
             }
             _ => None,
         }

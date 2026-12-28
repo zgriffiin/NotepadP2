@@ -133,6 +133,22 @@ fn what_matches() {
     }
 }
 
+/// A cell of Excel or a whole line comes with a line end, which cannot be seen in the field.
+#[test]
+fn a_line_end_at_the_end_of_a_paste_does_not_count() {
+    for end in ["\n", "\r\n", "\r\n\r\n"] {
+        let mut app = note("a permit, b");
+        app.ctrl(Key::H);
+        app.paste(&format!("permit{end}"));
+        says(&mut app, "1 of 1");
+        app.press(Key::Tab);
+        app.paste(&format!("licence{end}"));
+        app.click("Replace all");
+        says(&mut app, "Replaced 1 match");
+        assert_eq!(app.text(), "a licence, b", "{end:?}");
+    }
+}
+
 /// A line end of two characters counts as one: no half of it is replaced or left behind.
 #[test]
 fn a_file_with_both_kinds_of_line_ends_keeps_them() {

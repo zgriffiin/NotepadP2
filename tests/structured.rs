@@ -212,10 +212,17 @@ fn a_file_with_long_lines_offers_format_and_is_not_changed_without_it() {
     app.ctrl(Key::Z);
     assert!(app.text() == before, "undo brings the one line back");
 
-    // The text changes while a thread formats it.
-    app.harness
-        .key_press_modifiers(Modifiers::ALT | Modifiers::SHIFT, Key::F);
-    app.harness.event(egui::Event::Text(" ".into()));
+    // The text changes while a thread formats it: both keys come in one frame, and the formatted
+    // text is taken in at the start of a later one.
+    let format = egui::Event::Key {
+        key: Key::F,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::ALT | Modifiers::SHIFT,
+    };
+    let typed = egui::Event::Text(" ".into());
+    app.harness.input_mut().events.extend([format, typed]);
     app.harness.step();
     let says = "The text changed in the meantime, so it was not formatted. Try again.";
     app.wait("the message", |app| app.sees(says));
@@ -245,15 +252,19 @@ fn color(app: &TestApp, word: &str) -> Color32 {
             _ => None,
         }
     }
-    let shapes = &app.harness.output().shapes;
-    let found = shapes.iter().find_map(|s| find(&s.shape, word));
+    // The tab bar can show the same word.
+    let text = app.rect("Text");
+    let mut shapes = app.harness.output().shapes.iter();
+    let found = shapes.find_map(|s| find(&s.shape, word).filter(|_| s.shape.visual_bounding_rect().intersects(text)));
     found.unwrap_or_else(|| panic!("{word} is not on screen: {}", app.shown()))
 }
 
 #[test]
 fn each_kind_of_text_has_its_colors() {
     // Words with the same color, for each color.
-    let cases: [(&str, &str, &[&[&str]]); 8] = [
+    let cases: [(&str, &str, &[&[&str]]); 9] = [
+        // Its name has no extension.
+        (".env", "# top\nname=yes", &[&["top"], &["name"], &["yes"]]),
         (
             "a.xml",
             "<!-- note --><Row id=\"seven\" by='x < 1'>words</Row><!-- last -->",

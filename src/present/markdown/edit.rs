@@ -3,7 +3,8 @@
 
 use super::Markdown;
 use super::blocks::{Container, Kind, Line};
-use super::compose::{Change, after_spaces, window};
+use super::compose::{Change, after_spaces, before_spaces, window};
+use super::escape::Place;
 use super::inline::Span;
 use super::lines::{LONGEST, is_long, whole_text_of};
 use super::para::Para;
@@ -11,6 +12,18 @@ use super::rich::{Mark, NEW_CODE};
 use super::typing::SIGNS;
 use crate::doc::{self, Document, Edit, Selection};
 use std::ops::Range;
+
+/// A row with too many cells shows as it is written, and stays one line of the table.
+fn put_in_wide_row(doc: &mut Document, here: &Here, range: Range<usize>, text: &str, kind: doc::Kind) {
+    if text.trim().is_empty() && here.is_row_start(range.start) && range.end == here.end() {
+        let caret = range.start + 2;
+        make(doc, vec![Edit::new(range, here.empty_row())], caret, kind);
+        return;
+    }
+    let text = text.trim_end_matches('\n').replace('\n', " ");
+    let text = here.kept_as_row(doc, &range, text);
+    crate::edits::replace(doc, range, &text, kind);
+}
 
 /// The looks of the text that is typed next, as long as the caret stays where it is.
 pub struct Pending {
@@ -95,6 +108,7 @@ pub fn smallest(doc: &Document, range: Range<usize>, text: &str) -> Option<Edit>
 }
 
 pub fn make(doc: &mut Document, mut edits: Vec<Edit>, caret: usize, kind: doc::Kind) {
+    edits.retain(|edit| !edit.range.is_empty() || !edit.text.is_empty());
     // Two parts of one change can both want to delete the same characters.
     let mut end = 0;
     for edit in &mut edits {
@@ -103,6 +117,14 @@ pub fn make(doc: &mut Document, mut edits: Vec<Edit>, caret: usize, kind: doc::K
         end = edit.range.end;
     }
     doc.apply(edits, Selection::caret(caret), kind);
+}
+
+/// Where a place is after edits.
+pub fn moved(edits: &[Edit], at: usize) -> usize {
+    let before = edits.iter().filter(|e| e.range.start <= at);
+    before.fold(at, |to, e| {
+        (to + e.text.chars().count()).saturating_sub(e.range.end.min(at) - e.range.start)
+    })
 }
 
 impl Markdown {
@@ -182,10 +204,14 @@ impl Markdown {
         if self.is_beside_long(doc, &range) {
             return false;
         }
+        let first = self.here_at(doc, range.start);
+        if first.read.kind == Kind::WideRow && range.end <= first.end() {
+            put_in_wide_row(doc, &first, range, text, kind);
+            return true;
+        }
         if range.is_empty() {
             return self.insert(doc, range.start, text, kind);
         }
-        let first = self.here_at(doc, range.start);
         let mut range = self.with_whole_pictures(doc, range);
         if range.end <= first.end() && range.end > first.text_start() {
             // The signs before a heading or an item are not part of its text.
@@ -195,30 +221,105 @@ impl Markdown {
         if let (Some(left), Some(right)) = (&left, &right)
             && left.start() == right.start()
         {
-            let (a, mut b) = (left.index(range.start), left.index(range.end));
-            let next = after_spaces(left, b);
-            if text.trim().is_empty() && left.text[b..next].contains(&'\t') && self.is_start(doc, &first, range.start) {
+            // Of a cell, the one of the later place can have a space more.
+            let para = right;
+            let (a, mut b) = (para.index(range.start), para.index(range.end));
+            let next = after_spaces(para, b);
+            if text.trim().is_empty() && para.text[b..next].contains(&'\t') && self.is_start(doc, &first, range.start) {
                 // At the start of a line, a tab would make code of it.
                 b = next;
             }
-            let around = window(left, a..b);
+            let around = window(para, a..b);
             if a == b {
-                return self.insert(doc, left.at[a], text, kind);
+                return self.insert(doc, para.at[a], text, kind);
+            }
+            if text.trim().is_empty() {
+                let part = self.with_last_line(doc, para, a..b);
+                if let Some(change) = self.emptied(doc, para, part.clone()) {
+                    return self.then_insert(doc, change, Vec::new(), text, kind);
+                }
+                if part != (a..b) {
+                    let change = self.compose(doc, (para, part.start), (para, part.end), "", None);
+                    return self.then_insert(doc, change, Vec::new(), "", kind);
+                }
             }
             let is_plain = around == (a..b) && !text.contains('\n');
-            if is_plain && !left.text[a..b].contains(&'\n') {
-                crate::edits::replace(doc, left.at[a]..left.at[b], &self.escaped(&first, text), kind);
+            if is_plain && !para.text[a..b].contains(&'\n') {
+                crate::edits::replace(doc, para.at[a]..para.at[b], &self.escaped(&first, text), kind);
                 return true;
             }
             if text.contains(|c| c == '\n' || SIGNS.contains(c)) {
-                let change = self.compose(doc, (left, a), (right, b), "", None);
+                let change = self.without(doc, para, a..b);
                 return self.then_insert(doc, change, Vec::new(), text, kind);
             }
-            let change = self.compose(doc, (left, a), (right, b), &self.escaped(&first, text), None);
+            let change = self.compose(doc, (para, a), (para, b), &self.escaped(&first, text), None);
             self.apply(doc, change, Vec::new(), kind);
             return true;
         }
         self.put_across(doc, range, text, kind)
+    }
+
+    /// What comes after the text of a heading and belongs to it: the closing signs of `# One #`,
+    /// or the line under it. `None` for text that is no heading.
+    pub fn heading_end(&self, doc: &Document, para: &Para) -> Option<Range<usize>> {
+        let line = doc.text().char_to_line(para.start());
+        if let Kind::Heading(_) = self.lines.kind(line) {
+            return Some(para.end()..self.here(doc, line).end());
+        }
+        let last = self.lines.block(line).end - 1;
+        let is_under = matches!(self.lines.kind(last), Kind::Underline(_));
+        // Of a very long paragraph, only one line is there.
+        let is_whole = doc.text().char_to_line(para.end()) + 1 == last;
+        (is_under && is_whole).then(|| para.end()..self.here(doc, last).end())
+    }
+
+    /// The change that deletes all of the text of a block that is something else without it: the
+    /// line under a heading would be a rule, and a row would have fewer cells.
+    fn emptied(&self, doc: &Document, para: &Para, part: Range<usize>) -> Option<Change> {
+        if before_spaces(para, part.start) > 0 || after_spaces(para, part.end) < para.text.len() {
+            return None;
+        }
+        let (start, mut end) = (para.start(), para.end());
+        let (mut row, mut caret) = ("", 0);
+        if para.place == Place::Cell {
+            (row, caret) = self.here_at(doc, start).empty_cell(start..end)?;
+        } else {
+            end = self
+                .heading_end(doc, para)
+                .filter(|end| !doc.slice(end.clone()).trim().is_empty())?
+                .end;
+        }
+        Some(Change {
+            edit: Some(Edit::new(start..end, row)),
+            caret: start + caret,
+            pending: None,
+            is_right: true,
+        })
+    }
+
+    /// The part to delete, with the line end before it when nothing would be left between that and
+    /// the line under a heading, which would then be a rule.
+    fn with_last_line(&self, doc: &Document, para: &Para, part: Range<usize>) -> Range<usize> {
+        let start = before_spaces(para, part.start);
+        let is_last = after_spaces(para, part.end) == para.text.len();
+        let is_whole = para.text[start..part.start].contains(&'\n');
+        if is_last && is_whole && self.heading_end(doc, para).is_some() {
+            return start..part.end;
+        }
+        part
+    }
+
+    /// The change that deletes a part of a paragraph.
+    pub fn without(&self, doc: &Document, para: &Para, part: Range<usize>) -> Change {
+        self.emptied(doc, para, part.clone())
+            .unwrap_or_else(|| self.compose(doc, (para, part.start), (para, part.end), "", None))
+    }
+
+    /// Puts `text` in place of `range`, as plain text where nothing stands in the way of that.
+    pub fn put_any(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: doc::Kind) {
+        if !self.put(doc, range.clone(), text, kind) {
+            crate::edits::replace(doc, range, text, kind);
+        }
     }
 
     /// A picture without a text shows the name of its file, which goes as a whole.

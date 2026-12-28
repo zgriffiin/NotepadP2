@@ -2,9 +2,21 @@
 
 mod common;
 
-use common::{file, start, start_with};
+use common::marks::{Case, Do, SHIFT_TAB, TAB, With, check};
+use common::{TestApp, file, note, says, start, start_with};
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable;
+use notepadp2::doc::Selection;
+
+fn head(app: &TestApp) -> usize {
+    app.app().tab().doc.selection().head
+}
+
+/// Presses a key as Windows reports it, without the change of modifier keys that `press` adds.
+fn press(app: &mut TestApp, key: Key) {
+    app.harness.key_press(key);
+    app.settle();
+}
 
 #[test]
 fn typed_text_shows_and_undo_takes_it_back_in_steps() {
@@ -155,8 +167,10 @@ fn a_file_with_a_mark_in_the_middle_of_a_long_line_can_be_edited_anywhere() {
     let mut app = start_with(vec![path]);
     let before = app.text();
     app.ctrl(Key::End);
-    for _ in 0..30 {
+    for row in 0..100 {
+        let from = head(&app);
         app.press(Key::ArrowUp);
+        assert!(head(&app) < from, "row {row} from the end: Up stays at {from}");
     }
     app.type_text("|");
     let at = app.text().find('|').unwrap();
@@ -164,6 +178,222 @@ fn a_file_with_a_mark_in_the_middle_of_a_long_line_can_be_edited_anywhere() {
     assert!(app.shown().contains('|'), "the view follows the caret");
     app.press(Key::Backspace);
     assert_eq!(app.text(), before);
+}
+
+/// A long line is cut into pieces. Where one ends and the next one starts, the keys and the mouse
+/// work as anywhere else.
+#[test]
+fn the_caret_goes_through_all_rows_of_a_long_line_and_back() {
+    let files = [
+        ("notes.txt", "inspection ".repeat(400)),
+        ("export.xml", "<Number>BLD-2026-0042</Number>".repeat(300)),
+        ("guide.md", "An **inspection** of the site. ".repeat(302)),
+    ];
+    for (name, content) in files {
+        let mut app = start_with(vec![file(name, content)]);
+        app.press(Key::Home);
+        for _ in 0..30 {
+            press(&mut app, Key::ArrowRight);
+        }
+        let mut rows = vec![head(&app)];
+        loop {
+            press(&mut app, Key::ArrowDown);
+            if head(&app) == *rows.last().unwrap() {
+                break;
+            }
+            rows.push(head(&app));
+        }
+        // From the last row, Down goes to the end of the text, which is in that row too.
+        rows.truncate(rows.len() - 2);
+        assert!(rows.len() > 30, "{name}: {rows:?}");
+        for row in rows.iter().rev() {
+            press(&mut app, Key::ArrowUp);
+            assert_eq!(head(&app), *row, "{name}: Up comes through the same places as Down");
+        }
+        for row in &rows {
+            app.app_mut().tab_mut().doc.select(Selection::caret(*row));
+            app.settle();
+            press(&mut app, Key::End);
+            let end = head(&app);
+            press(&mut app, Key::End);
+            assert_eq!(head(&app), end, "{name}: End stays at the end of the row");
+            press(&mut app, Key::Home);
+            assert!(head(&app) <= *row, "{name}: {end} is in the row of {row}");
+        }
+    }
+}
+
+#[test]
+fn a_click_beside_a_row_of_a_long_line_goes_to_its_end() {
+    let mut app = start_with(vec![file("notes.txt", "inspection ".repeat(400))]);
+    let text = app.rect("Text");
+    for row in 0..30 {
+        let beside = egui::pos2(text.right() - 16.0, text.top() + 16.0 + 18.0 * row as f32);
+        app.click_at(beside, Modifiers::NONE);
+        let clicked = head(&app);
+        press(&mut app, Key::End);
+        assert_eq!(head(&app), clicked, "at height {}", beside.y);
+    }
+}
+
+/// What is in view is part of the text, and no row is empty. A long line may be cut at any good
+/// place.
+fn shows_without_empty_rows(app: &TestApp) -> bool {
+    let (shown, text) = (app.shown(), app.text().replace(['\r', '\n'], ""));
+    shown.split('\n').all(|row| !row.is_empty()) && text.contains(&shown.replace('\n', ""))
+}
+
+#[test]
+fn edits_where_a_long_line_is_cut_leave_no_empty_row() {
+    let words = |count: usize| "inspection ".repeat(count);
+    let line = |count: usize, rest: &str| words(count) + rest;
+    let (ctrl, none) = (Modifiers::COMMAND, Modifiers::NONE);
+    // The first piece ends after 182 words. What is selected, and the key.
+    let (cut, second) = (182 * 11, 2 * 182 * 11);
+    let cases = [
+        (line(183, ""), cut..cut + 11, (none, Key::Backspace)),
+        (line(183, ""), cut + 11..cut + 11, (ctrl, Key::Backspace)),
+        (line(183, "\nlast"), cut + 11..cut + 11, (ctrl, Key::Backspace)),
+        (line(183, "\r\nlast\nend"), cut + 11..cut + 11, (ctrl, Key::Backspace)),
+        (line(370, ""), cut..second, (none, Key::Backspace)),
+        (line(370, "\nlast"), 0..cut, (none, Key::Delete)),
+        (line(370, "\nlast"), 2..cut, (none, Key::Delete)),
+        (line(370, "\nlast"), 2..second - 2, (none, Key::Delete)),
+        (line(370, "\nlast"), cut..second + 66 + 1, (none, Key::Delete)),
+        (line(200, "\nlast"), cut..cut, (none, Key::Enter)),
+        (line(200, "\nlast"), cut..cut, (none, Key::Delete)),
+        (line(200, "\nlast"), cut..cut, (none, Key::Backspace)),
+    ];
+    for (content, range, (modifiers, key)) in cases {
+        let what = format!("{key:?} at {range:?} of {}", content.len());
+        let mut app = start_with(vec![file("notes.txt", &content)]);
+        app.app_mut()
+            .tab_mut()
+            .doc
+            .select(Selection::new(range.start, range.end));
+        app.press_with(modifiers, key);
+        let left = app.text();
+        assert_ne!(left, content, "{what}");
+        assert!(shows_without_empty_rows(&app), "{what}: {:?}", app.shown());
+        let before = left.chars().count();
+        app.app_mut().tab_mut().doc.select(Selection::caret(before.min(cut)));
+        press(&mut app, Key::Backspace);
+        assert_eq!(app.text().chars().count(), before - 1, "Backspace after {what}");
+        for _ in 0..2 {
+            app.ctrl(Key::Z);
+        }
+        assert_eq!(app.text(), content, "undo after {what}");
+        assert!(shows_without_empty_rows(&app), "undo after {what}: {:?}", app.shown());
+    }
+}
+
+#[test]
+fn a_long_line_is_not_cut_in_front_of_its_line_end() {
+    for end in ["\r\n", "\n"] {
+        // The other line ends make it a file with both kinds.
+        let content = format!("a\n{},{end}last\r\n", "x".repeat(2000));
+        let app = start_with(vec![file("mixed.txt", content)]);
+        assert_eq!(app.shown(), format!("a\n{},\nlast\n", "x".repeat(2000)), "{end:?}");
+    }
+}
+
+/// Up and Down go back to the column they started from, until something else moves the caret.
+#[test]
+fn up_and_down_keep_their_column() {
+    let text = "a long first line here\nab x\nx zeb long line here\nmore long text here";
+    let end_then_down = |app: &mut TestApp| {
+        app.ctrl(Key::Home);
+        press(app, Key::End);
+        press(app, Key::ArrowDown);
+    };
+    let mut app = note(text);
+    end_then_down(&mut app);
+    let middle = app.rect("Text").center();
+    app.harness.hover_at(middle);
+    app.settle();
+    press(&mut app, Key::ArrowDown);
+    app.type_text("|");
+    assert_eq!(
+        app.text(),
+        text.replace("line here\nmore", "line here|\nmore"),
+        "the mouse moved"
+    );
+
+    // Text that was typed and deleted again leaves the caret at the same place.
+    let mut app = note(text);
+    end_then_down(&mut app);
+    app.type_text("y");
+    press(&mut app, Key::Backspace);
+    press(&mut app, Key::ArrowDown);
+    app.type_text("|");
+    assert_eq!(app.text(), text.replace("x zeb", "x ze|b"), "after typing");
+
+    // F3 selects "zeb", with the caret after it.
+    let mut app = note(text);
+    app.ctrl(Key::F);
+    app.type_text("zeb");
+    says(&mut app, "1 of 1");
+    app.press(Key::Escape);
+    end_then_down(&mut app);
+    press(&mut app, Key::F3);
+    app.wait("the match", |app| !app.app().tab().doc.selection().is_empty());
+    press(&mut app, Key::ArrowDown);
+    app.type_text("|");
+    assert_eq!(app.text(), text.replace("more long", "more |long"), "after a search");
+}
+
+#[test]
+fn tab_indents_a_line_that_is_selected_as_a_whole() {
+    const SHIFT: Modifiers = Modifiers::SHIFT;
+    const WHOLE: Do = With(SHIFT, Key::ArrowDown);
+    const TO_THE_END: Do = With(SHIFT, Key::End);
+    let cases: [Case; 7] = [
+        (
+            "```\n‸one\ntwo\n```",
+            &[WHOLE, TAB],
+            "```\n«\tone\n»two\n```",
+            "\n\tone\ntwo\n",
+        ),
+        (
+            "```\none\n‸two\n```",
+            &[WHOLE, TAB],
+            "```\none\n«\ttwo\n```»",
+            "\none\n\ttwo\n",
+        ),
+        (
+            "```\n‸one\ntwo\n```",
+            &[TO_THE_END, TAB],
+            "```\n«\tone»\ntwo\n```",
+            "\n\tone\ntwo\n",
+        ),
+        (
+            "```\n‸one\n```",
+            &[TO_THE_END, TAB, SHIFT_TAB],
+            "```\n«one»\n```",
+            "\none\n",
+        ),
+        // Home and End stop beside the signs of the quote or the list.
+        ("> ```\n> «one»\n> ```", &[TAB], "> ```\n> «\tone»\n> ```", "\n\tone\n"),
+        ("```\no«n»e\n```", &[TAB], "```\no\t‸e\n```", "\no\te\n"),
+        ("```\none‸\n```", &[TAB], "```\none\t‸\n```", "\none\t\n"),
+    ];
+    check(&cases);
+    // The keys, and what is left of the text.
+    let plain: [(&[(Modifiers, Key)], &str); 5] = [
+        (&[(SHIFT, Key::ArrowDown)], "\tone\ntwo"),
+        (&[(SHIFT, Key::End)], "\tone\ntwo"),
+        (&[(SHIFT, Key::ArrowRight)], "\tne\ntwo"),
+        (&[], "\tone\ntwo"),
+        (&[(Modifiers::NONE, Key::ArrowRight), (SHIFT, Key::End)], "o\t\ntwo"),
+    ];
+    for (keys, expected) in plain {
+        let mut app = note("one\ntwo");
+        for &(modifiers, key) in keys {
+            app.press_with(modifiers, key);
+        }
+        app.press(Key::Tab);
+        assert_eq!(app.text(), expected, "{keys:?}");
+    }
 }
 
 /// Hundreds of random edits, with the text on screen compared to the document after each one.

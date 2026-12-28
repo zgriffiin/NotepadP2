@@ -44,98 +44,6 @@ fn edits_beside_unfinished_blocks_leave_the_rest_as_it_is() {
     ]);
 }
 
-#[test]
-fn a_very_long_line_keeps_all_of_its_text() {
-    let long = "long ".repeat(5_000) + "TAIL";
-    let cases: [(&str, &[Do], &str); 6] = [
-        (
-            "«one\n\nLONG\n\nthree»",
-            &[Run("Bulleted list")],
-            "- one\n- LONG\n- three",
-        ),
-        ("first\n\n‸one\nLONG\nlast", &[BACK], "firstone\nLONG\nlast"),
-        ("first\n«\none»\nLONG\nlast", &[Type("x")], "first\n\nx\n\nLONG\nlast"),
-        ("# LONG‸ more", &[Type("XYZ")], "# LONGXYZ more"),
-        ("# LONG‸ more", &[BACK], "# SHORT more"),
-        (
-            "| a | b |\n|--|--|\n| LONG‸ | c |",
-            &[Type("x")],
-            "| a | b |\n|--|--|\n| LONGx | c |",
-        ),
-    ];
-    for (before, steps, after) in cases {
-        let fill = |text: &str| text.replace("LONG", &long).replace("SHORT", &long[..long.len() - 1]);
-        let mut app = open(&fill(before));
-        for step in steps {
-            act(&mut app, *step);
-        }
-        assert!(
-            app.text() == fill(after),
-            "{before:?} {:?}",
-            app.text().replace(&long, "LONG")
-        );
-    }
-}
-
-/// Work on a long block or a long selection takes a time that grows no faster than the text.
-#[test]
-fn long_blocks_and_selections_are_quick() {
-    let code = "```sql\n".to_owned() + &"select 1\n".repeat(60_000) + "```\n";
-    let list = "- item\n".repeat(30_000);
-    let paragraph = "Some words.\n".repeat(30_000);
-    let paragraphs = ("Some words in **bold** text here.\n".repeat(250) + "\n").repeat(40);
-    let up = &[Press(Key::PageUp); 8];
-    let all = With(Modifiers::COMMAND, Key::A);
-    let cases: [(&str, String, &[Do], &str); 6] = [
-        ("up in code", code, up, "select 1\n```\n"),
-        ("numbers", list, &[all, Run("Numbered list")], "\n30000. item\n"),
-        (
-            "bullets of paragraphs",
-            paragraphs,
-            &[all, Run("Bulleted list")],
-            "\n- Some words in **bold** text here.\n\n",
-        ),
-        ("bold", paragraph.clone(), &[all, BOLD], "**Some words.**\n"),
-        (
-            "bold over links",
-            ("Some words [here](a.md) and there.\n".repeat(280) + "\n").repeat(20),
-            &[all, BOLD],
-            " [here](a.md) and there.**\n\n",
-        ),
-        (
-            "check",
-            paragraph,
-            &[all, Run("Check or uncheck item")],
-            "Some words.\n",
-        ),
-    ];
-    for (name, text, steps, end) in cases {
-        let mut app = open(&text);
-        app.ctrl(Key::End);
-        app.wait("all of the text", |app| !app.shown().contains("```"));
-        let start = std::time::Instant::now();
-        for step in steps {
-            act(&mut app, *step);
-        }
-        let time = start.elapsed();
-        println!("{name}: {time:?}");
-        assert!(app.text().ends_with(end), "{name}");
-        assert!(time.as_secs() < 20, "{name}: {time:?}");
-    }
-}
-
-#[test]
-fn a_selection_that_is_too_long_to_format_says_so() {
-    let text = "Some words.\n".repeat(50_000);
-    let mut app = open(&text);
-    app.ctrl(Key::A);
-    app.ctrl(Key::B);
-    assert!(app.sees("Couldn't format that much text at once. Select up to 500,000 characters."));
-    app.ctrl(Key::K);
-    assert!(app.sees("Couldn't make a link of that much text. Select up to 5,000 characters."));
-    assert_eq!(app.text(), text);
-}
-
 /// Ctrl+Enter checks a box, from any line of its item. Elsewhere it does nothing, as Alt+Enter
 /// does without a link.
 #[test]
@@ -237,4 +145,275 @@ fn enter_tab_and_code_in_one_step() {
         app.ctrl(Key::Z);
         assert_eq!(app.text(), before.replace(['«', '»', '‸'], ""), "one undo");
     }
+}
+
+/// A space at the end of a cell or of a heading with signs after it is a part of its text, so what
+/// is typed next goes there too.
+#[test]
+fn a_second_word_goes_where_the_first_one_is() {
+    check(&[
+        (
+            "| a‸ | b |\n|---|---|",
+            &[Type(" b")],
+            "| a b‸ | b |\n|---|---|",
+            "a b\tb\n",
+        ),
+        (
+            "| a | ‸ |\n|---|---|",
+            &[Type("c d e")],
+            "| a | c d e‸ |\n|---|---|",
+            "a\tc d e\n",
+        ),
+        ("# One‸ #", &[Type(" x")], "# One x‸ #", "One x"),
+        // The sign at the end of a cell stays one.
+        (
+            "|a|b|\n|-|-|\n|c‸|d|",
+            &[Type(":\\temp x")],
+            "|a|b|\n|-|-|\n|c:\\temp x‸ |d|",
+            "a\tb\n\nc:\\temp x\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|c\\e‸|d|",
+            &[BACK],
+            "|a|b|\n|-|-|\n|c\\‸ |d|",
+            "a\tb\n\nc\\\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|‸|d|",
+            &[Type("\\temp x")],
+            "|a|b|\n|-|-|\n|\\temp x‸ |d|",
+            "a\tb\n\n\\temp x\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|c\\«e|d»|",
+            &[BACK],
+            "|a|b|\n|-|-|\n|c\\‸ ||",
+            "a\tb\n\nc\\\t",
+        ),
+        // Only one letter goes, also where the line goes on below.
+        ("one‸\ntwo", &[Type(" "), BACK], "one‸\ntwo", "one\ntwo"),
+        ("one‸\ntwo", &[Type("  "), BACK, BACK], "one‸\ntwo", "one\ntwo"),
+        ("a | b\n--|--\nc‸ | d", &[BACK], "a | b\n--|--\n| ‸ | d", "a\tb\n\n\td"),
+        (
+            "| **a**‸ | **`f` g** |\n|---|---|",
+            &[DELETE],
+            "| **a**‸ | **`f` g** |\n|---|---|",
+            "a\tf g\n",
+        ),
+        ("a | b\n--|--\nc | d‸", &[BACK], "a | b\n--|--\nc | ‸ |", "a\tb\n\nc\t"),
+        // What is typed over a selection goes where that starts.
+        (
+            "a | b\n--|--\nc | d«\ne» | f",
+            &[Type("x")],
+            "a | b\n--|--\nc | dx‸\n|  | f",
+            "a\tb\n\nc\tdx\n\tf",
+        ),
+        // Home stays in an empty cell.
+        (
+            "| ‸  | `f` |\n|---|---|",
+            &[Press(Key::Home), DELETE, Type("x")],
+            "| x‸  | `f` |\n|---|---|",
+            "x\tf\n",
+        ),
+    ]);
+}
+
+/// A row with more cells than its table shows as it is written, so none of its text is hidden.
+#[test]
+fn a_row_with_too_many_cells_shows_all_of_them() {
+    let table = "| a | b |\n|--|--|\n| c | d‸ | e |";
+    check(&[
+        (
+            table,
+            &[Type("x")],
+            "| a | b |\n|--|--|\n| c | dx‸ | e |",
+            "a\tb\n\n| c | dx | e |",
+        ),
+        (
+            "| a | b |\n|--|--|\n‸| c | d | e |",
+            &[Paste("- x\n- y")],
+            "| a | b |\n|--|--|\n|- x - y‸| c | d | e |",
+            "a\tb\n\n|- x - y| c | d | e |",
+        ),
+        (
+            "a | b\n--|--\n‸c | d",
+            &[Paste("- x\n- y")],
+            "a | b\n--|--\n|- x - y‸c | d",
+            "a\tb\n\n- x - yc\td",
+        ),
+        (
+            "| a | b |\n|--|--|\n«| c | d | e |»",
+            &[BACK, Type("x")],
+            "| a | b |\n|--|--|\n| x‸ |  |",
+            "a\tb\n\nx\t",
+        ),
+        (
+            "| a | b |\n|--|--|\n  «c | d | e»",
+            &[BACK, Type("x")],
+            "| a | b |\n|--|--|\n  | x‸ |  |",
+            "a\tb\n\nx\t",
+        ),
+    ]);
+}
+
+#[test]
+fn enter_at_the_end_of_a_line_starts_a_paragraph_there() {
+    const SHIFT_ENTER: Do = With(Modifiers::SHIFT, Key::Enter);
+    check(&[
+        ("one‸\ntwo", &[ENTER, Type("x")], "one\n\nx‸\n\ntwo", "one\n\nx\n\ntwo"),
+        ("one‸\ntwo", &[SHIFT_ENTER, Type("x")], "one  \nx‸\ntwo", "one\nx\ntwo"),
+        (
+            "- one‸\n  two",
+            &[ENTER, Type("x")],
+            "- one\n- x‸\n\n  two",
+            "• one\n• x\n\ntwo",
+        ),
+        // A heading keeps its signs, or the line under it.
+        (
+            "Photos‸\n------",
+            &[ENTER, Type("x")],
+            "Photos\n------\n\nx‸",
+            "Photos\n\n\nx",
+        ),
+        ("One ‸two\n---", &[ENTER], "One\n---\n\n‸two", "One\n\n\ntwo"),
+        ("# One‸ #", &[ENTER, Type("x")], "# One #\n\nx‸", "One\n\nx"),
+        ("# ‸One #", &[BACK], "‸One", "One"),
+        // Without any text, that line would be a rule.
+        ("«\n\n# O»ne #", &[DELETE], "‸ne", "ne"),
+        ("«Photos»\n------\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),
+        ("one\nt‸\n---", &[BACK], "one‸\n---", "one\n"),
+        ("«\na\n\ntwo»\n---\n\nb", &[DELETE], "‸\n\nb", "\n\nb"),
+    ]);
+}
+
+#[test]
+fn delete_on_an_empty_line_keeps_the_sign_of_the_next_one() {
+    check(&[
+        ("‸\n# Title", &[DELETE], "# ‸Title", "Title"),
+        ("-   \t‸\n\n## **b**", &[DELETE], "- **‸b**", "• b"),
+        ("- ‸\n\n## **b**", &[DELETE], "- **‸b**", "• b"),
+        ("«a\n\n# »H", &[DELETE], "# ‸H", "H"),
+        ("‸\n- a\n- b", &[DELETE], "- ‸a\n- b", "• a\n• b"),
+        ("‸\n> a", &[DELETE], "> ‸a", "a"),
+    ]);
+}
+
+/// The numbers after a new item go on, and what is inside of an item stays inside when its number
+/// gets longer.
+#[test]
+fn numbers_of_a_list_go_on_after_an_edit() {
+    check(&[
+        (
+            "8. a‸\n9. b\n   - sub\n10. c",
+            &[ENTER],
+            "8. a\n9. ‸\n10. b\n    - sub\n11. c",
+            "8. a\n9. \n10. b\n• sub\n11. c",
+        ),
+        (
+            "1. a\n   1. b\n   2. c‸\n2. e",
+            &[ENTER, ENTER, Type("d")],
+            "1. a\n   1. b\n   2. c\n2. d‸\n3. e",
+            "1. a\n1. b\n2. c\n2. d\n3. e",
+        ),
+        (
+            "1. a\n   1. b\n2. c‸\n3. d",
+            &[TAB],
+            "1. a\n   1. b\n   2. c‸\n2. d",
+            "1. a\n1. b\n2. c\n2. d",
+        ),
+        (
+            "1. a\n2. b‸\n3. c",
+            &[ENTER, ENTER],
+            "1. a\n2. b\n\n‸\n3. c",
+            "1. a\n2. b\n\n\n3. c",
+        ),
+        (
+            "1. a\n2. b‸\n3. c",
+            &[ENTER, BACK, Type("x")],
+            "1. a\n2. b\n\nx‸\n\n3. c",
+            "1. a\n2. b\n\nx\n\n3. c",
+        ),
+    ]);
+}
+
+/// Code that is started above other code gets an end of its own.
+#[test]
+fn new_code_above_other_code_has_an_end() {
+    check(&[
+        (
+            "‸\n\ntext\n\n```sql\nselect 1\n```",
+            &[Type("```"), ENTER, Type("x")],
+            "```\nx‸\n```\n\ntext\n\n```sql\nselect 1\n```",
+            "\nx\n\n\ntext\n\nsql\nselect 1\n",
+        ),
+        (
+            "> ‸\n\ntext",
+            &[Type("```"), ENTER, Type("x")],
+            "> ```\n> x‸\n> ```\n\ntext",
+            "\nx\n\n\ntext",
+        ),
+    ]);
+}
+
+/// What is cut and pasted at the same place comes back.
+#[test]
+fn text_that_is_cut_and_pasted_again_is_the_same() {
+    for (before, after) in [
+        ("- a\n- «b\n- c»\n- d", "- a\n- b\n- c\n- d"),
+        ("# «Head\n\ntext»", "# Head\n\ntext"),
+        ("1. a\n2. «b\n3. c»", "1. a\n2. b\n3. c"),
+        ("- a\n  - «b\n  - c»\n- d", "- a\n  - b\n  - c\n- d"),
+    ] {
+        let mut app = open(before);
+        let copied = app.copy().unwrap();
+        app.press(Key::Delete);
+        app.paste(&copied);
+        assert_eq!(app.text(), after, "copied {copied:?}");
+    }
+}
+
+/// Only the sign of an item without a text goes where a list is pasted.
+#[test]
+fn a_pasted_list_keeps_the_text_before_it() {
+    for before in [
+        "# 1. Overview ",
+        "# 1. ",
+        "para\n2) call Ann about it ",
+        "para\n2. foo ",
+        "para\n    - foo ",
+        "> para\n> 2. foo ",
+        "para\n1.",
+    ] {
+        let mut app = open(&format!("{before}‸"));
+        app.paste("- one\n- two");
+        let text = app.text();
+        assert!(text.starts_with(before.trim_end()), "{before:?} became {text:?}");
+    }
+}
+
+/// Letters that are typed in two places are two steps.
+#[test]
+fn undo_takes_back_one_place_at_a_time() {
+    let mut app = open("one\n\ntwo‸");
+    app.type_text("a");
+    app.press(Key::Home);
+    app.type_text("b");
+    assert_eq!(app.text(), "one\n\nbtwoa");
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "one\n\ntwoa");
+}
+
+/// Long numbers of a list go into the space beside the text, and are not cut off there.
+#[test]
+fn a_long_list_number_shows_as_a_whole() {
+    let app = open("123456. one‸\n123457. two");
+    let shapes = &app.harness.output().shapes;
+    let number = shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == "123456." => {
+            Some((text.visual_bounding_rect(), shape.clip_rect))
+        }
+        _ => None,
+    });
+    let (number, room) = number.expect("the number is on screen");
+    assert!(room.contains_rect(number), "{number} in {room}");
 }

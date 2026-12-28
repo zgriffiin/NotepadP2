@@ -2,9 +2,9 @@
 
 use super::Markdown;
 use super::blocks::{self, Kind};
-use super::compose::is_link;
-use super::edit::{Here, make, prefix_of};
-use super::inline::Span;
+use super::compose::{Change, after_spaces, before_spaces, is_link};
+use super::edit::{Here, Pending, make, prefix_of};
+use super::inline::{self, Span};
 use super::lines::text_of;
 use super::para::Para;
 use super::rich::Rich;
@@ -32,9 +32,17 @@ impl Markdown {
             Kind::Blank => self.insert_on_blank(doc, &here, at, text, kind),
             Kind::Paragraph | Kind::Heading(_) if text.contains('\n') => self.paste_lines(doc, &here, at, text),
             Kind::Paragraph | Kind::Heading(_) | Kind::TableHead | Kind::TableRow => {
-                let text = self.escaped(&here, text);
-                self.insert_in_text(doc, at, &text, kind)
+                let mut text = self.escaped(&here, text);
+                if matches!(here.read.kind, Kind::TableHead | Kind::TableRow) {
+                    text = here.kept_as_row(doc, &(at..at), text);
+                }
+                if !self.insert_in_text(doc, at, &text, kind) {
+                    // A row can have no cells, or have the caret before the first one.
+                    crate::edits::replace(doc, at..at, &text, kind);
+                }
+                true
             }
+            Kind::WideRow => self.put(doc, at..at, text, kind),
             Kind::Rule if at == here.end() && text.chars().all(|c| "-*_ ".contains(c)) => false,
             Kind::Rule if at == here.end() && !text.contains(' ') && here.chars.last() == Some(&'*') => false,
             Kind::Rule | Kind::FenceClose | Kind::Underline(_) | Kind::TableRule => {
@@ -50,14 +58,16 @@ impl Markdown {
         }
     }
 
-    /// True when these spaces at the start of a paragraph would make code of it.
+    /// True when these spaces at the start of a paragraph would make code of it. In an item, they
+    /// would move its text away from the lines below that are inside of it.
     pub fn makes_code(&self, doc: &Document, here: &Here, at: usize, spaces: &str) -> bool {
         let is_text = matches!(here.read.kind, Kind::Paragraph | Kind::Heading(_));
         let before = here.chars[..here.read.text.start]
             .iter()
             .rev()
             .take_while(|c| c.is_whitespace());
-        is_text && !here.is_empty() && self.is_start(doc, here, at) && before.count() + spaces.len() > 3
+        let is_wide = here.read.item.is_some() || before.count() + spaces.len() > 3;
+        is_text && is_wide && !here.is_empty() && self.is_start(doc, here, at)
     }
 
     /// The first text of an empty item would take the line after it into its paragraph.
@@ -105,13 +115,16 @@ impl Markdown {
         let line = here.line;
         let (text, inside) = self.with_pending(doc, at, text);
         let text = &text;
+        let above = line > 0 && !self.is_blank(line - 1);
         // After a line that ends with a break, the paragraph goes on.
-        let breaks = |line: usize| {
-            let chars = text_of(doc.text(), line);
-            chars.ends_with(&[' ', ' ']) || chars.ends_with(&['\\'])
+        let is_text = above && self.lines.kind(line - 1) == Kind::Paragraph;
+        let goes_on = is_text && text_of(doc.text(), line - 1).ends_with(&[' ', ' ']);
+        let above = above && !goes_on;
+        let next = (line + 1 < self.lines.len()).then(|| self.here(doc, line + 1));
+        let is_rest = |next: &Here| {
+            next.read.kind == Kind::Paragraph && next.read.item.is_none() && next.containers() == here.containers()
         };
-        let above = line > 0 && !self.is_blank(line - 1) && !breaks(line - 1);
-        let below = line + 1 < self.lines.len() && !self.is_blank(line + 1);
+        let below = next.is_some_and(|next| next.read.kind != Kind::Blank && !(goes_on && is_rest(&next)));
         let prefix = self.prefix_on_blank(doc, here);
         let is_kept = here.chars.iter().copied().eq(prefix.chars());
         let range = if is_kept { at..at } else { here.start..here.end() };
@@ -182,30 +195,67 @@ impl Markdown {
             return false;
         };
         let mut index = outside_signs(&para, para.index(at));
-        let is_plain = pending.is_none() && !is_beside_sign(&para, index);
-        if is_plain || text.contains(|c| SIGNS.contains(c)) || text.contains('\n') {
-            // Text after a link is not part of it.
-            while let Some(link) = para.around(index).find(|s| is_link(s) && s.close.start == index) {
-                index = link.close.end;
-            }
-            crate::edits::replace(doc, para.at[index]..para.at[index], text, kind);
+        let has_signs = text.contains(|c| SIGNS.contains(c));
+        if pending.is_none()
+            && is_inside_same(&para, index, text)
+            && let Some(change) = self.sign_at_edge(doc, &para, index, text)
+        {
+            self.apply(doc, change, Vec::new(), kind);
             return true;
         }
-        let change = self.compose(doc, (&para, index), (&para, index), text, pending);
-        self.apply(doc, change, Vec::new(), kind);
+        let is_plain = pending.is_none() && (has_signs || !is_beside_sign(&para, index));
+        if !is_plain {
+            let change = self.compose(doc, (&para, index), (&para, index), text, pending.clone());
+            // Without looks, signs that are still being typed would be gone.
+            let is_kept = change.is_right || pending.is_some();
+            if is_kept && (!has_signs || change.pending.is_none()) {
+                self.apply(doc, change, Vec::new(), kind);
+                return true;
+            }
+        }
+        // Text after a link is not part of it.
+        while let Some(link) = para.around(index).find(|s| is_link(s) && s.close.start == index) {
+            index = link.close.end;
+        }
+        crate::edits::replace(doc, para.at[index]..para.at[index], text, kind);
+        // The chosen looks go on waiting when they do not work with the sign that was typed.
+        self.pending = pending.map(|marks| Pending {
+            at: doc.selection().head,
+            version: doc.version(),
+            marks,
+        });
         true
+    }
+
+    /// Puts a sign at the start or the end of bold text, for example: as it is, with a backslash, or
+    /// outside of the bold text, whichever leaves the rest as it is.
+    fn sign_at_edge(&self, doc: &Document, para: &Para, index: usize, sign: &str) -> Option<Change> {
+        let place = (para, index);
+        let escaped = format!("\\{sign}");
+        let in_bold = [sign, &escaped].into_iter().filter(|text| *text != "\\\\");
+        let mut in_bold = in_bold.map(|text| self.compose(doc, place, place, text, None));
+        // A backslash becomes a part of the bold text with the next letter.
+        let is_kept = |change: &Change| change.is_right && (change.pending.is_none() || sign == "\\");
+        if let Some(change) = in_bold.find(is_kept) {
+            return Some(change);
+        }
+        // Right before bold text, a backslash becomes a part of it.
+        let open = |at: &usize| {
+            para.spans
+                .iter()
+                .find(|s| s.open.start == *at && !s.open.is_empty())
+                .map(|s| s.open.end)
+        };
+        let next = std::iter::successors(open(&index), open).last();
+        let next = next.map(|at| self.compose(doc, (para, at), (para, at), sign, None));
+        let outside = || self.compose(doc, place, place, sign, Some(Vec::new()));
+        next.filter(is_kept).or_else(|| Some(outside()).filter(is_kept))
     }
 
     /// Pastes text of several lines, which can hold blocks of their own.
     pub fn paste_lines(&mut self, doc: &mut Document, here: &Here, at: usize, text: &str) -> bool {
-        let is_block = |line: &str| {
-            let line: Vec<char> = line.trim_start().chars().collect();
-            let read = blocks::read(&blocks::State::default(), &line, &Closed);
-            read.kind != Kind::Paragraph
-                || read.item.is_some()
-                || !read.after.containers().is_empty()
-                || line.first() == Some(&'|')
-        };
+        let is_item = |line: &str| read_alone(line).item.is_some();
+        let is_block = |line: &str| is_block(line) || line.trim_start().starts_with('|');
         let at = at.max(here.text_start());
         let (first, last) = (text.lines().next().unwrap_or(""), text.lines().last().unwrap_or(""));
         let text = text.trim_end_matches('\n');
@@ -219,6 +269,21 @@ impl Markdown {
             let outer = &here.containers()[..here.containers().len() - 1];
             prefix = prefix_of(outer);
             from = here.start + here.read.item.as_ref().map_or(0, |i| i.marker.start);
+        }
+        let marker = here.read.text.clone().skip_while(|&i| here.chars[i].is_whitespace());
+        let marker = marker.map(|i| here.chars[i]).collect::<String>();
+        let sign = marker
+            .strip_suffix(' ')
+            .filter(|sign| !sign.contains(char::is_whitespace));
+        let is_sign = here.read.kind == Kind::Paragraph && sign.is_some_and(|sign| is_item(&format!("{sign} x")));
+        if is_sign && after && is_item(first) {
+            // An item right below other text is none before it has a text.
+            from = here.end() - marker.chars().count();
+            let indent = from - here.start - here.read.text.start;
+            prefix += &" ".repeat(indent);
+        }
+        if from == at && is_item(first) && self.paste_items(doc, here, at, text) {
+            return true;
         }
         let lines = text.replace('\n', &format!("\n{prefix}"));
         let gap = format!("\n{}\n{prefix}", prefix.trim_end());
@@ -252,38 +317,72 @@ impl Markdown {
             } else {
                 (if before { "" } else { &*spaces }, "")
             };
-            let start = start.to_owned() + &lines;
-            let (edit, _) = self.cut_at(doc, &para, index, &(start.clone() + end));
-            let signs = edit.text.find(&start).map_or(0, |at| edit.text[..at].chars().count());
-            let caret = edit.range.start + signs + start.chars().count();
-            let gap = self.gap_before(doc, here.line + 1, here.containers().len());
-            let gap = gap.filter(|_| end.is_empty()).filter(|_| is_heading || has_blocks);
+            // The signs at the end of a heading stay with its first part.
+            let signs = self.heading_end(doc, &para).filter(|_| index > 0 || !has_blocks);
+            let next = signs.as_ref().map_or(here.line, |end| doc.text().char_to_line(end.end)) + 1;
+            let under = signs.clone().filter(|_| next > here.line + 1).map(|end| doc.slice(end));
+            let start = under.unwrap_or_default() + start + &lines;
+            let (edit, caret) = self.cut_at(doc, &para, index, &start, end);
+            let gap = self.gap_before(doc, next, here.containers().len());
+            let edits = [edit].into_iter().chain(signs.map(|end| Edit::new(end, "")));
             make(
                 doc,
-                vec![edit].into_iter().chain(gap).collect(),
+                edits.chain(gap.filter(|_| end.is_empty())).collect(),
                 caret,
                 doc::Kind::Whole,
             );
             return true;
         }
-        if from == at
-            && !lines.contains(|c| SIGNS.contains(c))
-            && let Some(para) = self.para_at(doc, at)
-        {
-            let index = outside_signs(&para, para.index(at));
-            if !is_beside_sign(&para, index) {
-                crate::edits::replace(doc, para.at[index]..para.at[index], &lines, doc::Kind::Whole);
-                return true;
-            }
-            let change = self.compose(doc, (&para, index), (&para, index), &lines, None);
-            self.apply(doc, change, Vec::new(), doc::Kind::Whole);
-            return true;
+        if from == at {
+            return self.insert_in_text(doc, at, &lines, doc::Kind::Whole);
         }
         let new = lines;
         let caret = from + new.chars().count();
         make(doc, vec![Edit::new(from..at, new)], caret, doc::Kind::Whole);
         true
     }
+}
+
+impl Markdown {
+    /// Pastes items beside an item without others inside of it, as ones of the same list. False in
+    /// the middle of its text.
+    fn paste_items(&mut self, doc: &mut Document, here: &Here, at: usize, text: &str) -> bool {
+        let block = self.lines.block(here.line);
+        let first = self.here(doc, block.start);
+        let Some((item, para)) = first.read.item.as_ref().zip(self.para_at(doc, at)) else {
+            return false;
+        };
+        let (index, depth) = (para.index(at), first.containers().len() - 1);
+        let prefix = prefix_of(&first.containers()[..depth]);
+        let lines = text.replace('\n', &format!("\n{prefix}"));
+        let (edit, caret) = if before_spaces(&para, index) == 0 {
+            let start = first.start + item.marker.start;
+            let caret = start + lines.chars().count();
+            (Edit::new(start..start, format!("{lines}\n{prefix}")), caret)
+        } else if after_spaces(&para, index) == para.text.len()
+            && self.items_end(doc, first.line, depth, first.line) == block.end
+        {
+            let lines = format!("\n{prefix}{lines}");
+            let caret = para.end() + lines.chars().count();
+            (Edit::new(para.end()..para.end(), lines), caret)
+        } else {
+            return false;
+        };
+        make(doc, vec![edit], caret, doc::Kind::Whole);
+        true
+    }
+}
+
+/// True for a line that is not only text.
+pub fn is_block(line: &str) -> bool {
+    let read = read_alone(line);
+    read.kind != Kind::Paragraph || !read.after.containers().is_empty()
+}
+
+/// What a line is without any others.
+fn read_alone(line: &str) -> blocks::Line {
+    let line: Vec<char> = line.trim_start().chars().collect();
+    blocks::read(&blocks::State::default(), &line, &Closed)
 }
 
 /// What parts blocks from the text before and after them in a paragraph, which can go on in the
@@ -305,6 +404,25 @@ fn is_beside_sign(para: &Para, index: usize) -> bool {
     let touches =
         |s: &Span| !s.open.is_empty() && [s.open.start, s.open.end, s.close.start, s.close.end].contains(&index);
     para.spans.iter().any(touches)
+}
+
+/// True for one sign that is typed inside of bold text, for example, right beside a sign of the same
+/// kind. The two would become one, and the text after it would go before it.
+fn is_inside_same(para: &Para, index: usize, text: &str) -> bool {
+    let mut chars = text.chars();
+    let (Some(sign), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let is_beside = |s: &Span| {
+        let is_tight = matches!(
+            s.kind,
+            inline::Kind::Strong | inline::Kind::Emphasis | inline::Kind::Strike
+        );
+        let is_end = s.close.start == index;
+        let is_before = [s.close.start, s.open.start].contains(&index);
+        is_tight && ((is_before && sign == '\\') || (is_end || s.open.end == index) && para.text[s.open.start] == sign)
+    };
+    "*_~\\".contains(sign) && para.spans.iter().any(is_beside)
 }
 
 /// The nearest place that is not in the middle of a sign.

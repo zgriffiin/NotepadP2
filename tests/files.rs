@@ -283,38 +283,19 @@ fn a_note_is_saved_where_the_user_chooses() {
 fn a_file_opens_once_and_a_missing_file_is_reported() {
     let (a, b) = (file("a.txt", "a"), file("b.txt", "b"));
     let mut app = start_with(vec![a.clone()]);
-    app.app_mut().open(vec![b.clone(), b, a, folder().join("gone.txt")]);
+    let gone = ["gone.txt", "away.txt"].map(|name| folder().join(name));
+    app.app_mut().open([vec![b.clone(), b, a], gone.to_vec()].concat());
     app.wait("the files", |app| !app.app().is_busy());
     assert_eq!(app.tabs(), ["a.txt", "b.txt"]);
-    assert!(
-        app.labels()
-            .iter()
-            .any(|l| l.starts_with("Couldn't open") && l.contains("gone.txt"))
-    );
+    for path in &gone {
+        let start = format!("Couldn't open {}.", path.display());
+        assert_eq!(app.labels().iter().filter(|l| l.starts_with(&start)).count(), 1);
+    }
     app.click("Dismiss");
     assert!(!app.sees("Dismiss"));
     app.app_mut().open(vec![folder()]);
     app.wait("the folder", |app| !app.app().is_busy());
     assert!(app.labels().iter().any(|l| l.ends_with("It is a folder.")));
-}
-
-#[test]
-fn a_place_chosen_while_a_save_runs_gets_the_file_too() {
-    thread_local!(static CHOSEN: std::cell::RefCell<PathBuf> = std::cell::RefCell::default());
-    let (path, other) = (file("plan.txt", "one"), folder().join("copy.txt"));
-    CHOSEN.set(other.clone());
-    let mut app = start_with(vec![path.clone()]);
-    app.app_mut().set_dialogs(Dialogs {
-        open: Vec::new,
-        save: |_| Some(CHOSEN.with_borrow(PathBuf::clone)),
-    });
-    app.type_text("my ");
-    app.app_mut().save(false);
-    app.app_mut().save(true);
-    app.wait("the saves", |app| !app.app().is_busy());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "my one");
-    assert_eq!(std::fs::read_to_string(&other).unwrap(), "my one");
-    assert_eq!(app.tabs(), ["copy.txt"]);
 }
 
 #[test]
@@ -357,24 +338,6 @@ fn a_file_that_another_program_locks_stays_a_recent_file() {
     app.press(Key::Enter);
     app.wait("the file", |app| !app.app().is_busy());
     assert_eq!(app.shown(), "select 1");
-}
-
-#[test]
-fn a_save_that_still_waits_when_its_tab_is_closed_is_reported() {
-    thread_local!(static CHOSEN: std::cell::RefCell<PathBuf> = std::cell::RefCell::default());
-    let (path, other) = (file("plan.txt", "one"), folder().join("copy.txt"));
-    CHOSEN.set(other);
-    let mut app = start_with(vec![path]);
-    app.app_mut().set_dialogs(Dialogs {
-        open: Vec::new,
-        save: |_| Some(CHOSEN.with_borrow(PathBuf::clone)),
-    });
-    app.app_mut().save(false);
-    app.app_mut().save(true);
-    let id = app.app().tab().id;
-    app.app_mut().close_tab(id);
-    app.wait("the problem", |app| app.sees("Dismiss"));
-    assert!(app.labels().iter().any(|l| l.contains("copy.txt wasn't saved")));
 }
 
 #[test]

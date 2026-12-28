@@ -2,9 +2,9 @@
 //! never stops at characters a presenter leaves out.
 
 use super::index::At;
-use super::{Cx, View};
+use super::{Cx, Goal, View};
 use crate::doc::Document;
-use eframe::egui::{pos2, vec2};
+use eframe::egui::{Pos2, Rect, pos2, vec2};
 
 /// Characters that belong together when the caret moves by words.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -31,61 +31,49 @@ fn ends_line(c: char) -> bool {
 
 /// The start of the next word after `from`.
 pub fn next_word(doc: &Document, from: usize) -> usize {
-    let text = doc.text();
-    let mut chars = text.chars_at(from).peekable();
-    let Some(first) = chars.peek().copied() else {
-        return from;
-    };
-    let mut at = from;
-    if chars.next_if_eq(&'\r').is_some() {
-        return from + 1 + usize::from(chars.next() == Some('\n'));
+    let mut chars = doc.text().chars_at(from);
+    match (chars.next(), chars.next()) {
+        (Some('\r'), Some('\n')) => from + 2,
+        (Some(first), _) if ends_line(first) => from + 1,
+        _ => from + word_len(doc.text().chars_at(from).take_while(|&c| !ends_line(c))),
     }
-    while chars.next_if(|&c| class(c) == class(first) && !ends_line(c)).is_some() {
-        at += 1;
-    }
-    if at == from {
-        return from + 1;
-    }
-    while chars.next_if(|&c| class(c) == Class::Space && !ends_line(c)).is_some() {
-        at += 1;
-    }
-    at
 }
 
 /// The start of the word before `from`.
 pub fn prev_word(doc: &Document, from: usize) -> usize {
     let mut chars = doc.text().chars_at(from);
     chars.reverse();
-    let mut chars = chars.peekable();
-    let mut at = from;
-    while chars.next_if(|&c| class(c) == Class::Space && c != '\n').is_some() {
-        at -= 1;
+    match (chars.next(), chars.next()) {
+        (Some('\n'), Some('\r')) => return from - 2,
+        (Some('\n'), _) => return from - 1,
+        _ => {}
     }
-    let Some(last) = chars.peek().copied() else { return at };
-    if last == '\n' {
-        chars.next();
-        let end = 1 + usize::from(chars.next() == Some('\r'));
-        return if at == from { at - end } else { at };
-    }
-    while chars.next_if(|&c| class(c) == class(last)).is_some() {
-        at -= 1;
-    }
-    at
+    let mut chars = doc.text().chars_at(from);
+    chars.reverse();
+    from - word_len_before(chars.take_while(|&c| c != '\n'))
 }
 
-/// How far the word at the start of `text` goes, with the spaces after it.
-pub fn word_end(text: &[char]) -> usize {
-    let Some(&first) = text.first() else { return 0 };
-    let word = text.iter().take_while(|&&c| class(c) == class(first)).count();
-    word + text[word..].iter().take_while(|&&c| class(c) == Class::Space).count()
+/// How long the word that `text` starts with is, with the spaces after it.
+pub fn word_len(text: impl Iterator<Item = char>) -> usize {
+    let mut text = text.map(class).peekable();
+    let first = text.peek().copied();
+    let mut len = 0;
+    while text.next_if(|&c| Some(c) == first).is_some() {
+        len += 1;
+    }
+    len + text.take_while(|&c| c == Class::Space).count()
 }
 
-/// Where the word at the end of `text` starts, when spaces after it do not count.
-pub fn word_start(text: &[char]) -> usize {
-    let spaces = text.iter().rev().take_while(|&&c| class(c) == Class::Space).count();
-    let text = &text[..text.len() - spaces];
-    let Some(&last) = text.last() else { return 0 };
-    text.len() - text.iter().rev().take_while(|&&c| class(c) == class(last)).count()
+/// How far back the word before a place starts. `text` is what is before the place, read
+/// backwards.
+pub fn word_len_before(text: impl Iterator<Item = char>) -> usize {
+    let mut text = text.map(class).peekable();
+    let mut len = 0;
+    while text.next_if(|&c| c == Class::Space).is_some() {
+        len += 1;
+    }
+    let last = text.peek().copied();
+    len + text.take_while(|&c| Some(c) == last).count()
 }
 
 /// The word, or the run of spaces or signs, around `at`.
@@ -139,12 +127,23 @@ impl View {
         let Some(before) = self.beside(cx, at, false) else {
             return at.start + laid.start().min(from - at.start);
         };
-        let ends_line = self.index.piece(before).ends_line;
-        let laid = self.laid(cx, before);
-        let end = laid.end();
-        // A cut inside a long line is not a character to stop at.
-        let stop = if ends_line { end } else { laid.prev(end).unwrap_or(end) };
-        before.start + stop
+        let end = self.laid(cx, before).end();
+        self.stop_in(cx, before, end)
+    }
+
+    /// The position of the place `inside` of a piece. The end of a piece is no place to stop at
+    /// when its line goes on: it is the start of the next piece, where the caret would show.
+    fn stop_in(&mut self, cx: Cx<'_>, at: At, inside: usize) -> usize {
+        let piece = self.index.piece(at);
+        let is_cut = inside >= piece.chars && !piece.ends_line && self.index.next(at).is_some();
+        let before = is_cut.then(|| self.laid(cx, at).prev(inside)).flatten();
+        at.start + before.unwrap_or(inside)
+    }
+
+    /// The position in a piece nearest to `pos`, which is relative to the piece.
+    pub(super) fn hit_in(&mut self, cx: Cx<'_>, at: At, pos: Pos2) -> usize {
+        let inside = self.laid(cx, at).hit(pos);
+        self.stop_in(cx, at, inside)
     }
 
     /// The start of the next word, or of the one before.
@@ -194,18 +193,29 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let caret = laid.caret(from - at.start);
-        let x = *self.goal_x.get_or_insert(caret.left());
+        let x = self.column(cx, from, caret);
         let y = if down { caret.bottom() + 1.0 } else { caret.top() - 1.0 };
         let rows = laid.text_rows(from - at.start);
         if y > *rows.start() && y < *rows.end() {
-            return at.start + laid.hit(pos2(x, y));
+            return self.hit_in(cx, at, pos2(x, y));
         }
         let Some(beside) = self.beside(cx, at, down) else {
             return at.start + if down { laid.end() } else { laid.start() };
         };
-        let laid = self.laid(cx, beside);
-        let y = if down { 0.0 } else { laid.height };
-        beside.start + laid.hit(pos2(x, y))
+        let y = if down { 0.0 } else { self.laid(cx, beside).height };
+        self.hit_in(cx, beside, pos2(x, y))
+    }
+
+    /// The column to go to from `from`, where the caret shows as `caret`. It is the one that the
+    /// moves up and down before this one started from, when nothing else happened since.
+    fn column(&mut self, cx: Cx<'_>, from: usize, caret: Rect) -> f32 {
+        let here = (cx.doc.version(), from);
+        let x = self
+            .goal
+            .filter(|goal| goal.place == here)
+            .map_or(caret.left(), |goal| goal.x);
+        self.goal = Some(Goal { place: here, x });
+        x
     }
 
     /// The position a page up or down: the caret stays where it is on screen, and the text moves.
@@ -214,7 +224,7 @@ impl View {
         let caret = self.laid(cx, at).caret(from - at.start);
         let height = cx.area.height();
         let page = (height - caret.height()).max(caret.height()) * if down { 1.0 } else { -1.0 };
-        let x = *self.goal_x.get_or_insert(caret.left());
+        let x = self.column(cx, from, caret);
         let y = self.y_of(cx, at).unwrap_or(0.0) + caret.center().y;
         self.anchor.below += page;
         self.settle(cx, 0.0);
@@ -235,7 +245,7 @@ impl View {
         let at = self.index.at_char(from);
         let laid = self.laid(cx, at);
         let y = laid.caret(from - at.start).center().y;
-        at.start + laid.hit(pos2(laid.room(from - at.start).1, y))
+        self.hit_in(cx, at, pos2(laid.room(from - at.start).1, y))
     }
 
     /// The start of the row, or, on the first row of a line, the first character that is not a
@@ -252,6 +262,10 @@ impl View {
         }
         let spaces = cx.doc.text().chars_at(start).take_while(|c| *c == ' ' || *c == '\t');
         let text_start = start + spaces.count();
+        if laid.room(text_start - at.start).0 > left {
+            // Past the spaces of an empty cell, the caret would show in the next one.
+            return start;
+        }
         if from == text_start { start } else { text_start }
     }
 }

@@ -108,7 +108,8 @@ const MADE: &[(&str, &str, &str, &str, &str)] = &[
         "q",
         "s\\|t",
         "| a |\n|--|\n| [s\\\\\\|t](u.md) |",
-        "a\n\ns\\|t",
+        // Only a second backslash keeps the first one from hiding the sign after it.
+        "a\n\ns\\\\|t",
     ),
     ("‸", "", "t]x", "[t\\]x](u.md)", "t]x"),
     (
@@ -200,4 +201,15 @@ fn the_link_box_does_not_lose_what_is_typed() {
     assert!(app.sees("Address"));
     app.click("Insert");
     assert_eq!(app.text(), "- [ ] [task](a.md)");
+}
+
+/// The address of a link by name can have spaces in it too.
+#[test]
+fn a_link_by_name_leads_to_a_file_with_spaces() {
+    let mut app = open("see [p‸lan]\n\n[plan]: <My Folder/x.pdf>");
+    app.press_with(Modifiers::ALT, Key::Enter);
+    app.wait("the link to be followed", |app| !app.app().is_busy());
+    let end = "\\My Folder\\x.pdf. There is no such file.";
+    let labels = app.labels();
+    assert!(labels.iter().any(|label| label.ends_with(end)), "{labels:?}");
 }

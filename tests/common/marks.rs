@@ -62,6 +62,19 @@ pub fn act(app: &mut TestApp, step: Do) {
     }
 }
 
+/// How many undos at most take back a step that changed the text: typing has one for each word with
+/// the spaces after it, and one more when it takes the place of a selection. All else is one.
+fn undos(step: Do, has_selection: bool) -> usize {
+    match step {
+        Type(text) => {
+            let starts = text.chars().zip(text.chars().skip(1));
+            let words = starts.filter(|(a, b)| a.is_whitespace() && !b.is_whitespace());
+            1 + words.count() + usize::from(has_selection)
+        }
+        _ => 1,
+    }
+}
+
 /// The source before, what is done, the source after, and what shows then.
 pub type Case = (&'static str, &'static [Do], &'static str, &'static str);
 
@@ -69,8 +82,15 @@ pub fn check(cases: &[Case]) {
     let mut wrong = Vec::new();
     for (before, steps, after, screen) in cases {
         let mut app = open(before);
+        let (original, mut most) = (app.text(), 0);
         for step in *steps {
+            let (text, has_selection) = (app.text(), !app.app().tab().doc.selection().is_empty());
             act(&mut app, *step);
+            most += if app.text() == text {
+                0
+            } else {
+                undos(*step, has_selection)
+            };
         }
         let (source, shown) = (marked(&app), app.shown());
         if source != *after || shown != *screen {
@@ -78,12 +98,12 @@ pub fn check(cases: &[Case]) {
                 "{before:?} {steps:?}\n  source {source:?}\n  wanted {after:?}\n  screen {shown:?}\n  wanted {screen:?}"
             ));
         }
-        // One undo for each step at most takes everything back.
-        let original: String = before.chars().filter(|c| !"‸«»".contains(*c)).collect();
-        for _ in 0..steps.len() * 8 {
+        for _ in 0..most {
             app.ctrl(Key::Z);
         }
-        assert_eq!(app.text(), original, "undo after {before:?} {steps:?}");
+        if app.text() != original {
+            wrong.push(format!("{before:?} {steps:?}\n  after {most} undos {:?}", app.text()));
+        }
     }
     assert!(
         wrong.is_empty(),

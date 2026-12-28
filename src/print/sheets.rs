@@ -21,9 +21,14 @@ const FOOT: f32 = 24.0;
 /// The places a letter can start at are this much finer than a point.
 const PIXELS_PER_POINT: f32 = 4.0;
 
+/// The line at the foot of each page: the number of the page, and a name before it.
+pub struct Foot {
+    pub name: Option<String>,
+}
+
 pub struct Sheets {
     ctx: Context,
-    name: String,
+    foot: Option<Foot>,
     text: Rope,
     kind: Kind,
     selection: Option<Range<usize>>,
@@ -35,7 +40,7 @@ pub struct Sheets {
 }
 
 impl Sheets {
-    pub fn new(name: String, text: &Rope, kind: Kind, selection: Option<Range<usize>>, paper: Paper) -> Self {
+    pub fn new(foot: Option<Foot>, text: &Rope, kind: Kind, selection: Option<Range<usize>>, paper: Paper) -> Self {
         let ctx = Context::default();
         theme::setup(&ctx);
         // Of plain text, only the selected part is needed. Formatted text needs what is around
@@ -50,10 +55,12 @@ impl Sheets {
             .sheet
             .shrink2(vec2(margin(width), margin(height)))
             .intersect(paper.printable);
-        room.max.y -= FOOT.min(height * 0.1);
+        if foot.is_some() {
+            room.max.y -= FOOT.min(height * 0.1);
+        }
         Self {
             ctx,
-            name,
+            foot,
             text,
             kind,
             selection,
@@ -99,7 +106,9 @@ impl Sheets {
         self.ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
         let mut output = self.ctx.clone().run_ui(input, |ui| {
             on_paper.page(ui, self.room);
-            self.foot(ui);
+            if let Some(foot) = &self.foot {
+                self.draw_foot(ui, foot);
+            }
         });
         let shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();
@@ -110,8 +119,7 @@ impl Sheets {
         })
     }
 
-    /// The line with the name and the number of the page.
-    fn foot(&self, ui: &Ui) {
+    fn draw_foot(&self, ui: &Ui, foot: &Foot) {
         let line = |text: &str, width: f32| {
             let format = TextFormat::simple(FontId::proportional(FOOT_SIZE), theme::LIGHT.text_weak);
             let mut job = LayoutJob::single_section(text.to_owned(), format);
@@ -119,13 +127,12 @@ impl Sheets {
             ui.painter().layout_job(job)
         };
         let number = line(&format!("Page {}", self.printed), self.room.width());
-        let name = line(
-            &self.name,
-            (self.room.width() - number.size().x - 2.0 * FOOT_SIZE).max(0.0),
-        );
         let y = self.room.bottom() + FOOT.min(self.paper.sheet.height() * 0.1) - number.size().y;
         let right = pos2(self.room.right() - number.size().x, y);
-        ui.painter().galley(pos2(self.room.left(), y), name, Color32::BLACK);
+        if let Some(name) = &foot.name {
+            let name = line(name, (right.x - self.room.left() - 2.0 * FOOT_SIZE).max(0.0));
+            ui.painter().galley(pos2(self.room.left(), y), name, Color32::BLACK);
+        }
         ui.painter().galley(right, number, Color32::BLACK);
     }
 }

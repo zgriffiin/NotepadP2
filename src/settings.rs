@@ -25,6 +25,15 @@ pub enum Theme {
     Dark,
 }
 
+/// What the line at the foot of a printed page says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrintFooter {
+    NameAndPage,
+    #[default]
+    Page,
+    Nothing,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -34,6 +43,7 @@ pub struct Settings {
     /// How much larger than normal the text is.
     pub zoom: f32,
     pub line_numbers: bool,
+    pub print_footer: PrintFooter,
     /// The width of the tab bar on the right.
     pub tabs_width: f32,
     /// The names of the commands last run from the commands box, the newest first.
@@ -50,6 +60,7 @@ impl Default for Settings {
             wrap: true,
             zoom: 1.0,
             line_numbers: true,
+            print_footer: PrintFooter::default(),
             tabs_width: 230.0,
             recent_commands: Vec::new(),
             window: None,

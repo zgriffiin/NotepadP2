@@ -2,10 +2,11 @@
 
 use super::blocks::{Kind, Line};
 use super::code;
+use super::escape::Place;
 use super::lines::{LONGEST, Lines, text_of};
 use super::para::Para;
 use super::signs;
-use super::style::{self, Base, Text, body};
+use super::style::{self, Base, Places, Text, body};
 use super::table::Tables;
 use crate::present::{Action, Look, Part, Run, Shown, Source, SourceMap, Target};
 use eframe::egui::{Align2, CornerRadius, FontId, Painter, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -59,7 +60,7 @@ impl Shower<'_> {
             Kind::Heading(level) => self.heading(&line, level, left),
             Kind::Rule => self.rule(&line, left),
             Kind::FenceOpen | Kind::FenceClose | Kind::FrontEdge | Kind::Code | Kind::Front => self.code(&line, left),
-            Kind::FenceAlone | Kind::Html | Kind::Definition => self.quiet(&line, left),
+            Kind::FenceAlone | Kind::Html | Kind::Definition | Kind::WideRow => self.quiet(&line, left),
             Kind::TableHead | Kind::TableRow => self.row(&line, left),
             Kind::Underline(_) | Kind::TableRule => Shown {
                 skip: true,
@@ -92,6 +93,19 @@ impl Shower<'_> {
         steps.map(|c| if c.is_quote() { 1.1 } else { 1.65 }).sum::<f32>() * self.body()
     }
 
+    /// Where the caret is in this piece. It is 0 for one that is before it.
+    fn caret(&self) -> usize {
+        let caret = self.source.doc.selection().head;
+        caret.saturating_sub(self.source.start)
+    }
+
+    fn places(&self) -> Places {
+        Places {
+            start: self.source.start,
+            caret: self.source.doc.selection().head,
+        }
+    }
+
     /// The part of the text of the line that this piece shows, relative to the piece.
     pub fn text_here(&self, line: &Line) -> Range<usize> {
         let len = self.source.text.chars().count();
@@ -112,7 +126,7 @@ impl Shower<'_> {
         let text = source.doc.text();
         if text.line(source.line).len_chars() >= LONGEST {
             let chars: Vec<char> = source.text.chars().collect();
-            let para = Para::new(self.lines, &chars, here, source.start);
+            let para = Para::new(self.lines, &chars, here, source.start, Place::Lines);
             let len = para.text.len();
             return (para, 0..len);
         }
@@ -151,13 +165,14 @@ impl Shower<'_> {
             base = base.weak(self.look);
         }
         let width = self.look.width - left;
-        let text = style::text(&para, range, base, self.look, width, self.source.start);
+        let text = style::text(&para, range, base, self.look, width, self.places());
         self.with(text, left)
     }
 
     fn heading(&mut self, line: &Line, level: u8, left: f32) -> Shown {
         let chars: Vec<char> = self.source.text.chars().collect();
-        let para = Para::new(self.lines, &chars, self.text_here(line), self.source.start);
+        let text = signs::reach(&chars, self.text_here(line), self.caret());
+        let para = Para::new(self.lines, &chars, text, self.source.start, Place::Heading);
         let all = 0..para.text.len();
         self.heading_of(&para, all, level, left)
     }
@@ -165,7 +180,7 @@ impl Shower<'_> {
     fn heading_of(&self, para: &Para, range: Range<usize>, level: u8, left: f32) -> Shown {
         let base = Base::heading(self.look, level);
         let width = self.look.width - left;
-        let text = style::text(para, range, base, self.look, width, self.source.start);
+        let text = style::text(para, range, base, self.look, width, self.places());
         // The space above depends on what is before the heading; a document can start with one.
         let above = match level {
             1 => 0.9,
@@ -216,7 +231,8 @@ impl Shower<'_> {
         };
         Shown {
             parts: vec![part],
-            skip: is_gap && self.is_passed(at),
+            // Enter can leave the caret here, and then text can be typed here.
+            skip: is_gap && self.is_passed(at) && !self.has_caret(),
             ..Shown::default()
         }
     }
@@ -230,6 +246,11 @@ impl Shower<'_> {
         let after_text = line > 0 && !self.is_blank(line - 1);
         let before_text = line > 1 && line < last && !self.is_blank(line + 1) && !self.is_blank(line - 2);
         line < last && (after_text || before_text)
+    }
+
+    fn has_caret(&self) -> bool {
+        let doc = self.source.doc;
+        doc.text().char_to_line(doc.selection().head) == self.source.line
     }
 
     /// True for a space that the caret goes over. It stops where there is no other way to get
@@ -309,8 +330,9 @@ impl Shower<'_> {
         };
         let cells = signs::cells(&chars, line.text.clone());
         for (cell, column) in cells.into_iter().zip(&table.columns) {
-            let para = Para::new(self.lines, &chars, cell, source.start);
-            let mut text = style::text(&para, 0..para.text.len(), base, look, column.width, source.start);
+            let cell = signs::reach(&chars, cell, self.caret());
+            let para = Para::new(self.lines, &chars, cell, source.start, Place::Cell);
+            let mut text = style::text(&para, 0..para.text.len(), base, look, column.width, self.places());
             let spare = column.width - style::widths_of(&text, look).0;
             shown.columns.push(left + column.left);
             shown.fills.append(&mut text.fills);

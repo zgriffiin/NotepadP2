@@ -405,16 +405,6 @@ impl App {
         }
     }
 
-    /// Closes a tab that was waiting for its save, unless its text changed meanwhile.
-    fn close_saved(&mut self, id: u64) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        if std::mem::take(&mut tab.close_when_saved) && !tab.doc.is_modified() {
-            self.close_now(id);
-        }
-    }
-
     fn not_saved(&mut self, id: u64, path: PathBuf, chosen: bool, why: NotSaved) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;

@@ -6,6 +6,7 @@
 mod colored;
 mod kind;
 mod markdown;
+pub use markdown::lines_read;
 mod plain;
 
 pub use colored::Colored;
@@ -217,6 +218,9 @@ pub trait Presenter {
     fn changed(&mut self, _doc: &Document, _change: Change) -> Option<Range<usize>> {
         None
     }
+
+    /// Works out how all of the text looks now, for one that is shown without frames to `poll` in.
+    fn read_all(&mut self, _doc: &Document) {}
 
     /// Called at the start of each frame, for a presenter that works out how text looks on a
     /// thread. Returns the characters that now look different.

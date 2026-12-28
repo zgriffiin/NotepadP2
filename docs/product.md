@@ -1,12 +1,12 @@
 # NotepadP2: what it is
 
-A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs, and four buttons.
+A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs with a button for a new note at its end, and three more buttons.
 
 ## Principles
 
 1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
 2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
-3. **One bar.** The tabs and four buttons (New note, Open file, Save, All commands) are the only controls in the window. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
+3. **One bar.** The tabs, a New note button after the last tab, and three buttons (Open file, Save, All commands) are the only controls in the window. A new note opens at the end of the list, so its button is where the note appears; when the tabs do not fit, the button stays in view and the tabs scroll. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
 
 ## How the owner works
 
@@ -37,6 +37,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - Files open from the command line, by drag and drop, and from Windows Explorer into the window that is open.
 - Encoding and line ends are detected and kept: UTF-8 with or without a byte order mark, UTF-16, and Windows-1252. A save changes nothing but what the user changed. When a character does not fit the file's encoding, the app says so and offers to save as UTF-8.
 - When another program changes an open file, the tab shows the new text if there are no unsaved changes, and otherwise asks which version to keep. A file that was deleted stays open and says so.
+- "Save as" onto a file that another tab has leaves one tab. When the other tab has unsaved changes, both stay.
 - Recent files are in the commands box.
 - A file that is not text opens read-only or is refused with a clear message, and is never damaged.
 
@@ -61,7 +62,8 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - It is edited in that view as in a word processor: typing, Enter in a list, Ctrl+B and Ctrl+I, headings and lists by command, a click on a check box. What the user did not touch stays in the file exactly as it was.
 - "Show Markdown source" shows the text with its signs, for that tab, until it is closed, also after the app starts again.
 - Enter starts a new paragraph and Shift+Enter a new line in it. Each line of the source stays a line, so a paragraph that was written over several lines is not joined.
-- A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written.
+- A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written, and so does a table row with more cells than the table has columns.
+- Windows and network paths show as they are written. NotepadP2 hides a backslash only where it cancels formatting that the app itself applies, such as `\*`, so `\\server\share` shows both backslashes. Showing a file never changes it. (Decided by David, December 27, 2026.)
 - Find and replace work on the text of the file, so they also reach what the formatted view hides. A match in the address of a link marks the link and shows the address.
 - Notes are plain text. "Show as Markdown" formats a note, and that is remembered for the note.
 
@@ -78,7 +80,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - Markdown in the formatted view prints formatted, without its signs. A heading stays with the text below it, and a table that is too wide for the page prints in smaller type; when that is not enough, long words wrap in their column. With more than about 60 columns, its Markdown source prints instead. Everything else, Markdown source included, prints as plain text in a fixed-width font.
 - Lines wrap at the page and nothing is cut off. Collapsed sections print in full.
 - Not yet: Hebrew and Arabic words, and the letters beside them, overlap in print, and an emoji that is made of several prints as its first one.
-- Print is always dark on white, in one text size, whatever the theme and the zoom are. Each page has the name of the file or note and the page number at its foot. On a printer that prints on both sides, each copy starts on a new sheet.
+- Print is always dark on white, in one text size, whatever the theme and the zoom are. At its foot, each page has the page number. In Settings, that line can also show the name of the file or note, or be left out, which gives its room to the text. On a printer that prints on both sides, each copy starts on a new sheet.
 - The window stays usable while a long text prints. A job that was started also prints to its end when the window is closed meanwhile. When printing fails, the app says why.
 
 ### Installer

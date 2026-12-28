@@ -69,8 +69,16 @@ fn markdown() {
         app.press(Key::F1);
         app.type_text("format");
         app.picture(&format!("markdown-commands-{theme}"));
+        // Long numbers, a row with too many cells, and backslashes.
+        let mut app = start_with(vec![file("rare.md", RARE)]);
+        app.command(&format!("Use the {theme} theme"));
+        app.picture(&format!("markdown-rare-{theme}"));
     }
 }
+
+const RARE: &str = "# Rare parts\n\n12345. Call the clerk\n12346. Send the plan\n\n| Permit | Status |\n|---|---|\n\
+    | B-104 | Issued |\n| B-105 | Open | Dave | since May |\n\nThe plans are in \\\\server\\share\\plans and in \
+    C:\\Users\\dave_a\\.ssh. A \\*star\\* stays a star.\n\n<Premise> holds the address.\n\n**Bold** after it.\n";
 
 #[test]
 #[ignore = "makes pictures to look at"]
@@ -251,6 +259,25 @@ fn questions_and_messages() {
     let mut app = common::start_in(Some(data), Vec::new());
     app.settle();
     app.picture("file-is-gone");
+    let gone: Vec<_> = (1..=5)
+        .map(|i| format!("C:\\Records\\Permit fees 202{i}.xlsx"))
+        .collect();
+    for theme in ["light", "dark"] {
+        app.command(&format!("Use the {theme} theme"));
+        app.app_mut().open(gone.iter().map(Into::into).collect());
+        app.wait("the problems", |app| !app.app().is_busy());
+        let backup = "Couldn't back up your notes and unsaved changes. Keep NotepadP2 open, or save them to files, because \
+                      the latest text may be lost when it closes. NotepadP2 tries again every second. Access is denied.";
+        app.app_mut().tell(backup, true);
+        app.app_mut().tell("Copied 3 matches.", false);
+        app.settle();
+        app.picture(&format!("problems-{theme}"));
+        app.harness.set_size(vec2(480.0, 320.0));
+        app.settle();
+        app.picture(&format!("problems-narrow-{theme}"));
+        app.harness.set_size(vec2(1000.0, 700.0));
+        app.settle();
+    }
 }
 
 /// Everything the "Look" section of docs/product.md names, in both themes.
@@ -288,6 +315,43 @@ fn look() {
         picture(&mut app, "narrow-message");
         app.command("Show tabs at the top");
         picture(&mut app, "narrow-top");
+    }
+}
+
+/// The "New note" button after the last tab, with few tabs and with more than fit.
+#[test]
+#[ignore = "makes pictures to look at"]
+fn new_note_button() {
+    let new = "New note (Ctrl+N)";
+    for theme in ["light", "dark"] {
+        for count in [2, 35] {
+            let mut app = if count == 2 {
+                common::notes(&["Permit review meeting", ""])
+            } else {
+                start_with_many_tabs(None)
+            };
+            app.command(&format!("Use the {theme} theme"));
+            for side in ["right", "top"] {
+                if side == "top" {
+                    app.command("Show tabs at the top");
+                }
+                for (size, name) in [(common::SIZE, "normal"), (vec2(480.0, 320.0), "small")] {
+                    app.harness.set_size(size);
+                    app.harness.hover_at(app.rect("Text").center());
+                    app.harness.run_steps(20);
+                    app.picture(&format!("new-{side}-{count}-{name}-{theme}"));
+                }
+                app.harness.hover_at(app.rect(new).center());
+                app.harness.run_steps(30);
+                app.picture(&format!("new-{side}-{count}-hover-{theme}"));
+                app.harness.hover_at(app.rect("Text").center());
+                app.press(Key::F6);
+                app.press(Key::Tab);
+                app.harness.run_steps(20);
+                app.picture(&format!("new-{side}-{count}-focus-{theme}"));
+                app.press(Key::Escape);
+            }
+        }
     }
 }
 

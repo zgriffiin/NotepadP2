@@ -1,6 +1,7 @@
 //! Text with its looks, apart from the signs that make them. Bold, italic and the like change
 //! here, and `write` puts the signs back in places where Markdown accepts them.
 
+use super::escape::Place;
 use super::inline::{self, Addresses, Kind, Span, is_sign};
 use super::para::Para;
 use std::ops::Range;
@@ -55,6 +56,7 @@ pub struct Rich {
     pub cells: Vec<Cell>,
     /// What is written before and after the text of each link, picture and piece of code.
     wraps: Vec<(String, String)>,
+    pub place: Place,
 }
 
 /// What is beside a text that is written.
@@ -69,6 +71,8 @@ pub struct Beside<'a> {
 /// Text with its signs, and where each character of it is.
 pub struct Written {
     pub text: String,
+    /// False when its looks went, because their signs would not work.
+    pub is_right: bool,
     /// The places right before and right after each character, inside the signs around it.
     pub starts: Vec<usize>,
     pub ends: Vec<usize>,
@@ -79,7 +83,10 @@ const LOOKS: [Mark; 3] = [Mark::Strong('*'), Mark::Emphasis('*'), Mark::Strike];
 impl Rich {
     /// The characters `range` of a paragraph. `raw` gives the source between two positions.
     pub fn new(para: &Para, range: Range<usize>, raw: impl Fn(Range<usize>) -> String) -> Self {
-        let mut rich = Self::default();
+        let mut rich = Self {
+            place: para.place,
+            ..Self::default()
+        };
         let mut marks = vec![Vec::new(); range.len()];
         let mut hidden = vec![false; range.len()];
         let mut before = vec![String::new(); range.len() + 1];
@@ -160,11 +167,12 @@ impl Rich {
             let is_picture = |m: &Mark| matches!(m, Mark::Link(w) if self.wraps[*w].0.starts_with('!'));
             cell.marks.retain(|m| !matches!(m, Mark::Link(_)) || is_picture(m));
             let is_text = !has(&cell.marks, Mark::Code(0)) && !cell.marks.iter().any(is_picture);
-            if is_text && cell.raw.is_none() && matches!(cell.shown, '[' | ']' | '\\') {
+            if is_text && cell.raw.is_none() && matches!(cell.shown, '[' | ']') {
                 cell.raw = Some(format!("\\{}", cell.shown));
             }
             cell.marks.push(Mark::Link(wrap));
         }
+        self.keep_backslashes();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -206,13 +214,15 @@ impl Rich {
         (self, gone, after)
     }
 
-    /// Adds text with these looks at the end.
+    /// Adds text with these looks at the end. In a table, `|` would end the cell without a
+    /// backslash. A sign that has one already keeps it.
     pub fn push(&mut self, text: &str, marks: &[Mark]) {
-        self.cells.extend(text.chars().map(|c| Cell {
-            shown: c,
-            raw: None,
-            marks: marks.to_vec(),
-        }));
+        let sign = text.strip_prefix('\\').filter(|sign| ["*", "_", "~"].contains(sign));
+        for shown in sign.unwrap_or(text).chars() {
+            let raw = self.raw_of(shown, sign.is_some());
+            let marks = marks.to_vec();
+            self.cells.push(Cell { shown, raw, marks });
+        }
     }
 
     pub fn is_all(&self, range: Range<usize>, mark: Mark) -> bool {
@@ -220,23 +230,8 @@ impl Rich {
         cells.peek().is_some() && cells.all(|c| has(&c.marks, mark))
     }
 
-    pub fn set(&mut self, range: Range<usize>, mark: Mark, on: bool) {
-        for cell in &mut self.cells[range] {
-            cell.marks.retain(|m| !m.is(mark));
-            let is_code = has(&cell.marks, Mark::Code(0));
-            if on {
-                cell.marks.push(mark);
-            }
-            // Signs mean nothing inside code; outside of it they need a backslash.
-            if matches!(mark, Mark::Code(_)) && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
-                let is_sign = !on && !is_code && "\\`*_[]<~".contains(cell.shown);
-                cell.raw = is_sign.then(|| format!("\\{}", cell.shown));
-            }
-        }
-    }
-
     /// Takes looks away from the ends of a run where their signs would not work: from spaces,
-    /// and from a sign such as a colon with a letter right outside.
+    /// from a sign such as a colon with a letter right outside, and from a backslash at the end.
     fn tidy(&mut self, before: Option<char>, after: Option<char>) {
         let kinds: Vec<Mark> = self.cells.iter().flat_map(|c| c.marks.iter().copied()).collect();
         for mark in LOOKS {
@@ -338,7 +333,11 @@ impl Rich {
         while start < end && stuck(shown(start), start.checked_sub(1).map_or(before, shown)) {
             start += 1;
         }
-        while end > start && stuck(shown(end - 1), if end < self.cells.len() { shown(end) } else { after }) {
+        let is_slash = |c: &&Cell| c.shown == '\\' && c.raw.is_none() && !has(&c.marks, Mark::Code(0));
+        let ends_in_slash = |end: usize| self.cells[..end].iter().rev().take_while(is_slash).count() % 2 == 1;
+        while end > start
+            && (ends_in_slash(end) || stuck(shown(end - 1), if end < self.cells.len() { shown(end) } else { after }))
+        {
             end -= 1;
         }
         for edge in [run.start..start, end..run.end] {
@@ -351,20 +350,23 @@ impl Rich {
     /// The text with signs.
     pub fn write(&mut self, beside: Beside<'_>) -> Written {
         self.tidy(beside.before, beside.after);
-        let written = self.write_with(None);
-        if self.is_right(&written.text, beside) {
-            return written;
-        }
+        self.drop_backslashes(beside.before);
         // Italic text beside bold text can need the other sign.
-        let written = self.write_with(Some('_'));
-        if self.is_right(&written.text, beside) {
-            return written;
+        for emphasis in [None, Some('_')] {
+            let written = self.write_with(emphasis);
+            if self.is_right(&written.text, beside) {
+                return written;
+            }
         }
         // Rather plain than with signs that show.
         for cell in &mut self.cells {
             cell.marks.retain(|m| !m.is_tight());
         }
-        self.write_with(None)
+        let is_right = false;
+        Written {
+            is_right,
+            ..self.write_with(None)
+        }
     }
 
     /// True when the text means what this says.
@@ -378,7 +380,8 @@ impl Rich {
         let shown = usize::from(before.is_some())..chars.len() - usize::from(after.is_some());
         let para = Para {
             at: (0..=chars.len()).collect(),
-            spans: inline::spans(&chars, addresses),
+            spans: inline::spans(&chars, addresses, self.place),
+            place: self.place,
             text: chars.clone(),
         };
         let again = Self::new(&para, shown, |range| chars[range].iter().collect());
@@ -390,11 +393,9 @@ impl Rich {
         // The signs before the lines of a quote are part of a line end here, and not read again.
         let mut again = again.cells.iter();
         self.cells.iter().all(|cell| {
-            let chars = if cell.shown == '\n' {
-                let raw = cell.raw.as_deref().unwrap_or("\n");
-                raw.trim_start_matches('\\').chars().count()
-            } else {
-                1
+            let chars = match (cell.shown, &cell.raw) {
+                ('\n' | '\\', Some(raw)) => raw.chars().count(),
+                _ => 1,
             };
             let mut found = again.by_ref().take(chars);
             let first = found.next();
@@ -406,6 +407,7 @@ impl Rich {
     fn write_with(&self, emphasis: Option<char>) -> Written {
         let mut written = Written {
             text: String::new(),
+            is_right: true,
             starts: Vec::with_capacity(self.cells.len()),
             ends: Vec::with_capacity(self.cells.len()),
         };

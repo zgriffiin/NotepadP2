@@ -2,7 +2,7 @@
 
 use crate::app::{App, Front};
 use crate::commands::{BASE, CTRL, Command, key};
-use crate::settings::{TabsAt, Theme};
+use crate::settings::{PrintFooter, TabsAt, Theme};
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{choices, icon_button, in_front, switch};
 use eframe::egui::{self, Align, Align2, FontId, Key, Layout, Rect, RichText, Sense, Ui, vec2};
@@ -13,7 +13,7 @@ const NAMES: f32 = 138.0;
 pub const COMMANDS: &[Command] = &[Command {
     name: "Settings",
     keys: &[key(CTRL, Key::Comma)],
-    words: "options preferences theme dark light font text size wrap tabs line numbers",
+    words: "options preferences theme dark light font text size wrap tabs line numbers print footer page number file name",
     run: |app, _| app.toggle(Front::Settings(false)),
     ..BASE
 }];
@@ -23,7 +23,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context, p: &Palette) {
         return;
     };
     let first = !std::mem::replace(drawn, true);
-    let (closed, close) = in_front(ctx, "settings", 410.0, p, |ui| contents(app, ui, first, p));
+    let (closed, close) = in_front(ctx, "settings", 436.0, p, |ui| contents(app, ui, first, p));
     if closed || close {
         app.front = None;
     }
@@ -61,7 +61,7 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
     });
     option(ui, "Text size", |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, icon::MINUS, "Smaller text", true).clicked() {
+        if icon_button(ui, icon::MINUS, "Smaller text").clicked() {
             app.step_text_size(-1.0);
         }
         ui.allocate_ui_with_layout(
@@ -73,7 +73,7 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
                 label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Text size: {size}")));
             },
         );
-        if icon_button(ui, icon::PLUS, "Larger text", true).clicked() {
+        if icon_button(ui, icon::PLUS, "Larger text").clicked() {
             app.step_text_size(1.0);
         }
     });
@@ -91,12 +91,20 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
             }
         });
     }
+    option(ui, "Print footer", |ui| {
+        let all = [
+            ("File name and page", PrintFooter::NameAndPage),
+            ("Page only", PrintFooter::Page),
+            ("None", PrintFooter::Nothing),
+        ];
+        if let Some(footer) = choices(ui, "Print footer", &all, now.print_footer).0 {
+            app.change_settings(|s| s.print_footer = footer);
+        }
+    });
     ui.add_space(4.0);
     let builder = egui::UiBuilder::new().max_rect(corner);
-    ui.scope_builder(builder, |ui| {
-        icon_button(ui, icon::CLOSE, "Close settings", true).clicked()
-    })
-    .inner
+    ui.scope_builder(builder, |ui| icon_button(ui, icon::CLOSE, "Close settings").clicked())
+        .inner
 }
 
 fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {

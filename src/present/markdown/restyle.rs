@@ -7,6 +7,7 @@ use super::items::base_of;
 use super::para::Para;
 use super::signs;
 use crate::doc::{self, Document, Selection};
+use crate::edits::selected_lines;
 use std::ops::Range;
 
 /// What a line can be made into.
@@ -22,7 +23,7 @@ pub enum Style {
 impl Markdown {
     /// Makes the selected lines into headings, items or plain text, or back when they are.
     pub fn restyle(&mut self, doc: &mut Document, style: Style) {
-        let mut lines = self.selected_lines(doc);
+        let mut lines = selected_lines(doc);
         // The caret can be in the text of a heading that is made by the line under it.
         let is_under = |line: usize| matches!(self.lines.kind(line), Kind::Underline(_));
         if lines.end < self.lines.len() && is_under(lines.end) {

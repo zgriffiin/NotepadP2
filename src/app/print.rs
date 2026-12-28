@@ -73,6 +73,7 @@ impl App {
         let tab = self.tab();
         let job = Job {
             name: name.clone(),
+            footer: self.settings.print_footer,
             text: tab.doc.text().clone(),
             kind: if tab.is_formatted() {
                 Kind::Markdown

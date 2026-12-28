@@ -67,6 +67,20 @@ fn each_part_of_markdown_shows_as_a_reader_expects() {
         ),
         ("---\ntitle: a\n---\nb", "\ntitle: a\n\nb"),
         ("---\nno end\n\nb", "———\nno end\n\nb"),
+        ("---\n\n# T\n\n---\n\nend", "———\n\nT\n\n———\n\nend"),
+        ("see <12:30> now", "see <12:30> now"),
+        ("<Premise> a\n\n# T\n\n**b**", "<Premise> a\n\nT\n\nb"),
+        ("<h1-title> foo **b**", "<h1-title> foo b"),
+        ("| a | b |\n|--|--|\n| `x\\|y` | z |", "a\tb\n\nx|y\tz"),
+        (
+            "[Al]: We should **move** it\n\nAsk [Al]",
+            "[Al]: We should move it\n\nAsk [Al]",
+        ),
+        // A backslash shows, unless it takes the meaning from a sign that would have one.
+        ("\\\\server\\share\\", "\\\\server\\share\\"),
+        ("C:\\Users\\dave_a\\.ssh\\my_file", "C:\\Users\\dave_a\\.ssh\\my_file"),
+        ("C:\\temp\\\nnext", "C:\\temp\\\nnext"),
+        ("\\# a\n\n1\\. b\n\n\\*c\\* \\[d](e)", "# a\n\n1. b\n\n*c* [d](e)"),
     ];
     for (source, shown) in cases {
         let app = open(source);
@@ -189,7 +203,15 @@ fn copied_text_has_signs_only_when_it_is_more_than_one_piece() {
         ("a **bold word** b", 9..13, "word"),
         ("a **bold word** b", 0..8, "a **bold**"),
         ("see [the site](https://a.org)", 5..13, "the site"),
-        ("- one\n- two", 2..11, "one\r\n- two"),
+        ("- one\n- two", 2..11, "- one\r\n- two"),
+        ("- one\n- two", 3..11, "ne\r\n- two"),
+        ("> - one\n> - two", 4..15, "- one\r\n- two"),
+        // From before the first sign on, each sign is there once.
+        ("> - one\n> - two", 0..15, "> - one\r\n> - two"),
+        ("- one\n- two", 0..11, "- one\r\n- two"),
+        ("1. a\n2. b", 0..9, "1. a\r\n2. b"),
+        ("- [ ] a\n\nb", 0..10, "- [ ] a\r\n\r\nb"),
+        ("# Head\n\ntext", 0..12, "# Head\r\n\r\ntext"),
     ] {
         let mut app = open(source);
         let selection = Selection::new(range.start, range.end);
@@ -227,6 +249,8 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
     let folder = path.parent().unwrap();
     std::fs::write(folder.join("other page.md"), "# Other").unwrap();
     std::fs::write(folder.join("plan.pdf"), "").unwrap();
+    std::fs::write(folder.join("Permit #12.pdf"), "").unwrap();
+    std::fs::write(folder.join("#7.pdf"), "").unwrap();
     std::fs::write(folder.join("run.bat"), "echo hello").unwrap();
     std::fs::create_dir(folder.join("Handbook")).unwrap();
     std::fs::write(folder.join("Handbook.bat"), "echo hello").unwrap();
@@ -235,6 +259,8 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
         std::mem::take(&mut *OPENED.lock().unwrap())
     };
     let pdf = folder.join("plan.pdf").display().to_string();
+    let number = folder.join("#7.pdf").display().to_string();
+    let permit = folder.join("Permit #12.pdf").display().to_string();
     let no_link = "This link doesn't lead to a web page, an e-mail address or a file.";
     let far = "A link doesn't open a file on another computer. Open the file from Windows Explorer.";
     let missing = format!(
@@ -243,7 +269,9 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
     );
     // With the sign at its end, Windows does not take it for `Handbook.bat`.
     let handbook = folder.join("Handbook").display().to_string() + "\\";
-    let cases: [(&str, &[&str], &str); 17] = [
+    let gone = missing.replace("no.md", "gone.pdf");
+    let next = missing.replace("no.md", "Permit #13.pdf");
+    let cases: [(&str, &[&str], &str); 21] = [
         ("Handbook", &[&handbook], ""),
         ("./Handbook", &[&handbook], ""),
         ("Handbook/.", &[&handbook], ""),
@@ -253,7 +281,11 @@ fn a_link_opens_with_ctrl_and_only_what_is_safe() {
         ("https://example.org/a?b=c", &["https://example.org/a?b=c"], ""),
         ("mailto:clerk@example.org", &["mailto:clerk@example.org"], ""),
         ("plan.pdf#page=2", &[&pdf], ""),
+        ("<Permit #12.pdf>", &[&permit], ""),
+        ("<#7.pdf>", &[&number], ""),
         ("no.md", &[], &missing),
+        ("gone.pdf#/../plan.pdf", &[], &gone),
+        ("<Permit #13.pdf>", &[], &next),
         ("javascript:alert(1)", &[], no_link),
         ("ms-settings:display", &[], no_link),
         ("file://server/share/a.pdf", &[], far),

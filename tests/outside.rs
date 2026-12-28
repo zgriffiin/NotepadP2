@@ -97,7 +97,7 @@ fn a_log_that_grows_shows_what_was_added() {
     for (bytes, text) in added.into_iter().zip(texts) {
         append(&path, bytes);
         expected += text;
-        app.wait("the new lines", |app| app.text().replace('\r', "") == expected);
+        app.wait_for_news("the new lines", |app| app.text().replace('\r', "") == expected);
     }
     assert_eq!(app.text(), expected);
     assert_eq!(app.shown(), shown, "the view stays where it was");
@@ -108,7 +108,7 @@ fn a_log_that_grows_shows_what_was_added() {
 
     // A log that starts over.
     std::fs::write(&path, "07:16 INFO new log\r\n").unwrap();
-    app.wait("the new log", |app| app.text() == "07:16 INFO new log\n");
+    app.wait_for_news("the new log", |app| app.text() == "07:16 INFO new log\n");
 }
 
 /// "plan.txt" with an unsaved change here, and changed twice by another program.
@@ -117,13 +117,13 @@ fn two_versions() -> (std::path::PathBuf, TestApp) {
     let mut app = start_with(vec![path.clone()]);
     app.type_text("mine ");
     std::fs::write(&path, "one\ntheirs\n").unwrap();
-    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
     assert_eq!(app.text(), "mine one\ntwo\n");
     save(&mut app);
     let on_disk = std::fs::read_to_string(&path).unwrap();
     assert_eq!(on_disk, "one\ntheirs\n", "a save waits for the answer");
     std::fs::write(&path, "one\ntheirs again\n").unwrap();
-    wait_a_while(&mut app);
+    app.wait_until_seen(&path);
     (path, app)
 }
 
@@ -164,14 +164,14 @@ fn a_save_right_after_a_change_by_another_program_does_not_overwrite_it() {
     std::fs::write(&path, "theirs\n").unwrap();
     save(&mut app);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
-    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
 
     // A log that was edited here while its beginning changed and its end grew.
     let start = "first\n".to_owned() + &"line\n".repeat(3000);
     let path = file("big.log", &start);
     let mut app = start_with(vec![path.clone()]);
     append(&path, b"more\n");
-    app.wait("the new line", |app| app.text().ends_with("more\n"));
+    app.wait_for_news("the new line", |app| app.text().ends_with("more\n"));
     let changed = start.replacen("line\nline\n", "line\nLINE\n", 1000) + "more\nand more\n";
     app.type_text("mine ");
     std::fs::write(&path, &changed).unwrap();
@@ -191,14 +191,14 @@ fn our_own_saves_and_a_file_with_the_same_text_are_no_news() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "abcone\n");
     app.type_text("d");
     std::fs::write(&path, "abcone\n").unwrap();
-    wait_a_while(&mut app);
+    app.wait_until_seen(&path);
     assert!(!app.sees(TWO_VERSIONS), "{:?}", app.labels());
     save(&mut app);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "abcdone\n");
     // The other program makes the change that was made here.
     app.type_text("e");
     std::fs::write(&path, "abcdeone\n").unwrap();
-    app.wait("the same text", |app| app.sees("plan.txt"));
+    app.wait_for_news("the same text", |app| app.sees("plan.txt"));
 }
 
 #[test]
@@ -255,16 +255,9 @@ fn files_out_of_view_are_looked_at_when_the_window_gets_the_focus() {
     assert_eq!(app.shown(), "b", "the tab in view stays");
 }
 
-/// Gives the window the focus again, so it looks at all files at once.
-fn focus_again(app: &mut TestApp) {
-    app.harness.input_mut().focused = false;
-    app.settle();
-    app.harness.input_mut().focused = true;
-}
-
 /// Starts a look at the files, which waits until no program writes to them any more.
 fn start_a_look(app: &mut TestApp) {
-    focus_again(app);
+    app.focus_again();
     let end = Instant::now() + Duration::from_millis(60);
     while Instant::now() < end {
         app.harness.step();
@@ -277,7 +270,7 @@ fn a_look_that_ends_after_a_new_version_was_loaded_does_no_harm() {
     let mut app = start_with(vec![path.clone()]);
     app.type_text("mine ");
     std::fs::write(&path, "zero\none\ntwo\n").unwrap();
-    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
     std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
     start_a_look(&mut app);
     app.click(TWO_VERSIONS);
@@ -313,7 +306,7 @@ fn undo_after_another_program_stored_the_file_in_another_way_gives_the_old_bytes
         let mut app = start_with(vec![path.clone()]);
         let before = app.text();
         std::fs::write(&path, new).unwrap();
-        app.wait("the new version", |app| app.text() != before);
+        app.wait_for_news("the new version", |app| app.text() != before);
         // Also while a save still runs.
         app.app_mut().save(false);
         app.ctrl(Key::Z);
@@ -332,7 +325,7 @@ fn a_new_version_that_is_not_text_does_not_replace_unsaved_changes() {
     let mut app = start_with(vec![path.clone()]);
     app.type_text("mine ");
     std::fs::write(&path, [0_u8; 500]).unwrap();
-    app.wait("the question", |app| app.sees("Keep my version"));
+    app.wait_for_news("the question", |app| app.sees("Keep my version"));
     assert!(!app.sees(TWO_VERSIONS));
     app.click("Keep my version");
     save(&mut app);
@@ -345,7 +338,7 @@ fn undo_brings_my_version_back_when_the_new_one_only_adds_to_it() {
     let mut app = start_with(vec![path.clone()]);
     app.type_text("mine ");
     std::fs::write(&path, "mine one\nmore\n").unwrap();
-    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
     app.click(TWO_VERSIONS);
     app.wait("the new version", |app| app.text() == "mine one\nmore\n");
     app.ctrl(Key::Z);
@@ -360,7 +353,7 @@ fn a_change_in_the_middle_of_a_file_that_also_grew_shows() {
     let mut changed = start.clone() + "more\n";
     changed.replace_range(12_500..12_504, "LINE");
     std::fs::write(&path, &changed).unwrap();
-    app.wait("the new version", |app| app.text() == changed);
+    app.wait_for_news("the new version", |app| app.text() == changed);
 }
 
 #[test]
@@ -389,7 +382,7 @@ fn a_change_while_a_save_is_being_written_is_not_overwritten() {
         // Also when the save was faster, because the other program wrote last then.
         let text = std::fs::read(&path).unwrap();
         assert!(text == b"theirs\n", "its text is lost in round {round}");
-        app.wait("the news", |app| app.sees(TWO_VERSIONS) || app.text() == "theirs\n");
+        app.wait_for_news("the news", |app| app.sees(TWO_VERSIONS) || app.text() == "theirs\n");
     }
 }
 
@@ -418,7 +411,7 @@ fn a_file_that_takes_the_name_during_a_save_does_not_cost_the_one_before() {
             let folder = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten();
             let mut texts = folder.map(|f| std::fs::read(f.path()).unwrap());
             assert!(texts.any(|text| text == b"one\n"), "round {round}");
-            app.wait("the question", |app| app.sees(TWO_VERSIONS));
+            app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
         }
     }
 }
@@ -449,7 +442,7 @@ fn a_program_that_has_the_file_open_during_a_save_keeps_what_it_writes() {
     save(&mut app);
     writer.join().unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
-    app.wait("the question", |app| app.sees(TWO_VERSIONS));
+    app.wait_for_news("the question", |app| app.sees(TWO_VERSIONS));
     assert_eq!(app.text(), "xone\n");
 }
 
@@ -473,9 +466,9 @@ fn redo_keeps_what_another_program_did_to_the_line_ends_last() {
     let path = file("plan.txt", "one\r\ntwo\n");
     let mut app = start_with(vec![path.clone()]);
     std::fs::write(&path, "one\r\ntwo\r\n").unwrap();
-    app.wait("the new line ends", |app| app.text() == "one\ntwo\n");
+    app.wait_for_news("the new line ends", |app| app.text() == "one\ntwo\n");
     std::fs::write(&path, "one\ntwo\n").unwrap();
-    wait_a_while(&mut app);
+    app.wait_until_seen(&path);
     app.ctrl(Key::Z);
     app.ctrl(Key::Y);
     app.type_text("x");
@@ -490,9 +483,9 @@ fn undo_does_not_bring_back_a_version_that_could_not_be_read() {
     let path = file("plan.txt", good[0]);
     let mut app = start_with(vec![path.clone()]);
     std::fs::write(&path, b"\xFF\xFEa\0\x3D\xD8b\0").unwrap();
-    app.wait("the damaged text", |app| app.text().contains('\u{FFFD}'));
+    app.wait_for_news("the damaged text", |app| app.text().contains('\u{FFFD}'));
     std::fs::write(&path, good[1]).unwrap();
-    app.wait("the new text", |app| app.text() == "ac");
+    app.wait_for_news("the new text", |app| app.text() == "ac");
     app.ctrl(Key::Z);
     save(&mut app);
     assert_eq!(std::fs::read(&path).unwrap(), good[1]);

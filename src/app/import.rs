@@ -39,7 +39,7 @@ impl App {
     }
 
     pub(super) fn offer_import(&mut self, count: usize) {
-        if count == 0 || self.message.is_some() {
+        if count == 0 || self.is_telling() {
             return;
         }
         let tabs = if count == 1 { "tab" } else { "tabs" };
@@ -48,7 +48,6 @@ impl App {
                 "Import {count} open {tabs} from Notepad++, including unsaved notes and changes? Notepad++ is not \
                  changed. You can also do this later from All commands (Ctrl+Shift+P)."
             ),
-            is_problem: false,
             until: None,
             action: Some(("Import tabs", Box::new(|app, _| app.import()))),
             about: None,
