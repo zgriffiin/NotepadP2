@@ -16,8 +16,10 @@ pub struct Ends {
     is_open: bool,
     /// True when all of the lines get another look.
     is_look: bool,
-    /// The place of such a backslash.
-    escaped: Option<usize>,
+    /// The other lines of the paragraphs before and after the selection, which can change with it.
+    around: (usize, usize),
+    /// The place of such a backslash, and whether it is in the last line.
+    escaped: Option<(usize, bool)>,
 }
 
 /// The signs that close a heading, by their place in the line.
@@ -41,14 +43,29 @@ impl Markdown {
         let headings = (first.line..=last.line).rev().filter(is_heading);
         let mut headings = headings.take(if text.is_some() { 1 } else { usize::MAX });
         let is_closed = closing(&first).is_some() || headings.any(|line| closing(&self.here(doc, line)).is_some());
-        let escaped = self.escaped_end(doc, &last).or_else(|| self.escaped_end(doc, &first));
+        let escaped = self.escaped_end(doc, &last).map(|at| (at, true));
+        let escaped = escaped.or_else(|| Some((self.escaped_end(doc, &first)?, false)));
+        // It goes with the text that is replaced.
+        let is_replaced = |at: usize| text.is_some() && range.contains(&at) && range.contains(&(at + 1));
         Some(Ends {
             version: doc.version(),
             is_open: is_text && !is_closed && !text.is_some_and(|text| text.contains('\n')),
             is_look: text.is_none(),
-            // It goes with the text that is replaced.
-            escaped: escaped.filter(|at| text.is_none() || !range.contains(at)),
+            around: if text.is_none() {
+                self.around(first.line, last.line)
+            } else {
+                (0, 0)
+            },
+            escaped: escaped.filter(|(at, _)| !is_replaced(*at)),
         })
+    }
+
+    /// How many lines of the same paragraphs are before the first line and after the last one.
+    fn around(&self, first: usize, last: usize) -> (usize, usize) {
+        let end = self.lines.block(last).end;
+        let is_under = matches!(self.lines.kind(end - 1), Kind::Underline(_));
+        let end = end - usize::from(is_under);
+        (first - self.lines.block(first).start, end.saturating_sub(last + 1))
     }
 
     /// The place of the backslash before the `#` signs at the end of a heading.
@@ -84,18 +101,25 @@ impl Markdown {
         }
         let mut edits: Vec<Edit> = self.cell_end(doc, caret).into_iter().collect();
         let line = |at| doc.text().char_to_line(at);
+        let selected = doc.selection().range();
         let mut lines = vec![line(change.start), line(caret)];
         if ends.is_look {
-            // The change can hold more lines, and those were not looked at before it.
-            let range = doc.selection().range();
-            lines = (line(range.start)..=line(range.end)).collect();
+            // The change can hold other lines too, and those were not looked at before it.
+            let first = line(selected.start).saturating_sub(ends.around.0);
+            let last = line(selected.end) + ends.around.1;
+            let changed = lines[0]..=line(change.start + change.inserted);
+            lines = (first..=last).filter(|line| changed.contains(line)).collect();
         }
         lines.dedup();
         for line in lines.into_iter().filter(|_| ends.is_open) {
             let here = self.here(doc, line);
             edits.extend(closing(&here).map(|sign| Edit::new(here.start + sign..here.start + sign, "\\")));
         }
-        if let Some(sign) = ends.escaped.and_then(|at| Self::moved_sign(doc, &change, at)) {
+        let sign = ends.escaped.and_then(|(at, is_last)| {
+            let line = line(if is_last { selected.end } else { selected.start });
+            Self::moved_sign(doc, &change, at, line)
+        });
+        if let Some(sign) = sign {
             let line = doc.text().char_to_line(sign);
             let is_followed = |edit: &Edit| doc.text().char_to_line(edit.range.start) == line;
             if edits.iter().any(is_followed) || !self.is_escape(doc, sign) {
@@ -122,22 +146,23 @@ impl Markdown {
         }
     }
 
-    /// Where the backslash of a `#` is after a change: the last one at the end of a line in the new
-    /// text when the change wrote it again. Any other one belongs to the text, such as a path.
-    fn moved_sign(doc: &Document, change: &Change, at: usize) -> Option<usize> {
+    /// Where the backslash of a `#` is after a change: at the end of its line, when the change wrote
+    /// it again. Any other one belongs to the text, such as a path.
+    fn moved_sign(doc: &Document, change: &Change, at: usize, line: usize) -> Option<usize> {
         let text = doc.text();
         let is_sign = |at: usize| text.get_char(at) == Some('\\') && text.get_char(at + 1) == Some('#');
         if !(change.start..change.start + change.removed).contains(&at) {
             return Some(change.moved(at)).filter(|at| is_sign(*at));
         }
-        let is_end = |at: usize| {
-            let mut rest = text.chars_at(at + 1).take_while(|c| *c != '\n');
-            let is_after_space = at == 0 || text.get_char(at - 1).is_some_and(char::is_whitespace);
-            is_after_space && rest.all(|c| c.is_whitespace() || "#*_~`".contains(c))
-        };
-        (change.start..change.start + change.inserted)
-            .rev()
-            .find(|at| is_sign(*at) && is_end(*at))
+        let start = text.line_to_char(line);
+        let line: Vec<char> = text.line(line).chars().collect();
+        let end = line.iter().rposition(|c| !c.is_whitespace() && !"*_~`".contains(*c))?;
+        let sign = line[..=end].iter().rposition(|c| *c != '#')?;
+        let is_after_space = sign == 0 || line[sign - 1].is_whitespace();
+        // New text can end right before it.
+        let is_there = is_after_space || start + sign == doc.selection().head;
+        let written = change.start..change.start + change.inserted;
+        Some(start + sign).filter(|at| is_there && is_sign(*at) && written.contains(at))
     }
 
     /// The space after a backslash that would take the `|` after it into the cell.

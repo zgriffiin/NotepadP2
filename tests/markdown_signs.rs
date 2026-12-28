@@ -69,6 +69,26 @@ fn a_number_sign_stays_in_its_heading() {
             "x\n\n## D:\\#q‸",
             "x\n\nD:\\#q",
         ),
+        ("## «Lot \\»#", &[Paste("C:\\a")], "## C:\\a‸#", "C:\\a#"),
+        (
+            "«a \\#\n\n## b \\#»",
+            &[BOLD],
+            "**«a \\#**\n\n## **b #»**",
+            "a \\#\n\nb #",
+        ),
+        // Lines that share bold text change together.
+        (
+            "x #\n**a‸\nb**",
+            &[Run("Heading 1")],
+            "# x \\#\n# **a**‸\n# **b**",
+            "x #\na\nb",
+        ),
+        (
+            "**a‸\nb** c\ny #",
+            &[Run("Heading 1")],
+            "# **a**‸\n# **b** c\n# y \\#",
+            "a\nb c\ny #",
+        ),
         ("‸", &[Paste("# One #")], "# One #‸", "One"),
         // A list moves the lines in its item, and their headings stay as they are.
         (
