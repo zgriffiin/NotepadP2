@@ -35,6 +35,25 @@ fn a_number_sign_stays_in_its_heading() {
         ("## «Lot \\#»", &[BOLD], "## **«Lot #»**", "Lot #"),
         ("## **«Lot #»**", &[BOLD], "## «Lot \\#»", "Lot #"),
         ("## Lot \\#‸", &[Run("Normal text")], "Lot #‸", "Lot #"),
+        ("a‸", &[Paste("b\n\n# One #")], "a\n\nb\n\n# One #‸", "a\n\nb\n\nOne"),
+        (
+            "«Lot #\n\nPermit #\n\nArea #»",
+            &[Run("Heading 2")],
+            "## «Lot \\#\n\n## Permit \\#\n\n## Area \\#»",
+            "Lot #\n\nPermit #\n\nArea #",
+        ),
+        (
+            "«a\n\n# One #\n\n# Two»",
+            &[BOLD],
+            "**«a**\n\n# **One** #\n\n# **Two»**",
+            "a\n\nOne\n\nTwo",
+        ),
+        // Only this backslash goes, and not one in a path.
+        ("## C:\\#x «y \\#»", &[Type("z")], "## C:\\#x z‸", "C:\\#x z"),
+        ("## C:\\#x «y \\#»", &[BOLD], "## C:\\#x **«y #»**", "C:\\#x y #"),
+        ("## \\#a \\#‸", &[BACK], "## \\#a ‸", "\\#a "),
+        ("# C:\\a\\#1 \\#‸", &[BACK], "# C:\\a\\#1 ‸", "C:\\a\\#1 "),
+        ("# \\\\srv\\#x a« \\#»", &[BACK], "# \\\\srv\\#x a‸", "\\\\srv\\#x a"),
         ("‸", &[Paste("# One #")], "# One #‸", "One"),
         ("# One‸ #", &[BACK], "# On‸ #", "On"),
         (
@@ -44,6 +63,17 @@ fn a_number_sign_stays_in_its_heading() {
             "a b\n\nOne\n\nc",
         ),
     ]);
+}
+
+/// Undo takes a backslash back with the edit that needed it.
+#[test]
+fn one_undo_takes_back_an_edit_and_its_backslash() {
+    let mut app = open("## Permit #12‸");
+    app.press(Key::Backspace);
+    app.press(Key::Backspace);
+    assert_eq!(app.text(), "## Permit \\#");
+    app.ctrl(Key::Z);
+    assert_eq!(app.text(), "## Permit #12");
 }
 
 /// A sign that is typed does not end the look that was chosen for the text.
@@ -56,6 +86,8 @@ fn a_chosen_look_stays_with_a_sign() {
         ("**a‸**", &[Type("*b")], "**a\\*b‸**", "a*b"),
         ("say **a‸** b", &[Type("\\x")], "say **a\\x‸** b", "say a\\x b"),
         ("*a‸*", &[Type("\\")], "*a*\\‸", "a\\"),
+        ("say **«o»ld**", &[Type("\\n")], "say **\\n‸ld**", "say \\nld"),
+        ("say ‸***old***", &[Type("\\n")], "say ***\\n‸old***", "say \\nold"),
         ("say **a‸** b", &[Type("\\ ")], "say **a**\\ ‸ b", "say a\\  b"),
         ("«C:\\temp\\»", &[BOLD], "**«C:\\temp**\\»", "C:\\temp\\"),
         (

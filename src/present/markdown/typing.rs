@@ -236,9 +236,20 @@ impl Markdown {
         let mut in_bold = in_bold.map(|text| self.compose(doc, place, place, text, None));
         // A backslash becomes a part of the bold text with the next letter.
         let is_kept = |change: &Change| change.is_right && (change.pending.is_none() || sign == "\\");
-        in_bold
-            .find(is_kept)
-            .or_else(|| Some(self.compose(doc, place, place, sign, Some(Vec::new()))).filter(is_kept))
+        if let Some(change) = in_bold.find(is_kept) {
+            return Some(change);
+        }
+        // Right before bold text, a backslash becomes a part of it.
+        let open = |at: &usize| {
+            para.spans
+                .iter()
+                .find(|s| s.open.start == *at && !s.open.is_empty())
+                .map(|s| s.open.end)
+        };
+        let next = std::iter::successors(open(&index), open).last();
+        let next = next.map(|at| self.compose(doc, (para, at), (para, at), sign, None));
+        let outside = || self.compose(doc, place, place, sign, Some(Vec::new()));
+        next.filter(is_kept).or_else(|| Some(outside()).filter(is_kept))
     }
 
     /// Pastes text of several lines, which can hold blocks of their own.
@@ -408,7 +419,8 @@ fn is_inside_same(para: &Para, index: usize, text: &str) -> bool {
             inline::Kind::Strong | inline::Kind::Emphasis | inline::Kind::Strike
         );
         let is_end = s.close.start == index;
-        is_tight && ((is_end && sign == '\\') || (is_end || s.open.end == index) && para.text[s.open.start] == sign)
+        let is_before = [s.close.start, s.open.start].contains(&index);
+        is_tight && ((is_before && sign == '\\') || (is_end || s.open.end == index) && para.text[s.open.start] == sign)
     };
     "*_~\\".contains(sign) && para.spans.iter().any(is_beside)
 }

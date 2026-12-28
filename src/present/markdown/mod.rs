@@ -143,7 +143,7 @@ impl Presenter for Markdown {
         if !self.sync_at(doc, &doc.selection().range()) {
             return false;
         }
-        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range()));
+        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range(), Some("")));
         let done = self.press(doc, key, modifiers);
         self.settle(doc, ends);
         doc.join_steps(steps);
@@ -157,7 +157,7 @@ impl Presenter for Markdown {
         if !is_letter && !self.sync_at(doc, &range) {
             return false;
         }
-        let ends = self.ends(doc, &range);
+        let ends = self.ends(doc, &range, Some(text));
         let (steps, was_saved, place) = (doc.steps(), !doc.is_modified(), (doc.version(), range.start));
         let done = self.put(doc, range, text, kind);
         self.settle(doc, ends);
@@ -181,7 +181,7 @@ impl Presenter for Markdown {
             // Not a key that is typed, so it can wait for the text to be read.
             self.lines.read_all(doc.text());
         }
-        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range()));
+        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range(), None));
         self.change(doc, format);
         self.settle(doc, ends);
         doc.join_steps(steps);

@@ -14,6 +14,8 @@ pub struct Ends {
     version: u64,
     /// True for text without any signs that close a heading.
     is_open: bool,
+    /// True when all of the lines get another look.
+    is_look: bool,
     /// The place of such a backslash.
     escaped: Option<usize>,
 }
@@ -26,19 +28,23 @@ fn closing(here: &Here) -> Option<usize> {
 }
 
 impl Markdown {
-    /// How the lines of a range end before an edit. `None` for a very long line.
-    pub fn ends(&self, doc: &Document, range: &Range<usize>) -> Option<Ends> {
+    /// How the lines of a range end before `text` takes its place, or before all of them get another
+    /// look. A heading in a text of several lines stays as it is. `None` for a very long line.
+    pub fn ends(&self, doc: &Document, range: &Range<usize>, text: Option<&str>) -> Option<Ends> {
         if self.is_beside_long(doc, range) {
             return None;
         }
         let (first, last) = (self.here_at(doc, range.start), self.here_at(doc, range.end));
         let is_text = matches!(first.read.kind, Kind::Paragraph | Kind::Heading(_));
-        let mut lines = first.line..=last.line;
-        let is_closed =
-            |line| matches!(self.lines.kind(line), Kind::Heading(_)) && closing(&self.here(doc, line)).is_some();
+        let is_heading = |line: &usize| matches!(self.lines.kind(*line), Kind::Heading(_));
+        // After an edit, the caret is in the first line of the range or in the last with text.
+        let headings = (first.line..=last.line).rev().filter(is_heading);
+        let mut headings = headings.take(if text.is_some() { 1 } else { usize::MAX });
+        let is_closed = closing(&first).is_some() || headings.any(|line| closing(&self.here(doc, line)).is_some());
         Some(Ends {
             version: doc.version(),
-            is_open: is_text && !lines.any(is_closed),
+            is_open: is_text && !is_closed && !text.is_some_and(|text| text.contains('\n')),
+            is_look: text.is_none(),
             escaped: self.escaped_end(doc, &last).or_else(|| self.escaped_end(doc, &first)),
         })
     }
@@ -75,15 +81,17 @@ impl Markdown {
             return;
         }
         let mut edits: Vec<Edit> = self.cell_end(doc, caret).into_iter().collect();
-        let (first, last) = (self.here_at(doc, change.start), self.here_at(doc, caret));
-        let is_other = first.line != last.line;
-        for here in [Some(first), Some(last).filter(|_| is_other)].into_iter().flatten() {
-            if let Some(sign) = closing(&here).filter(|_| ends.is_open) {
-                let at = here.start + sign;
-                edits.push(Edit::new(at..at, "\\"));
-            }
+        let line = |at| doc.text().char_to_line(at);
+        let mut lines = vec![line(change.start), line(caret)];
+        if ends.is_look {
+            lines = (lines[0]..=line(change.start + change.inserted)).collect();
         }
-        if let Some(sign) = ends.escaped.and_then(|at| self.moved_sign(doc, &change, at)) {
+        lines.dedup();
+        for line in lines.into_iter().filter(|_| ends.is_open) {
+            let here = self.here(doc, line);
+            edits.extend(closing(&here).map(|sign| Edit::new(here.start + sign..here.start + sign, "\\")));
+        }
+        if let Some(sign) = ends.escaped.and_then(|at| Self::moved_sign(doc, &change, at)) {
             let line = doc.text().char_to_line(sign);
             let is_followed = |edit: &Edit| doc.text().char_to_line(edit.range.start) == line;
             if edits.iter().any(is_followed) || !self.is_escape(doc, sign) {
@@ -100,23 +108,27 @@ impl Markdown {
         };
         let selection = doc.selection();
         let selection = Selection::new(moved(selection.anchor), moved(selection.head));
+        let steps = doc.steps();
         doc.apply(edits, selection, Whole::Whole);
+        // One undo takes this back with the edit.
+        doc.join_steps(steps.saturating_sub(1));
         self.sync(doc);
         if let Some(pending) = &mut self.pending {
             (pending.at, pending.version) = (selection.head, doc.version());
         }
     }
 
-    /// Where the backslash of a `#` is after a change: the last one in the line of the caret when
-    /// the change wrote it again.
-    fn moved_sign(&self, doc: &Document, change: &Change, at: usize) -> Option<usize> {
+    /// Where the backslash of a `#` is after a change: the last one in the new text when the change
+    /// wrote it again.
+    fn moved_sign(doc: &Document, change: &Change, at: usize) -> Option<usize> {
         let text = doc.text();
         let is_sign = |at: usize| text.get_char(at) == Some('\\') && text.get_char(at + 1) == Some('#');
         if !(change.start..change.start + change.removed).contains(&at) {
             return Some(change.moved(at)).filter(|at| is_sign(*at));
         }
-        let here = self.here_at(doc, doc.selection().head);
-        (here.start..here.end()).rev().find(|at| is_sign(*at))
+        (change.start..change.start + change.inserted)
+            .rev()
+            .find(|at| is_sign(*at))
     }
 
     /// The space after a backslash that would take the `|` after it into the cell.
