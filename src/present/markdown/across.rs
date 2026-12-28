@@ -242,6 +242,9 @@ impl Markdown {
             prefix = prefix_of(&inside.containers()[..depth]);
             start = first.start;
             gap += &prefix;
+        } else if first.is_empty() {
+            // More spaces before the text could make code of it.
+            start = start.min(first.text_start());
         }
         let caret = start + gap.chars().count();
         // Spans that the range cuts in two keep their signs.

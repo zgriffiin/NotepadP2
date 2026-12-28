@@ -290,6 +290,7 @@ fn enter_at_the_end_of_a_line_starts_a_paragraph_there() {
 fn delete_on_an_empty_line_keeps_the_sign_of_the_next_one() {
     check(&[
         ("‸\n# Title", &[DELETE], "# ‸Title", "Title"),
+        ("-   \t‸\n\n## **b**", &[DELETE], "- ‸**b**", "• b"),
         ("«a\n\n# »H", &[DELETE], "# ‸H", "H"),
         ("‸\n- a\n- b", &[DELETE], "- ‸a\n- b", "• a\n• b"),
         ("‸\n> a", &[DELETE], "> ‸a", "a"),
