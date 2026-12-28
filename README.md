@@ -9,9 +9,7 @@
 Notes, Markdown, XML, JSON, SQL and logs, in tabs that come back every time you open the app.<br>
 Free and open source, also for use at work. No account and no cloud.
 
-Version 0.10 is the first public release.
-
-[![Download for Windows](https://img.shields.io/badge/Download-NotepadP2%200.10-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/NotepadP2/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-NotepadP2%200.20-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/NotepadP2/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![MIT license](https://img.shields.io/badge/license-MIT-2e9d6a)
@@ -32,11 +30,11 @@ Many people keep a text editor such as Notepad++ open all day with dozens of tab
 | ⚡ **Fast** | The window opens in a fraction of a second, and typing and scrolling stay smooth, even in an XML file that is a single line of two million characters. |
 | 🛡️ **Keeps your notes** | Close the app or restart the PC without saving anything: your notes and unsaved changes come back. After a crash or a power cut, at most the last few seconds are missing. |
 | 🎯 **Simple** | Every command is in one searchable list. Press Ctrl+Shift+P, or click **…**, and type what you want to do. |
-| 🔒 **Private** | NotepadP2 sends your text nowhere. It does not connect to the internet, has no account and collects no usage data. |
+| 🔒 **Private** | NotepadP2 sends your text nowhere. It has no account, collects no usage data, and connects to the internet only to look for updates, if you turn that on. |
 
 ## Install
 
-1. Open the [latest release](https://github.com/zgriffiin/NotepadP2/releases/latest) and, under "Assets", click **`NotepadP2-setup-0.10.0.exe`**.
+1. Open the [latest release](https://github.com/zgriffiin/NotepadP2/releases/latest) and, under "Assets", click **`NotepadP2-setup-0.20.0.exe`**.
 2. Run it, and choose to install only for you (no admin rights) or for all users of the PC (needs admin rights).
 3. On the last page, choose to open Windows Settings if you want NotepadP2 to open your text files by default, and select NotepadP2 there for each file type you want. Windows does not let an app set that by itself.
 
@@ -44,7 +42,7 @@ NotepadP2 needs 64-bit Windows 10 or 11 and a graphics driver with OpenGL suppor
 
 **Windows warning:** the installer is not code-signed yet, so Microsoft Defender SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. On a PC that your organization manages, "Run anyway" may be missing. In that case, ask your IT department; the source code is on this page, and the SHA-256 checksum of the installer is on the release page.
 
-**Update:** run the newer installer. It closes NotepadP2 and opens it again with your notes and unsaved changes. NotepadP2 does not look for updates by itself. To hear about new versions, choose **Watch > Custom > Releases** at the top of this page (needs a GitHub account). To change between an installation only for you and one for all users, uninstall first.
+**Update:** in Settings (Ctrl+comma), turn on **Check for updates**. It is off until you do. Each time NotepadP2 starts, it then asks GitHub for the latest version and tells you when there is a newer one. **Update now** downloads the installer, checks the publisher's signature, and opens the new version with your notes and unsaved changes. You can also run a newer installer yourself. Version 0.10 has no update check, so install 0.20 over it once. To change between an installation only for you and one for all users, uninstall first.
 
 **Uninstall:** use Settings > Apps > Installed apps. Your settings and your unsaved notes stay in `%APPDATA%\NotepadP2`, and are there again when you install NotepadP2 later. Delete that folder to remove them permanently.
 
@@ -141,7 +139,7 @@ NotepadP2 is a native Windows program written in Rust with egui. To build it, yo
 cargo build --release
 ```
 
-This writes `target\release\notepadp2.exe`. `powershell -NoProfile -File scripts/check.ps1` runs the checks that every change must pass. `powershell -NoProfile -File scripts/build-installer.ps1` builds the installer and needs Inno Setup 6.7 or later.
+This writes `target\release\notepadp2.exe`. `powershell -NoProfile -File scripts/check.ps1` runs the checks that every change must pass. `powershell -NoProfile -File scripts/build-installer.ps1` builds the installer and needs Inno Setup 6.7 or later. `scripts/sign-release.ps1` signs a release, and needs the publisher's key.
 
 [docs/product.md](docs/product.md) describes what the app does and why, and [AGENTS.md](AGENTS.md) how the code is organized.
 

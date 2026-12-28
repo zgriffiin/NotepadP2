@@ -44,6 +44,8 @@ pub struct Settings {
     pub zoom: f32,
     pub line_numbers: bool,
     pub print_footer: PrintFooter,
+    /// Look for a newer version each time the app starts.
+    pub update_check: bool,
     /// The width of the tab bar on the right.
     pub tabs_width: f32,
     /// The names of the commands last run from the commands box, the newest first.
@@ -61,6 +63,7 @@ impl Default for Settings {
             zoom: 1.0,
             line_numbers: true,
             print_footer: PrintFooter::default(),
+            update_check: false,
             tabs_width: 230.0,
             recent_commands: Vec::new(),
             window: None,

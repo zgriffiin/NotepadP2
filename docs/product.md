@@ -89,6 +89,9 @@ It is made for somebody who has dozens of tabs open, for months. Most tabs are n
 - A newer setup updates the app: it closes NotepadP2 and opens it again with all tabs and text.
 - Uninstalling keeps the settings and all text that is not saved to a file. They are there again after the next install.
 
-### Later in version 1
+### Updates
 
-- An optional update check, as in Folio. It would be off until the user turns it on. It waits for a decision by the owner.
+- "Check for updates" in Settings is off until the user turns it on (decided by the owner on December 28, 2026: the same as in Folio). NotepadP2 connects to the internet for nothing else.
+- When it is on, NotepadP2 asks GitHub for the latest release at each start, in the background, and offers a newer one over the foot of the window. A check that fails is not reported. The offer takes no keyboard focus, and waits while the app says something else.
+- "Update now" downloads the setup and starts it only if the publisher signed it. The setup closes NotepadP2 and opens it again with all tabs and text, for the same users as before. "Not now" takes the offer away until the next start.
+- A copy that no setup installed gets a link to the release page instead, and so does everybody when a release has no signature.

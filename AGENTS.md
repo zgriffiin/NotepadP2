@@ -29,6 +29,7 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - **A save never replaces a version it has not seen.** `Tab::disk` and `Tab::outside.base` are what the file held last (`src/app/outside.rs`); `files::save` compares them with the disk first. Send every save through `App::save_tab`.
 - There is one window for each data folder (`src/instance`), held by a named mutex, so a run with its own `APPDATA` is separate from the user's window.
 - Something to do whose name is only known at run time, such as a recent file, is an `Extra` (`commands::extras`).
+- **The update check** (`src/update/`, `src/app/updates.rs`) is the only code that uses the network, and only when `Settings::update_check` is on. What it reaches outside the app is in `update::Outside`, which tests replace. No setup starts without a valid signature of its checksum.
 - **Colors** come from the small scanners in `src/syntax/`: one shape for all languages, with tables in `words.rs`. Pairs, sections, errors and Format are in `src/structure/`, which reads the whole text and so runs on a thread (`src/app/structure.rs`). Any kind of text can have sections that collapse: give them to `View::set_sections`.
 - **Printing** (`src/print/`) shows the text with the same presenters, in an egui context without a window on a thread, one frame for each sheet of paper (`sheets.rs`, `src/view/on_paper.rs`). `page.rs` turns the shapes of that frame into text and simple forms, which `gdi.rs` draws on the printer. A presenter that draws a new kind of shape needs it in `page.rs`; `Look::fits` is true on paper, where nothing may be wider than the page.
 - What opens in front of the text (the commands box, "Go to line", Settings) is a `Front` (`src/app.rs`), one at a time, drawn with `widgets::in_front`. Colors come from `theme::Palette`; text needs a contrast of 4.5 to 1.
@@ -38,6 +39,15 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - **What a tab must remember after a restart is in `Record`** (`src/app/saved.rs`, which also says which files are written and in what order), and its change is in `App::fingerprint` (`src/app/session.rs`). A text leaves the disk when its tab is in neither `app.tabs` nor `app.closed`, so close tabs with `App::close_tab` only. A tab with `loading` set has no text yet.
 - Text on screen follows the `ui-ux` skill. Icons come from the Windows icon font.
 - Pin new crates to versions at least 48 hours old, and prefer a small amount of code to a new crate.
+
+## Releases
+
+Each release needs the owner's approval. The version is in `Cargo.toml`, `Cargo.lock` and `README.md` (the badge and the name of the setup).
+
+1. Merge the version, run the workflow "Installer" on `main`, and download its artifact. Never publish a setup built on the owner's PC, because it contains his Windows account name.
+2. `scripts/sign-release.ps1 -Setup <the setup>`. The owner types the password of the key: ask with `request_secret` (`delivery: "file"`), give it to the script on stdin, and delete the file.
+3. Publish `v<version>` with the setup, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig`, and put the checksum in the notes too. Without the signature, "Update now" does not work.
+4. `gh workflow run installer.yml -f update=true` updates an old version to the published one.
 
 ## Commits
 

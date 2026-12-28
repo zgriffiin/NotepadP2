@@ -7,7 +7,7 @@ use crate::view::Options;
 use crate::widgets::{Kind, button, says_itself};
 use crate::{
     commands, ui_ask, ui_commands, ui_find, ui_go_to_line, ui_link, ui_menu, ui_notice, ui_problem, ui_settings,
-    ui_tabs,
+    ui_tabs, ui_update,
 };
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, Id, Key, Margin, Response, RichText, Stroke, Ui, ViewportCommand, vec2,
@@ -33,6 +33,7 @@ impl eframe::App for App {
         self.open(dropped);
         self.open_received(ctx);
         self.finish_file_work();
+        self.start_ready_update();
         self.watch_files(ctx);
         self.keep_window_place(ctx);
         // A question waits for its answer.
@@ -44,7 +45,10 @@ impl eframe::App for App {
         // Escape dismisses what the app says once nothing else is open that it closes.
         if !self.dialog_open() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.problems.is_empty() {
-                self.message.take_if(|message| message.can_dismiss());
+                match &self.message {
+                    None => self.updates.dismiss(),
+                    Some(_) => drop(self.message.take_if(|message| message.can_dismiss())),
+                }
             } else {
                 self.dismiss_problems();
             }
@@ -128,10 +132,11 @@ fn messages(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let above = 20.0 + app.find.height;
     let height = problems(app, ctx, p, above);
     message(app, ctx, p, above + height);
+    ui_update::offer(app, ctx, p, above);
 }
 
 /// Shows `contents` in a frame that ends so far above the foot. Returns its height too.
-fn over_foot<R>(
+pub fn over_foot<R>(
     ctx: &egui::Context,
     name: &str,
     above: f32,

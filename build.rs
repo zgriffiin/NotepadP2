@@ -16,5 +16,9 @@ fn main() {
         if let Err(error) = resource.compile() {
             panic!("Could not add the icon and version information to notepadp2.exe: {error}");
         }
+        // Windows loads WinHTTP only at an update check, not at every start. `update::net` loads it
+        // from System32 before the first call.
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winhttp.dll");
+        println!("cargo:rustc-link-lib=delayimp");
     }
 }

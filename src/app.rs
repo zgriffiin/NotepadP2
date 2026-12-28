@@ -16,6 +16,7 @@ pub mod session;
 pub mod structure;
 pub mod tabs;
 pub mod text;
+pub mod updates;
 
 use crate::commands::Command;
 use crate::instance::Inbox;
@@ -38,6 +39,7 @@ use std::collections::VecDeque;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 pub use tabs::Tab;
+use updates::Updates;
 
 /// Something the UI asks for, done after the frame is drawn.
 pub type Later = Box<dyn FnOnce(&mut App, &egui::Context)>;
@@ -63,6 +65,7 @@ pub struct App {
     pub(crate) questions: VecDeque<Question>,
     pub(crate) structure: structure::Work,
     printing: print::Printing,
+    pub(crate) updates: Updates,
     pub(crate) front: Option<Front>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) window: WindowPlace,
@@ -146,6 +149,7 @@ impl App {
             questions: VecDeque::new(),
             structure: structure::Work::default(),
             printing: print::Printing::new(cc),
+            updates: Updates::default(),
             front: None,
             menu: None,
             window: WindowPlace::default(),
