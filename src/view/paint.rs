@@ -20,9 +20,16 @@ impl View {
     pub(super) fn paint(&self, cx: Cx<'_>, frame: Rect, p: &Palette, focused: bool) {
         let painter = cx.ui.painter();
         painter.rect_filled(frame, 0.0, p.surface);
-        let text = cx.ui.painter().with_clip_rect(
-            Rect::from_x_y_ranges(cx.area.left() - 4.0..=frame.right(), frame.y_range()).intersect(cx.ui.clip_rect()),
-        );
+        // Without line numbers, the space before the text has room for long numbers of a list.
+        let left = if self.numbered {
+            cx.area.left() - 4.0
+        } else {
+            frame.left()
+        };
+        let text = cx
+            .ui
+            .painter()
+            .with_clip_rect(Rect::from_x_y_ranges(left..=frame.right(), frame.y_range()).intersect(cx.ui.clip_rect()));
         let selection = cx.doc.selection();
         // The match a search is at has a color of its own, which stays clear without this one.
         let found = &self.marks[Layer::CurrentMatch as usize];

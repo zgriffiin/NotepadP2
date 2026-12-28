@@ -262,6 +262,10 @@ impl View {
         }
         let spaces = cx.doc.text().chars_at(start).take_while(|c| *c == ' ' || *c == '\t');
         let text_start = start + spaces.count();
+        if laid.room(text_start - at.start).0 > left {
+            // Past the spaces of an empty cell, the caret would show in the next one.
+            return start;
+        }
         if from == text_start { start } else { text_start }
     }
 }

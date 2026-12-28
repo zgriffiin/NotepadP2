@@ -4,7 +4,7 @@
 use super::index::{At, Estimate, Index};
 use super::laid::Laid;
 use super::{Placed, lay_out, paint};
-use crate::doc::{Change, Document};
+use crate::doc::Document;
 use crate::present::{Kind, Look, Presenter};
 use eframe::egui::{Rect, Ui, vec2};
 use std::ops::Range;
@@ -37,15 +37,7 @@ impl OnPaper {
     /// Shows the text of `doc`, or the part `only` of it.
     pub fn new(doc: Document, kind: Kind, only: Option<Range<usize>>, look: Look) -> Self {
         let mut presenter = kind.presenter();
-        // Reads all of a long text now, and not on a thread while its start is shown.
-        presenter.changed(
-            &doc,
-            Change {
-                start: 0,
-                removed: 0,
-                inserted: 0,
-            },
-        );
+        presenter.read_all(&doc);
         let estimate = Estimate {
             chars_per_row: 1.0,
             row_height: 1.0,

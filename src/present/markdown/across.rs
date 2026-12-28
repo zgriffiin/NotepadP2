@@ -3,7 +3,9 @@
 
 use super::Markdown;
 use super::blocks::Kind;
-use super::edit::{Here, make, prefix_of, smallest};
+use super::compose::after_spaces;
+use super::edit::{Here, make, moved, prefix_of, smallest};
+use super::escape::Place;
 use super::para::Para;
 use super::signs;
 use super::typing::SIGNS;
@@ -23,7 +25,7 @@ impl Markdown {
     /// True for a line of a block that needs its first and last lines.
     fn is_solid(&self, line: usize) -> bool {
         match self.lines.kind(line) {
-            Kind::TableHead | Kind::TableRule | Kind::TableRow => true,
+            Kind::TableHead | Kind::TableRule | Kind::TableRow | Kind::WideRow => true,
             Kind::FenceOpen | Kind::FenceClose | Kind::FrontEdge | Kind::Front => true,
             Kind::Code => self.lines.block(line).len() > 1,
             _ => false,
@@ -32,7 +34,10 @@ impl Markdown {
 
     /// True for a line that a table or code can do without.
     fn is_spare(&self, line: usize) -> bool {
-        matches!(self.lines.kind(line), Kind::TableRow | Kind::Code | Kind::Front)
+        matches!(
+            self.lines.kind(line),
+            Kind::TableRow | Kind::WideRow | Kind::Code | Kind::Front
+        )
     }
 
     /// The positions of a block, from its first to its last character.
@@ -117,8 +122,7 @@ impl Markdown {
         if first.is_part {
             (edits, caret) = self.cut(doc, &first.block, first.pos..from);
         } else if let Some(para) = self.para_at(doc, first.pos) {
-            let end = para.text.len();
-            let change = self.compose(doc, (&para, para.index(first.pos)), (&para, end), "", None);
+            let change = self.without(doc, &para, para.index(first.pos)..para.text.len());
             // Signs before the deleted text can go with it.
             caret = change.caret;
             edits.extend(change.edit);
@@ -132,7 +136,7 @@ impl Markdown {
         if last.is_part {
             edits.extend(self.cut(doc, &last.block, to..last.pos).0);
         } else if let Some(para) = self.para_at(doc, last.pos) {
-            let change = self.compose(doc, (&para, 0), (&para, para.index(last.pos)), "", None);
+            let change = self.without(doc, &para, 0..para.index(last.pos));
             edits.extend(change.edit);
         }
         edits.retain(|e| doc.slice(e.range.clone()) != e.text);
@@ -143,8 +147,8 @@ impl Markdown {
     fn insert_after(&mut self, doc: &mut Document, text: &str, kind: doc::Kind) -> bool {
         self.sync(doc);
         let at = doc.selection().head;
-        if !text.is_empty() && !self.put(doc, at..at, text, doc::Kind::Whole) {
-            crate::edits::replace(doc, at..at, text, kind);
+        if !text.is_empty() {
+            self.put_any(doc, at..at, text, kind);
         }
         true
     }
@@ -158,11 +162,42 @@ impl Markdown {
         };
         let (left, right) = (para(range.start), para(range.end));
         match (&left, &right) {
+            (_, Some(right)) if self.keeps_sign(doc, &range, left.as_ref(), right) => {
+                self.delete_above(doc, &range, kind);
+            }
             (Some(left), Some(right)) => return self.join(doc, &range, left, right, text, kind),
             (None, Some(right)) if range.end >= right.start() => self.delete_from_gap(doc, &range, right, kind),
             _ => self.delete_to_gap(doc, range, left.as_ref(), kind),
         }
         self.insert_after(doc, text, kind)
+    }
+
+    /// True when the range has all of the text before a heading, an item or a quote, which then stays
+    /// one.
+    fn keeps_sign(&self, doc: &Document, range: &Range<usize>, left: Option<&Para>, right: &Para) -> bool {
+        let (first, last) = (self.here_at(doc, range.start), self.here_at(doc, range.end));
+        let is_item = last.read.item.is_some() && first.read.item.is_none();
+        let is_inside = last.containers().len() > first.containers().len();
+        let has_sign = is_item || is_inside || matches!(last.read.kind, Kind::Heading(_));
+        let is_whole = range.start <= left.map_or(first.text_start(), Para::start);
+        has_sign && is_whole && range.end == right.start()
+    }
+
+    /// Deletes the lines before the one at the end of the range.
+    fn delete_above(&self, doc: &mut Document, range: &Range<usize>, kind: doc::Kind) {
+        let (first, last) = (self.here_at(doc, range.start), self.here_at(doc, range.end));
+        let is_apart = first.line == 0 || self.is_blank(first.line - 1);
+        let gap = if is_apart || !(first.line..last.line).any(|line| self.is_blank(line)) {
+            String::new()
+        } else {
+            let outer = last.containers().len() - usize::from(last.read.item.is_some());
+            prefix_of(&last.containers()[..outer]).trim_end().to_owned() + "\n"
+        };
+        let gone = first.start..last.start;
+        let mut edits = vec![Edit::new(gone.clone(), gap)];
+        edits.extend(self.left_behind(doc, &gone, true));
+        let caret = moved(&edits, range.end);
+        make(doc, edits, caret, kind);
     }
 
     /// Puts the rest of one paragraph after the start of another.
@@ -182,11 +217,13 @@ impl Markdown {
         let change = self.compose(doc, (left, a), (right, b), text, None);
         let mut more = self.left_behind(doc, range, false);
         let (here, kept) = (self.here_at(doc, range.end), self.here_at(doc, range.start));
-        let was_heading = matches!(here.read.kind, Kind::Heading(_));
-        if was_heading || here.containers() != kept.containers() {
+        let heading_end = self.heading_end(doc, right);
+        if heading_end.is_some() || here.containers() != kept.containers() {
             let next = self.lines.block(here.line).end;
             more.splice(0..0, self.gap_before(doc, next, kept.containers().len()));
         }
+        // What made a heading of the text goes.
+        more.splice(0..0, heading_end.map(|end| Edit::new(end, "")));
         self.then_insert(doc, change, more, rest, kind)
     }
 
@@ -205,11 +242,20 @@ impl Markdown {
             prefix = prefix_of(&inside.containers()[..depth]);
             start = first.start;
             gap += &prefix;
+        } else if first.is_empty() {
+            // More spaces before the text could make code of it.
+            start = start.min(first.text_start());
         }
         let caret = start + gap.chars().count();
         // Spans that the range cuts in two keep their signs.
-        let rest = gap + &self.rest_of(doc, right, right.index(range.end), &format!("\n{prefix}"));
-        let edit = smallest(doc, start..right.end().max(range.end), &rest);
+        let index = right.index(range.end);
+        let rest = gap + &self.rest_of(doc, right, index, &format!("\n{prefix}"));
+        let mut end = right.end().max(range.end);
+        if after_spaces(right, index) == right.text.len() || matches!(inside.read.kind, Kind::Heading(_)) {
+            // The closing signs would show, and the line under a heading would be a rule.
+            end = self.heading_end(doc, right).map_or(end, |signs| signs.end);
+        }
+        let edit = smallest(doc, start..end, &rest);
         let more = self.left_behind(doc, range, false);
         make(doc, edit.into_iter().chain(more).collect(), caret, kind);
     }
@@ -306,16 +352,23 @@ impl Markdown {
             return (edits.into_iter().collect(), range.start);
         }
         let (mut edits, mut caret) = (Vec::new(), None);
-        for line in block.clone().filter(|&l| self.lines.kind(l) != Kind::TableRule) {
+        let text = doc.text();
+        let lines = text.char_to_line(range.start)..text.char_to_line(range.end) + 1;
+        let lines = lines.start.max(block.start)..lines.end.min(block.end);
+        for line in lines.filter(|&l| self.lines.kind(l) != Kind::TableRule) {
             let here = self.here(doc, line);
-            if here.end() <= range.start || here.start >= range.end {
+            if here.end() < range.start || here.start >= range.end {
                 continue;
             }
             for cell in signs::cells(&here.chars, here.read.text.clone()) {
-                let para = Para::new(&self.lines, &here.chars, cell, here.start);
+                let cell = signs::reach(&here.chars, cell, range.start.saturating_sub(here.start));
+                let para = Para::new(&self.lines, &here.chars, cell, here.start, Place::Cell);
                 let (a, b) = (para.index(range.start), para.index(range.end));
+                if para.end() == range.start {
+                    caret = Some(range.start);
+                }
                 if a < b && para.start() < range.end && para.end() > range.start {
-                    let change = self.compose(doc, (&para, a), (&para, b), "", None);
+                    let change = self.without(doc, &para, a..b);
                     caret = caret.or(Some(change.caret));
                     edits.extend(change.edit);
                 }

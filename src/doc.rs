@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// Typing that pauses longer than this starts a new undo step.
-const TYPING_PAUSE: Duration = Duration::from_secs(2);
+pub const TYPING_PAUSE: Duration = Duration::from_secs(2);
 /// How much text that other programs replaced is kept for undo, in bytes.
 const REPLACED_KEPT: usize = 64 << 20;
 /// How many changes are kept for views to catch up on, besides those of the last step.

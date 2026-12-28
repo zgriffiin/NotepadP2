@@ -2,11 +2,19 @@
 
 use super::Markdown;
 use super::blocks::{self, Kind};
+use super::compose::after_spaces;
 use super::edit::{Here, make, prefix_of};
+use super::items::wider;
+use super::lines::text_of;
+use super::para::Para;
 use super::rich::Rich;
 use super::signs;
 use crate::doc::{self, Document, Edit, Selection};
+use crate::edits::{selected_lines, selects_lines};
 use eframe::egui::{Key, Modifiers};
+
+/// How many lines are looked at for the start or the end of other code.
+const MOST_CODE: usize = 10_000;
 
 impl Markdown {
     pub fn press(&mut self, doc: &mut Document, key: Key, modifiers: Modifiers) -> bool {
@@ -22,9 +30,7 @@ impl Markdown {
             Key::Enter => {
                 if !doc.selection().is_empty() {
                     let range = doc.selection().range();
-                    if !self.put(doc, range.clone(), "", doc::Kind::Whole) {
-                        crate::edits::replace(doc, range, "", doc::Kind::Whole);
-                    }
+                    self.put_any(doc, range, "", doc::Kind::Whole);
                     self.sync(doc);
                     if !self.enter(doc, modifiers.shift) {
                         crate::edits::new_line(doc);
@@ -34,7 +40,7 @@ impl Markdown {
                 self.enter(doc, modifiers.shift)
             }
             Key::Backspace if doc.selection().is_empty() => self.backspace(doc),
-            Key::Delete if doc.selection().is_empty() => self.delete_rule(doc),
+            Key::Delete if doc.selection().is_empty() => self.delete_rule(doc) || self.is_past_cell(doc),
             Key::Tab => self.tab(doc, modifiers.shift),
             _ => false,
         }
@@ -46,7 +52,12 @@ impl Markdown {
         match here.read.kind {
             Kind::Blank => self.enter_on_blank(doc, &here),
             Kind::Paragraph | Kind::Heading(_) => return self.enter_in_text(doc, &here, at, shift),
-            Kind::TableHead | Kind::TableRow => self.enter_in_table(doc, &here, at),
+            Kind::TableHead | Kind::TableRow | Kind::WideRow => self.enter_in_table(doc, &here, at),
+            Kind::FenceOpen if self.lacks_end(doc, &here) => close_fence(doc, &here),
+            // The caret goes there as soon as the signs of new code do not show any more.
+            Kind::Code if here.is_empty() && self.is_new_code(doc, here.line) => {
+                close_fence(doc, &self.here(doc, here.line - 1));
+            }
             Kind::Code | Kind::FenceOpen => {
                 let content = &here.chars[here.read.text.clone()];
                 let spaces = content.iter().take_while(|c| c.is_whitespace());
@@ -68,23 +79,40 @@ impl Markdown {
             Kind::Rule | Kind::FenceClose | Kind::Underline(_) | Kind::TableRule => {
                 self.insert_below(doc, &here, "");
             }
-            Kind::FenceAlone => {
-                // The end of the code comes with its start.
-                let prefix = here.prefix();
-                let sign: String = here.chars[here.read.text.clone()].iter().collect();
-                let sign: String = sign.trim_start().chars().take_while(|c| "`~".contains(*c)).collect();
-                let caret = here.end() + 1 + prefix.chars().count();
-                let text = format!("\n{prefix}\n{prefix}{sign}");
-                make(
-                    doc,
-                    vec![Edit::new(here.end()..here.end(), text)],
-                    caret,
-                    doc::Kind::Whole,
-                );
-            }
+            Kind::FenceAlone => close_fence(doc, &here),
             _ => return false,
         }
         true
+    }
+
+    fn is_new_code(&self, doc: &Document, line: usize) -> bool {
+        let start = line.checked_sub(1).map(|line| self.here(doc, line));
+        start.is_some_and(|start| start.read.kind == Kind::FenceOpen && self.lacks_end(doc, &start))
+    }
+
+    /// True for the start of new code that has the end of other code further down as its own. An
+    /// empty line after it tells it from code that was there before.
+    fn lacks_end(&self, doc: &Document, here: &Here) -> bool {
+        let block = self.lines.block(here.line);
+        let sign = |line: usize| {
+            let text = text_of(doc.text(), line);
+            let start = text.iter().position(|c| !c.is_whitespace() && *c != '>')?;
+            signs::fence(&text[start..]).map(|(sign, _, alone)| (sign, alone))
+        };
+        let own = sign(here.line).map(|(sign, _)| sign);
+        let is_empty = |line: usize| text_of(doc.text(), line).iter().all(|c| c.is_whitespace() || *c == '>');
+        let holds_start = || {
+            let inside = (block.start + 1..block.end).take(MOST_CODE);
+            inside.filter_map(sign).any(|(sign, alone)| !alone && own == Some(sign))
+        };
+        let leaves_end = || {
+            let after = (block.end..self.lines.len()).take(MOST_CODE);
+            let mut alone = after.filter(|&line| self.lines.kind(line) == Kind::FenceAlone);
+            alone.any(|line| sign(line).map(|(sign, _)| sign) == own)
+        };
+        // The end of a quote or an item ends its code too.
+        let is_open = self.lines.kind(block.end - 1) != Kind::FenceClose;
+        is_open || (block.len() > 2 && is_empty(here.line + 1) && (holds_start() || leaves_end()))
     }
 
     /// On an empty line of a quote, Enter ends the quote.
@@ -114,12 +142,15 @@ impl Markdown {
             return false;
         };
         let at = at.max(here.text_start());
-        let is_heading = matches!(here.read.kind, Kind::Heading(_));
+        let is_line = matches!(here.read.kind, Kind::Heading(_));
+        // With Shift, a heading with a line under it can get one more line.
+        let is_end = after_spaces(&para, para.index(at)) == para.text.len();
+        let is_heading = is_line || (self.heading_end(doc, &para).is_some() && (!shift || is_end));
         if here.read.item.is_some() && here.is_empty() {
             self.end_list(doc, here);
             return true;
         }
-        if is_heading && at == here.text_start() && !here.is_empty() {
+        if is_heading && at == para.start() && !here.is_empty() {
             let prefix = here.prefix();
             let above = format!("{}\n{prefix}", prefix.trim_end());
             let start = here.start + prefix.chars().count().min(here.read.text.start);
@@ -146,25 +177,73 @@ impl Markdown {
             );
             return true;
         }
-        let start = if shift && !is_heading {
+        if is_heading {
+            self.part_heading(doc, here, &para, at);
+        } else {
+            self.part_text(doc, here, &para, at, shift);
+        }
+        true
+    }
+
+    /// Starts a new paragraph or item at `at`, or with Shift a new line.
+    fn part_text(&mut self, doc: &mut Document, here: &Here, para: &Para, at: usize, shift: bool) {
+        let start = if shift {
             format!("  \n{}", here.prefix())
         } else {
             self.next_start(doc, here)
         };
         let is_item = !start.trim().is_empty() && !shift;
-        let (edit, caret) = self.cut_at(doc, &para, para.index(at), &start);
+        let first = self.here(doc, self.lines.block(here.line).start);
+        let index = para.index(at);
+        // At the end of a line, the lines below it stay lines of their own.
+        let below = if !ends_line(para, index) {
+            String::new()
+        } else if is_item {
+            format!("\n{}{}", here.prefix(), " ".repeat(wider(&first, &start)))
+        } else if shift {
+            format!("\n{}", here.prefix())
+        } else {
+            start.clone()
+        };
+        let (edit, caret) = self.cut_at(doc, para, index, &start, &below);
         let mut edits = vec![edit];
         if is_item {
-            edits.extend(self.count_on(doc, self.lines.block(here.line)));
+            edits.extend(self.after_new_item(doc, &first, &start));
         }
         make(doc, edits, caret, doc::Kind::Whole);
-        true
+    }
+
+    /// Ends a heading at `at`: what comes after that is a paragraph.
+    fn part_heading(&mut self, doc: &mut Document, here: &Here, para: &Para, at: usize) {
+        let last = self.here(doc, self.lines.block(here.line).end - 1);
+        let end = self.heading_end(doc, para).unwrap_or(at..at);
+        let signs = doc.slice(end.clone());
+        let index = para.index(at);
+        let is_end = after_spaces(para, index) == para.text.len();
+        if is_end && !signs.trim().is_empty() {
+            return self.insert_below(doc, &last, "");
+        }
+        let prefix = here.prefix();
+        let gap = format!("\n{}\n{prefix}", prefix.trim_end());
+        let below = if ends_line(para, index) {
+            gap.clone()
+        } else {
+            String::new()
+        };
+        // The line under the heading stays with its first part.
+        let start = if last.line > here.line { signs + &gap } else { gap };
+        let (edit, caret) = self.cut_at(doc, para, index, &start, &below);
+        let mut edits = vec![edit, Edit::new(end, "")];
+        if last.line > here.line {
+            edits.extend(self.gap_before(doc, last.line + 1, here.containers().len()));
+        }
+        make(doc, edits, caret, doc::Kind::Whole);
     }
 
     /// At the start of a heading, an item or a quote, Backspace first takes that away.
     fn backspace(&mut self, doc: &mut Document) -> bool {
         let at = doc.selection().head;
-        let here = self.here_at(doc, at);
+        let mut here = self.here_at(doc, at);
         if matches!(here.read.kind, Kind::TableRow) {
             return self.leave_table(doc, &here);
         }
@@ -174,6 +253,13 @@ impl Markdown {
         let block = self.lines.block(here.line);
         match here.read.kind {
             Kind::Heading(_) => {
+                if let Some(end) = here.chars.get(here.read.text.end..).filter(|end| !end.is_empty()) {
+                    // The signs at its end would show.
+                    let end = here.end() - end.len()..here.end();
+                    make(doc, vec![Edit::new(end, "")], at, doc::Kind::Whole);
+                    self.sync(doc);
+                    here = self.here_at(doc, at);
+                }
                 let item = here.read.item.as_ref().map(|item| &here.chars[..item.marker.end]);
                 let item = item.map(|start| start.iter().collect::<String>().trim_end().to_owned() + " ");
                 match item {
@@ -218,13 +304,14 @@ impl Markdown {
                 let end = cell.map_or(here.start, |cell| cell.end());
                 doc.select(Selection::caret(end));
             }
+            Kind::WideRow => doc.select(Selection::caret(self.here(doc, above).end())),
             _ => return false,
         }
         true
     }
 
     /// Puts other signs before the text of a line.
-    fn set_line(&mut self, doc: &mut Document, here: &Here, prefix: &str) {
+    pub fn set_line(&mut self, doc: &mut Document, here: &Here, prefix: &str) {
         let caret = here.start + prefix.chars().count();
         make(
             doc,
@@ -246,16 +333,16 @@ impl Markdown {
         // What was inside the item moves out with it.
         let depth = here.containers().len().saturating_sub(1);
         let by = here.containers().last().map_or(0, |c| c.indent());
-        let last = if leaves_item {
-            self.items_end(doc, here.line, depth, here.line)
-        } else {
-            end
-        };
+        let items_end = || self.items_end(doc, here.line, depth, here.line);
+        let last = if leaves_item { items_end() } else { end };
         if below {
             let at = self.here(doc, end).start;
             edits.push(Edit::new(at..at, gap));
         }
         edits.extend(self.moved_out(doc, here.line + 1..last, by));
+        if here.is_empty() {
+            edits.extend(self.numbers_without(doc, here, last));
+        }
         edits.sort_by_key(|e| e.range.start);
         make(doc, edits, caret, doc::Kind::Whole);
     }
@@ -305,12 +392,12 @@ impl Markdown {
 
     /// Moves the selected lines of code in or out, after the signs of what the code is in.
     fn tab_in_code(&self, doc: &mut Document, shift: bool) -> bool {
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         let range = doc.selection().range();
         let first = self.here_at(doc, range.start);
         // Home stops after the signs of what the code is in.
         let is_whole = !range.is_empty() && range.start <= first.text_start() && range.end >= first.end();
-        if !shift && !is_whole && !crate::edits::selects_lines(doc) {
+        if !shift && !is_whole && !selects_lines(doc) {
             return false;
         }
         let mut edits = Vec::new();
@@ -334,12 +421,12 @@ impl Markdown {
     fn tab(&mut self, doc: &mut Document, shift: bool) -> bool {
         let selection = doc.selection();
         let here = self.here_at(doc, selection.head);
-        let lines = self.selected_lines(doc);
+        let lines = selected_lines(doc);
         if self.lines.kind(lines.start) == Kind::Code {
             return self.tab_in_code(doc, shift);
         }
         match here.read.kind {
-            Kind::TableHead | Kind::TableRow => {
+            Kind::TableHead | Kind::TableRow | Kind::WideRow => {
                 self.next_cell(doc, &here, selection.head, shift);
                 true
             }
@@ -366,6 +453,32 @@ impl Markdown {
             Rich::new(&para, range, |r| doc.slice(r)).is_empty()
         })
     }
+}
+
+/// True when only signs and spaces are between a place and the end of its line, and the paragraph
+/// goes on below that.
+fn ends_line(para: &Para, index: usize) -> bool {
+    para.text[index..after_spaces(para, index)].contains(&'\n')
+}
+
+/// Goes on after the start of code, and adds its end.
+fn close_fence(doc: &mut Document, here: &Here) {
+    let prefix = here.prefix();
+    let is_sign = |c: &&char| matches!(c, '`' | '~');
+    let sign: String = here
+        .chars
+        .iter()
+        .skip_while(|c| !is_sign(c))
+        .take_while(is_sign)
+        .collect();
+    let caret = here.end() + 1 + prefix.chars().count();
+    let text = format!("\n{prefix}\n{prefix}{sign}");
+    make(
+        doc,
+        vec![Edit::new(here.end()..here.end(), text)],
+        caret,
+        doc::Kind::Whole,
+    );
 }
 
 /// The lines that make a table of a line such as `| a | b |`, when Enter is pressed at its end.

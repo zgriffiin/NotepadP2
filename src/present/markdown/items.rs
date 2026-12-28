@@ -3,8 +3,9 @@
 use super::Markdown;
 use super::blocks::{Container, Kind};
 use super::edit::{Here, make, prefix_of};
-use super::signs;
-use crate::doc::{self, Document, Edit, Selection};
+use super::format::moved_selection;
+use super::signs::{self, Cursor};
+use crate::doc::{self, Document, Edit};
 use std::ops::Range;
 
 impl Markdown {
@@ -13,12 +14,7 @@ impl Markdown {
     pub fn next_start(&self, doc: &Document, here: &Here) -> String {
         let first = self.here(doc, self.lines.block(here.line).start);
         let prefix = here.prefix();
-        let Some(item) = first
-            .read
-            .item
-            .as_ref()
-            .filter(|_| !matches!(here.read.kind, Kind::Heading(_)))
-        else {
+        let Some(item) = first.read.item.as_ref() else {
             return format!("\n{}\n{prefix}", prefix.trim_end());
         };
         let depth = first.containers().len() - 1;
@@ -53,41 +49,78 @@ impl Markdown {
         format!("{gap}\n{outer}{marker}{spaces}{check}")
     }
 
-    /// Gives the items after the one in `block` the next number, as far as they count up.
-    pub fn count_on(&self, doc: &Document, block: Range<usize>) -> Vec<Edit> {
-        let first = self.here(doc, block.start);
-        let depth = first.containers().len().saturating_sub(1);
-        let number = |here: &Here| {
-            let item = here.read.item.as_ref()?;
-            let digits = here.start + item.marker.start..here.start + item.marker.end - 1;
-            Some((doc.slice(digits.clone()).parse::<u32>().ok()?, digits))
-        };
-        let Some((mut last, _)) = number(&first) else {
-            return Vec::new();
-        };
-        let mut edits = Vec::new();
-        let mut line = block.end;
-        while line < self.lines.len() && self.lines.state(line).containers().len() > depth {
-            let here = self.here(doc, line);
-            line += 1;
-            if here.containers().len() != depth + 1 || here.read.item.is_none() {
-                continue;
-            }
-            match number(&here) {
-                Some((next, digits)) if next == last + 1 => {
-                    edits.push(Edit::new(digits, (next + 1).to_string()));
-                    last = next;
-                }
-                _ => break,
-            }
+    /// What changes in the lines after an item when a new one, which starts with `start`, takes
+    /// the lines inside of it and the next number.
+    pub fn after_new_item(&self, doc: &Document, first: &Here, start: &str) -> Vec<Edit> {
+        let depth = first.containers().len() - 1;
+        let end = self.items_end(doc, first.line, depth, first.line);
+        let inside = self.lines.block(first.line).end..end;
+        let mut edits = self.moved_in(doc, inside, depth, wider(first, start));
+        if let Some((number, _)) = number_of(doc, first) {
+            edits.extend(self.count_on(doc, end, depth, number, 1));
         }
         edits
+    }
+
+    /// Adds `by` to the numbers of the items from the line `from` on, as long as they count up
+    /// after `last`. They are inside of `depth` quotes and lists.
+    fn count_on(&self, doc: &Document, from: usize, depth: usize, last: u32, by: i64) -> Vec<Edit> {
+        let (mut line, mut last, mut edits) = (from, last, Vec::new());
+        while line < self.lines.len() && self.lines.state(line).containers().len() > depth {
+            let here = self.here(doc, line);
+            if here.containers().len() != depth + 1 || here.read.item.is_none() {
+                line += 1;
+                continue;
+            }
+            let Some((number, digits)) = number_of(doc, &here).filter(|(n, _)| *n == last.saturating_add(1)) else {
+                break;
+            };
+            let new = (i64::from(number) + by).max(0).to_string();
+            let wider = new.len().saturating_sub(digits.len());
+            let end = self.items_end(doc, line, depth, line);
+            edits.push(Edit::new(digits, new));
+            edits.extend(self.moved_in(doc, line + 1..end, depth, wider));
+            (line, last) = (end, number);
+        }
+        edits
+    }
+
+    /// The numbers from the line `end` on without the item before it.
+    pub fn numbers_without(&self, doc: &Document, here: &Here, end: usize) -> Vec<Edit> {
+        let number = number_of(doc, here).map(|(number, _)| number);
+        number.map_or(Vec::new(), |n| {
+            self.count_on(doc, end, here.containers().len() - 1, n, -1)
+        })
+    }
+
+    /// Moves the lines inside an item to the right when its sign gets wider and one of them would
+    /// be outside of it.
+    fn moved_in(&self, doc: &Document, lines: Range<usize>, depth: usize, by: usize) -> Vec<Edit> {
+        if by == 0 {
+            return Vec::new();
+        }
+        let inside = lines.map(|line| self.here(doc, line)).filter(|here| {
+            let text = here.containers().len() > depth && !here.chars.iter().all(|c| c.is_whitespace());
+            text && room(here, depth) >= here.containers()[depth].indent()
+        });
+        let inside: Vec<Here> = inside.collect();
+        let is_short = |here: &Here| room(here, depth) < here.containers()[depth].indent() + by;
+        if !inside.iter().any(is_short) {
+            return Vec::new();
+        }
+        let by = isize::try_from(by).unwrap_or(0);
+        inside.iter().map(|here| indented(here, by)).collect()
     }
 
     /// An empty item becomes an empty line after the list, or an item of the list around it.
     pub fn end_list(&mut self, doc: &mut Document, here: &Here) {
         let containers = here.containers();
         let outer = &containers[..containers.len() - 1];
+        let before = here.outside();
+        if before.contains(|c: char| c != '>' && !c.is_whitespace()) {
+            // The item around it starts on the same line, and stays.
+            return self.set_line(doc, here, &before);
+        }
         if outer.last().is_some_and(|c| !c.is_quote()) {
             self.shift_items(doc, true);
             return;
@@ -103,6 +136,7 @@ impl Markdown {
         let mut edits = vec![Edit::new(here.start..here.end(), text)];
         let end = self.items_end(doc, here.line, outer.len(), here.line);
         edits.extend(self.moved_out(doc, here.line + 1..end, containers[outer.len()].indent()));
+        edits.extend(self.numbers_without(doc, here, end));
         make(doc, edits, caret, doc::Kind::Whole);
     }
 
@@ -118,9 +152,13 @@ impl Markdown {
         }
         let depth = top.containers().len() - 1;
         let outer = &top.containers()[..depth];
+        // The number of the item that comes before the first one after the move.
+        let above;
         let by = if out {
             // As far as this item is from the one that it is inside of.
-            let far = self.marker_above(doc, &top).unwrap_or(0);
+            let parent = self.parent_of(doc, &top);
+            let far = parent.as_ref().and_then(|parent| far_from(&top, parent)).unwrap_or(0);
+            above = parent.and_then(|parent| shared_number(doc, &parent, &top));
             let parent = outer.last().filter(|c| !c.is_quote());
             parent.map(|c| if far > 0 { far } else { c.indent() })
         } else {
@@ -132,48 +170,71 @@ impl Markdown {
                     .all(|(a, b)| a.is_quote() == b.is_quote())
             });
             let sibling = before.and_then(|s| s.containers().get(depth).copied());
+            // It goes on with the list that is there, or starts one.
+            let inner = before.and_then(|s| s.containers().get(depth + 1).copied());
+            above = Some(
+                inner
+                    .filter(|c| c.sign == top.containers()[depth].sign)
+                    .map_or(0, |c| c.number),
+            );
             sibling.filter(|c| !c.is_quote()).map(|c| c.indent())
         };
         let Some(by) = by else { return true };
         let end = self.items_end(doc, first, depth, last);
-        let mut edits = Vec::new();
-        for line in first..end {
-            let here = self.here(doc, line);
-            if here.chars.iter().all(|c| c.is_whitespace()) {
-                continue;
-            }
-            let by = isize::try_from(by).unwrap_or(0);
-            edits.push(indented(&here, if out { -by } else { by }));
-            if let Some(item) = here.read.item.filter(|_| !out && line == first)
-                && item.marker.len() > 1
-            {
-                // The list inside starts with its own first number.
-                let digits = here.start + item.marker.start..here.start + item.marker.end - 1;
-                if doc.slice(digits.clone()) != "1" {
-                    edits.push(Edit::new(digits, "1"));
-                }
-            }
+        if !out && top.is_empty() && end > last + 1 {
+            // An item without text is none right after the text of another, and what is inside of
+            // this one would become text too.
+            return true;
         }
-        let moved = |at: usize| {
-            let before = edits.iter().filter(|e| e.range.start <= at);
-            before.fold(at, |to, e| {
-                (to + e.text.chars().count()).saturating_sub(e.range.end.min(at) - e.range.start)
-            })
-        };
-        let Selection { anchor, head } = doc.selection();
-        let after = Selection::new(moved(anchor), moved(head));
+        let by = isize::try_from(by).unwrap_or(0);
+        let edits = self.shifted(doc, &top, end, if out { -by } else { by }, above);
+        let after = moved_selection(&edits, doc.selection());
         doc.apply(edits, after, doc::Kind::Whole);
         true
     }
 
-    /// How many columns the sign of an item is from the one of the item that it is inside of.
-    fn marker_above(&self, doc: &Document, here: &Here) -> Option<usize> {
-        let depth = here.containers().len() - 1;
-        let column = |here: &Here| Some(signs::column(&here.chars, here.read.item.as_ref()?.marker.start));
+    /// Moves the items from `top` to the line `end` by so many columns. They get the numbers after
+    /// `above`, and the items after them those that follow.
+    fn shifted(&self, doc: &Document, top: &Here, end: usize, by: isize, above: Option<u32>) -> Vec<Edit> {
+        let depth = top.containers().len() - 1;
+        let (mut edits, mut wider, mut count) = (Vec::new(), 0, 0);
+        // The number that the next one of them has when they count up.
+        let mut next = number_of(doc, top).map(|(number, _)| number);
+        for line in top.line..end {
+            let here = self.here(doc, line);
+            if here.chars.iter().all(|c| c.is_whitespace()) {
+                continue;
+            }
+            let is_moved = here.read.item.is_some() && here.containers().len() == depth + 1;
+            let number = number_of(doc, &here).filter(|(n, _)| is_moved && next == Some(*n));
+            if let (Some((number, digits)), Some(above)) = (number, above) {
+                count += 1;
+                let new = above.saturating_add(count).to_string();
+                wider = isize::try_from(new.len().saturating_sub(digits.len())).unwrap_or(0);
+                edits.push(indented(&here, by));
+                edits.extend((doc.slice(digits.clone()) != new).then(|| Edit::new(digits, new)));
+                next = number.checked_add(1);
+            } else {
+                edits.push(indented(&here, by + if is_moved { 0 } else { wider }));
+            }
+        }
+        if let (Some(above), Some(next), true) = (above, next, count > 0) {
+            let count = i64::from(count);
+            edits.extend(if by < 0 {
+                self.count_on(doc, end, depth - 1, above, count)
+            } else {
+                self.count_on(doc, end, depth, next - 1, -count)
+            });
+        }
+        edits
+    }
+
+    /// The item that an item is inside of.
+    fn parent_of(&self, doc: &Document, here: &Here) -> Option<Here> {
+        let depth = here.containers().len().checked_sub(2)? + 1;
         let above = (0..here.line).rev().map(|line| self.here(doc, line));
         let mut above = above.take_while(|h| h.read.kind == Kind::Blank || h.containers().len() >= depth);
-        let parent = above.find(|h| h.read.item.is_some() && h.containers().len() == depth)?;
-        column(here)?.checked_sub(column(&parent)?)
+        above.find(|h| h.read.item.is_some() && h.containers().len() == depth)
     }
 
     /// The line after the items from `first` to the one with the line `last`, with the lists
@@ -185,8 +246,8 @@ impl Markdown {
             let inside = self.lines.state(end).containers();
             let is_like = |(a, b): (&Container, &Container)| a.is_quote() == b.is_quote();
             let is_inside = inside.len() > depth && inside.iter().zip(sample).all(is_like);
-            let here = self.here(doc, end);
-            let is_next = here.read.item.is_some() && here.containers().len() == depth + 1;
+            let is_item = |here: Here| here.read.item.is_some() && here.containers().len() == depth + 1;
+            let is_next = !self.is_blank(end) && is_item(self.here(doc, end));
             if !is_inside || (is_next && end > last) {
                 break;
             }
@@ -201,6 +262,40 @@ impl Markdown {
         let edits = lines.map(|line| indented(&self.here(doc, line), -by));
         edits.filter(|e| !e.range.is_empty()).collect()
     }
+}
+
+/// The number of an item, and where its digits are.
+fn number_of(doc: &Document, here: &Here) -> Option<(u32, Range<usize>)> {
+    let item = here.read.item.as_ref()?;
+    let digits = here.start + item.marker.start..here.start + item.marker.end - 1;
+    Some((doc.slice(digits.clone()).parse().ok()?, digits))
+}
+
+/// The number of an item whose list `other` can become a part of. In some files all items have the
+/// same number, and that stays so.
+fn shared_number(doc: &Document, here: &Here, other: &Here) -> Option<u32> {
+    let (list, sign) = (here.containers().last()?, other.containers().last()?.sign);
+    let (number, _) = number_of(doc, here)?;
+    (list.sign == sign && list.number == number).then_some(number)
+}
+
+/// How many columns the sign of an item is from the one of the item that it is inside of.
+fn far_from(here: &Here, parent: &Here) -> Option<usize> {
+    let column = |here: &Here| Some(signs::column(&here.chars, here.read.item.as_ref()?.marker.start));
+    column(here)?.checked_sub(column(parent)?)
+}
+
+/// How much further the text after `start` is indented than that of the item before it.
+pub fn wider(first: &Here, start: &str) -> usize {
+    let new = start.lines().last().map_or(0, |line| line.chars().count());
+    new.saturating_sub(first.read.text.start)
+}
+
+/// How far a line is indented inside the first `depth` quotes and lists that it is in.
+fn room(here: &Here, depth: usize) -> usize {
+    let mut cursor = Cursor::new(&here.chars);
+    cursor.enter(&here.containers()[..depth]);
+    cursor.indent()
 }
 
 /// The edit that moves a line this many columns.

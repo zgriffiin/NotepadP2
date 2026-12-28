@@ -46,9 +46,9 @@ pub enum Leaf {
     #[default]
     None,
     Paragraph,
-    /// The first row of a table, with its line of dashes to come.
-    TableHead,
-    Table,
+    /// The first row of a table with so many columns, with its line of dashes to come.
+    TableHead(u16),
+    Table(u16),
     Fence {
         sign: u8,
         len: u8,
@@ -121,6 +121,8 @@ pub enum Kind {
     TableHead,
     TableRule,
     TableRow,
+    /// A row with more cells than its table has columns, which shows as it is.
+    WideRow,
     /// The address of a link that is used by name elsewhere.
     Definition,
 }
@@ -394,28 +396,29 @@ impl Reader<'_> {
             return self.line(Kind::Definition, end);
         }
         match before {
-            Leaf::TableHead => {
-                self.state.leaf = Leaf::Table;
+            Leaf::TableHead(columns) => {
+                self.state.leaf = Leaf::Table(columns);
                 return self.line(Kind::TableRule, end);
             }
-            Leaf::Table => {
-                self.state.leaf = Leaf::Table;
-                return self.line(Kind::TableRow, end);
+            Leaf::Table(columns) => {
+                self.state.leaf = before;
+                let is_wide = cells(self.cursor.text, start..end).len() > usize::from(columns);
+                return self.line(if is_wide { Kind::WideRow } else { Kind::TableRow }, end);
             }
             _ => {}
         }
-        if self.heads_table(start) {
-            self.state.leaf = Leaf::TableHead;
+        if let Some(columns) = self.heads_table(start) {
+            self.state.leaf = Leaf::TableHead(columns);
             return self.line(Kind::TableHead, end);
         }
         self.paragraph()
     }
 
-    /// True when the next line is the line of dashes of a table with as many columns.
-    fn heads_table(&self, start: usize) -> bool {
+    /// The number of columns, when the next line is the line of dashes of a table with as many.
+    fn heads_table(&self, start: usize) -> Option<u16> {
         let text = self.cursor.text;
         if !text[start..].contains(&'|') {
-            return false;
+            return None;
         }
         let next = self.ahead.next();
         let mut cursor = Cursor::new(&next);
@@ -424,6 +427,7 @@ impl Reader<'_> {
             .then(|| alignments(&next, cursor.at..next.len()))
             .flatten()
             .map(|a| a.len());
-        columns.is_some_and(|n| n > 0 && n == cells(text, start..text.len()).len())
+        let columns = columns.filter(|n| *n > 0 && *n == cells(text, start..text.len()).len())?;
+        u16::try_from(columns).ok()
     }
 }

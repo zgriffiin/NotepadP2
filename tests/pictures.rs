@@ -69,8 +69,16 @@ fn markdown() {
         app.press(Key::F1);
         app.type_text("format");
         app.picture(&format!("markdown-commands-{theme}"));
+        // Long numbers, a row with too many cells, and backslashes.
+        let mut app = start_with(vec![file("rare.md", RARE)]);
+        app.command(&format!("Use the {theme} theme"));
+        app.picture(&format!("markdown-rare-{theme}"));
     }
 }
+
+const RARE: &str = "# Rare parts\n\n12345. Call the clerk\n12346. Send the plan\n\n| Permit | Status |\n|---|---|\n\
+    | B-104 | Issued |\n| B-105 | Open | Dave | since May |\n\nThe plans are in \\\\server\\share\\plans and in \
+    C:\\Users\\dave_a\\.ssh. A \\*star\\* stays a star.\n\n<Premise> holds the address.\n\n**Bold** after it.\n";
 
 #[test]
 #[ignore = "makes pictures to look at"]
