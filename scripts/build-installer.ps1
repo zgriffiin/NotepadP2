@@ -47,7 +47,7 @@ $texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://g
     "$('=' * 80)`r`n$package`r`nLicense: $license$authors`r`n$source`r`n"
     foreach ($file in $files) { "--- $($file.Name)`r`n`r`n$([IO.File]::ReadAllText($file.FullName) -replace '\r?\n', "`r`n")`r`n" }
 }
-[IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "NotepadP2 contains the software and fonts below.`r`n`r`n" + ($texts -join "`r`n"))
+[IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "NotepadP2 contains the software and fonts below. Where one offers a choice of licenses, NotepadP2 uses it under Apache-2.0, or else MIT.`r`n`r`n" + ($texts -join "`r`n"))
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 & $iscc /Qp "/DAppVersion=$version" installer\notepadp2.iss

@@ -180,7 +180,7 @@ $appData = $env:APPDATA
 $env:APPDATA = "$work\no-opengl"
 $app = Start-Process "$PSScriptRoot\..\target\x86_64-pc-windows-msvc\release\notepadp2.exe" -PassThru
 $env:APPDATA = $appData
-Wait-For 'without OpenGL, a message says that NotepadP2 cannot start' { $app.Refresh(); $app.MainWindowTitle -eq "NotepadP2 can't start" }
+Wait-For 'without OpenGL, a message says why NotepadP2 closed' { $app.Refresh(); $app.MainWindowTitle -eq "NotepadP2 can't show its window" }
 Save-Picture 'no-opengl'
 if (-not $app.HasExited) { Stop-Process -Id $app.Id; $app.WaitForExit() }
 

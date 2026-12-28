@@ -53,8 +53,8 @@ fn main() -> eframe::Result {
         // The app has no console, so without this it would end without a word.
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("NotepadP2 can't start")
-            .set_description(format!("NotepadP2 couldn't open its window. The usual reason is a graphics driver without OpenGL support, for example on a virtual machine. Update the graphics driver, or ask your IT department.\n\nYour notes are not affected.\n\nDetails: {error}"))
+            .set_title("NotepadP2 can't show its window")
+            .set_description(format!("NotepadP2 couldn't show its window, so it closed. The usual reason is a graphics driver without OpenGL support, for example on a virtual machine. Update the graphics driver, or ask your IT department.\n\nYour notes are not affected.\n\nDetails: {error}"))
             .show();
     }
     result
