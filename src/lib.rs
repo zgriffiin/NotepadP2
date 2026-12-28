@@ -1,4 +1,4 @@
-//! NotepadP2: a fast, simple text editor for Windows that never loses a note.
+//! NotepadP2: a fast, simple text editor for Windows that keeps your unsaved notes.
 
 pub mod app;
 pub mod commands;

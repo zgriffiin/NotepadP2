@@ -18,6 +18,37 @@ $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-sta
 cargo build --release --locked --target x86_64-pc-windows-msvc
 if ($LASTEXITCODE) { throw 'cargo build --release failed' }
 
+# The licenses of the crates and fonts in the exe. Most of them must go with every copy.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$standard = [ordered]@{
+    'Apache-2.0' = "$(rustc --print sysroot)\share\doc\rust\licenses\Apache-2.0.txt"
+    'BSL-1.0' = "$cargoHome\registry\src\*\error-code-*\LICENSE"
+}
+$crates = @(cargo tree --locked --target x86_64-pc-windows-msvc --edges normal --prefix none --no-dedupe --format '{p}|{l}|{r}' |
+    Sort-Object -Unique | Where-Object { $_ -notlike 'notepadp2 *' })
+if ($LASTEXITCODE -or -not $crates) { throw 'cargo tree failed' }
+$texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://github.com/rust-lang/rust') + $crates) {
+    $package, $license, $source = $crate -split '\|'
+    $files = @(); $authors = ''
+    if ($package -match '^(\S+) v(\S+)') {
+        $folder = Get-Item "$cargoHome\registry\src\*\$($Matches[1])-$($Matches[2])" | Select-Object -First 1
+        if (-not $folder) { throw "The source of $package is missing" }
+        $files = @(Get-ChildItem $folder -Recurse -File | Where-Object {
+            $_.Extension -ne '.rs' -and ($_.Name -match 'licen[sc]e|copying|copyright|notice' -or ($_.Directory.Name -eq 'fonts' -and $_.Extension -eq '.txt')) })
+        if ((Get-Content "$folder\Cargo.toml" -Raw) -match '(?s)\nauthors = \[(.*?)\]') { $authors = "`r`nAuthors: " + ($Matches[1] -replace '["\r\n]' -replace ',\s*$').Trim() }
+    }
+    # Some packages name their license, but do not contain its text.
+    if (-not $files) {
+        $id = $standard.Keys | Where-Object { $license.Contains($_) } | Select-Object -First 1
+        if (-not $id) { throw "$package has no license text" }
+        $files = @(Get-Item $standard[$id] | Select-Object -First 1)
+        if (-not $files) { throw "The text of $id is missing" }
+    }
+    "$('=' * 80)`r`n$package`r`nLicense: $license$authors`r`n$source`r`n"
+    foreach ($file in $files) { "--- $($file.Name)`r`n`r`n$([IO.File]::ReadAllText($file.FullName) -replace '\r?\n', "`r`n")`r`n" }
+}
+[IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "NotepadP2 contains the software and fonts below. Where one offers a choice of licenses, NotepadP2 uses it under Apache-2.0, or else MIT.`r`n`r`n" + ($texts -join "`r`n"))
+
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 & $iscc /Qp "/DAppVersion=$version" installer\notepadp2.iss
 if ($LASTEXITCODE) { throw 'Inno Setup could not build the installer' }

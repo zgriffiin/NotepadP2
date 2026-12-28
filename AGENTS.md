@@ -16,7 +16,7 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 - See the UI: `cargo test --test pictures -- --ignored` writes PNG files to `target/pictures`. Add your screen there, look at it in light and dark, and use the pictures for reviews.
 - See the print: `cargo test --test print -- --ignored` writes PDF files to `target/pictures` with "Microsoft Print to PDF", without a dialog. All other print tests use a dialog and a printer of their own (`App::set_print_dialog`): a test never opens the real dialog or reaches a real printer.
 - Installer: `installer/notepadp2.iss` (Inno Setup), built by `scripts/build-installer.ps1` and tested on a GitHub machine by the workflow "Installer", which is started by hand (`gh workflow run installer.yml --ref <branch>`). Never run the setup on the owner's PC.
-- Speed: `tests/speed.rs` counts how many pieces of text a frame lays out, and how many lines of Markdown a key reads. `measure` in it and `scripts/measure-start.ps1` time the release build.
+- Speed: `tests/speed.rs` counts how many pieces of text a frame lays out, and how many lines of Markdown a key reads. `measure` in it and `scripts/measure-start.ps1` time the release build. Run `cargo build --release` before `measure-start.ps1`: `cargo test --release` leaves a `notepadp2.exe` with the graphics layer of the tests, which takes five times the memory.
 
 ## Design
 

@@ -1,16 +1,16 @@
 # NotepadP2: what it is
 
-A fast text editor for Windows that replaces Notepad++ for one person's daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs with a button for a new note at its end, and three more buttons.
+A fast text editor for Windows that replaces Notepad++ for daily work: notes that are never saved to a file, Markdown documents, XML exports, logs, SQL and settings files. It keeps the useful parts of Notepad++ and hides them, so the window shows the text, a list of tabs with a button for a new note at its end, and three more buttons.
 
 ## Principles
 
 1. **Speed.** The window shows at once, and typing and scrolling never wait, also in an XML file that is one line of two million characters.
-2. **Nothing is lost.** Closing the app, a crash or a restart of the PC loses no text, saved or not.
+2. **Nothing is lost.** Closing the app or restarting the PC loses no text, saved or not. A crash or a power cut loses a few seconds at most.
 3. **One bar.** The tabs, a New note button after the last tab, and three buttons (Open file, Save, All commands) are the only controls in the window. A new note opens at the end of the list, so its button is where the note appears; when the tabs do not fit, the button stays in view and the tabs scroll. Everything else is in the commands box (Ctrl+Shift+P), on a shortcut, or on right-click.
 
-## How the owner works
+## How it is used
 
-On the day the project started, Notepad++ had 33 tabs open: 23 were notes that existed only there, some more than a year old, and 10 were files. Most files are Markdown, then text, XML, SQL, logs, settings, JSON and e-mail (.eml) files. Lines wrap. XML often arrives as one long line. Searches are nearly always one plain word.
+It is made for somebody who has dozens of tabs open, for months. Most tabs are notes that exist only there, and the others are files. Most files are Markdown, then text, XML, SQL, logs, settings, JSON and e-mail (.eml) files. Lines wrap. XML often arrives as one long line. Searches are nearly always one plain word.
 
 ## Decisions by the owner (December 26, 2026)
 
@@ -63,7 +63,7 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 - "Show Markdown source" shows the text with its signs, for that tab, until it is closed, also after the app starts again.
 - Enter starts a new paragraph and Shift+Enter a new line in it. Each line of the source stays a line, so a paragraph that was written over several lines is not joined.
 - A link opens with Ctrl+click or a command, never with a plain click, and only web pages, e-mail addresses and files that exist open. Pictures show their description. HTML and other parts that the view does not format show as they are written, and so does a table row with more cells than the table has columns.
-- Windows and network paths show as they are written. NotepadP2 hides a backslash only where it cancels formatting that the app itself applies, such as `\*`, so `\\server\share` shows both backslashes. Showing a file never changes it. (Decided by David, December 27, 2026.)
+- Windows and network paths show as they are written. NotepadP2 hides a backslash only where it cancels formatting that the app itself applies, such as `\*`, so `\\server\share` shows both backslashes. Showing a file never changes it.
 - Find and replace work on the text of the file, so they also reach what the formatted view hides. A match in the address of a link marks the link and shows the address.
 - Notes are plain text. "Show as Markdown" formats a note, and that is remembered for the note.
 
@@ -91,4 +91,4 @@ On the day the project started, Notepad++ had 33 tabs open: 23 were notes that e
 
 ### Later in version 1
 
-- An optional update check, as in Folio. It waits for a decision by the owner.
+- An optional update check, as in Folio. It would be off until the user turns it on. It waits for a decision by the owner.
