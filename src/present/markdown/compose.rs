@@ -16,6 +16,8 @@ pub struct Change {
     pub caret: usize,
     /// The looks at the caret, when they are not those of the text there.
     pub pending: Option<Vec<Mark>>,
+    /// False when the text had to lose its looks.
+    pub is_right: bool,
 }
 
 /// Text with another look, and where it is after the change.
@@ -76,7 +78,7 @@ impl Markdown {
         let mut from = a;
         if marks.is_some() {
             // Bold text goes on after the spaces that follow it.
-            from -= left.text[..a].iter().rev().take_while(|c| c.is_whitespace()).count();
+            from -= left.text[..a].iter().rev().take_while(|c| is_between(**c)).count();
         }
         let (first, last) = if is_same {
             let around = window(left, from..b);
@@ -129,6 +131,7 @@ impl Markdown {
             edit: smallest(doc, start..right.at[last], &written.text),
             caret: start + place,
             pending,
+            is_right: written.is_right,
         }
     }
 
@@ -165,10 +168,15 @@ impl Markdown {
         let raw = |r| doc.slice(r);
         let before = Rich::new(para, around.start..range.start, raw).cells.len();
         let len = Rich::new(para, range, raw).cells.len();
-        let mut rich = Rich::new(para, around.clone(), raw);
-        rich.set(before..before + len, mark, on);
         let outside = around.start.checked_sub(1).map(|i| para.text[i]);
-        let written = rich.write(self.beside(outside, para.text.get(around.end).copied()));
+        let write = |in_path| {
+            let mut rich = Rich::new(para, around.clone(), raw);
+            rich.set(before..before + len, mark, on, in_path);
+            rich.write(self.beside(outside, para.text.get(around.end).copied()))
+        };
+        // In most paths, signs mean nothing.
+        let written = Some(write(true)).filter(|written| written.is_right);
+        let written = written.unwrap_or_else(|| write(false));
         let start = para.at[around.start];
         let selected = if len == 0 {
             start..start
@@ -343,9 +351,14 @@ pub fn looks(para: &Para, index: usize, before: &[Cell], after: &[Cell]) -> Vec<
     cell.marks.iter().filter(|m| is_around(m)).copied().collect()
 }
 
+/// True for what bold text goes on after, though it cannot end with it.
+fn is_between(c: char) -> bool {
+    c.is_whitespace() || c == '\\'
+}
+
 /// Gives the spaces at the end the looks of the text before them, when it goes on with those.
 pub fn go_on(rich: &mut Rich, marks: &[Mark]) {
-    let Some(last) = rich.cells.iter().rposition(|c| !c.shown.is_whitespace()) else {
+    let Some(last) = rich.cells.iter().rposition(|c| !is_between(c.shown)) else {
         return;
     };
     let shared: Vec<Mark> = rich.cells[last]

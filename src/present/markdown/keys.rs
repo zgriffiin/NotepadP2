@@ -333,16 +333,16 @@ impl Markdown {
         // What was inside the item moves out with it.
         let depth = here.containers().len().saturating_sub(1);
         let by = here.containers().last().map_or(0, |c| c.indent());
-        let last = if leaves_item {
-            self.items_end(doc, here.line, depth, here.line)
-        } else {
-            end
-        };
+        let items_end = || self.items_end(doc, here.line, depth, here.line);
+        let last = if leaves_item { items_end() } else { end };
         if below {
             let at = self.here(doc, end).start;
             edits.push(Edit::new(at..at, gap));
         }
         edits.extend(self.moved_out(doc, here.line + 1..last, by));
+        if here.is_empty() {
+            edits.extend(self.numbers_without(doc, here, last));
+        }
         edits.sort_by_key(|e| e.range.start);
         make(doc, edits, caret, doc::Kind::Whole);
     }

@@ -98,14 +98,38 @@ impl Rich {
         }
     }
 
+    /// Gives characters a look, or takes it away. `in_path` is false when the signs in a path need
+    /// a backslash too, to stay text.
+    pub fn set(&mut self, range: Range<usize>, mark: Mark, on: bool, in_path: bool) {
+        let text: Vec<char> = self.cells.iter().map(|c| c.shown).collect();
+        let mut word = Word::default();
+        for at in range {
+            let (cell, is_new) = (&mut self.cells[at], matches!(mark, Mark::Code(_)));
+            cell.marks.retain(|m| !m.is(mark));
+            let is_code = has(&cell.marks, Mark::Code(0));
+            if on {
+                cell.marks.push(mark);
+            }
+            // Signs mean nothing inside code; outside of it they need a backslash.
+            if is_new && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
+                let is_sign =
+                    !on && !is_code && "`*_[]<~".contains(cell.shown) && (!in_path || !word.is_in_path(&text, at));
+                self.cells[at].raw = self.raw_of(self.cells[at].shown, is_sign);
+            }
+        }
+        self.keep_backslashes();
+    }
+
     /// The backslash that kept a line from being a heading or an item goes when the sign after
-    /// it is not at the start of the line any more, because there it would show.
+    /// it is not at the start of the line any more, because there it would show. So does the one
+    /// before a `#` at the end of a heading, when the signs of bold text come after it.
     pub fn drop_backslashes(&mut self, before: Option<char>) {
         let is_start = |c: char| c.is_ascii_digit() || c == '\n';
         let mut starts = before.is_none_or(is_start);
         for cell in &mut self.cells {
             let is_alone = "#-+=>.)".contains(cell.shown) && self.place != Place::Heading;
-            if !starts && is_alone && cell.raw.as_ref().is_some_and(|raw| raw.starts_with('\\')) {
+            let is_last = cell.shown == '#' && self.place == Place::Heading && !cell.marks.is_empty();
+            if (is_last || !starts && is_alone) && cell.raw.as_ref().is_some_and(|raw| raw.starts_with('\\')) {
                 cell.raw = None;
             }
             starts = cell.shown == '\n' || (starts && cell.shown.is_ascii_digit());

@@ -18,6 +18,7 @@ mod link;
 mod para;
 mod restyle;
 mod rich;
+mod settle;
 mod show;
 mod signs;
 mod style;
@@ -142,18 +143,24 @@ impl Presenter for Markdown {
         if !self.sync_at(doc, &doc.selection().range()) {
             return false;
         }
-        let steps = doc.steps();
+        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range()));
         let done = self.press(doc, key, modifiers);
+        self.settle(doc, ends);
         doc.join_steps(steps);
         done
     }
 
     fn replace(&mut self, doc: &mut Document, range: Range<usize>, text: &str, kind: Kind) -> bool {
-        if !self.sync_at(doc, &range) {
+        self.sync(doc);
+        // A letter changes nothing in the lines below, so it does not wait for them.
+        let is_letter = range.is_empty() && !text.contains('\n') && self.lines.knows(doc.text(), &range);
+        if !is_letter && !self.sync_at(doc, &range) {
             return false;
         }
+        let ends = self.ends(doc, &range);
         let (steps, was_saved, place) = (doc.steps(), !doc.is_modified(), (doc.version(), range.start));
         let done = self.put(doc, range, text, kind);
+        self.settle(doc, ends);
         if kind == Kind::Typing && done {
             self.join_typed(doc, steps, text, was_saved, place);
         } else {
@@ -174,8 +181,9 @@ impl Presenter for Markdown {
             // Not a key that is typed, so it can wait for the text to be read.
             self.lines.read_all(doc.text());
         }
-        let steps = doc.steps();
+        let (steps, ends) = (doc.steps(), self.ends(doc, &doc.selection().range()));
         self.change(doc, format);
+        self.settle(doc, ends);
         doc.join_steps(steps);
     }
 

@@ -85,6 +85,14 @@ impl Markdown {
         edits
     }
 
+    /// The numbers from the line `end` on without the item before it.
+    pub fn numbers_without(&self, doc: &Document, here: &Here, end: usize) -> Vec<Edit> {
+        let number = number_of(doc, here).map(|(number, _)| number);
+        number.map_or(Vec::new(), |n| {
+            self.count_on(doc, end, here.containers().len() - 1, n, -1)
+        })
+    }
+
     /// Moves the lines inside an item to the right when its sign gets wider and one of them would
     /// be outside of it.
     fn moved_in(&self, doc: &Document, lines: Range<usize>, depth: usize, by: usize) -> Vec<Edit> {
@@ -128,9 +136,7 @@ impl Markdown {
         let mut edits = vec![Edit::new(here.start..here.end(), text)];
         let end = self.items_end(doc, here.line, outer.len(), here.line);
         edits.extend(self.moved_out(doc, here.line + 1..end, containers[outer.len()].indent()));
-        if let Some((number, _)) = number_of(doc, here) {
-            edits.extend(self.count_on(doc, end, outer.len(), number, -1));
-        }
+        edits.extend(self.numbers_without(doc, here, end));
         make(doc, edits, caret, doc::Kind::Whole);
     }
 

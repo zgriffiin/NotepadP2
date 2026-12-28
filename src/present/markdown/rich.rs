@@ -1,7 +1,7 @@
 //! Text with its looks, apart from the signs that make them. Bold, italic and the like change
 //! here, and `write` puts the signs back in places where Markdown accepts them.
 
-use super::escape::{Place, Word};
+use super::escape::Place;
 use super::inline::{self, Addresses, Kind, Span, is_sign};
 use super::para::Para;
 use std::ops::Range;
@@ -71,6 +71,8 @@ pub struct Beside<'a> {
 /// Text with its signs, and where each character of it is.
 pub struct Written {
     pub text: String,
+    /// False when its looks went, because their signs would not work.
+    pub is_right: bool,
     /// The places right before and right after each character, inside the signs around it.
     pub starts: Vec<usize>,
     pub ends: Vec<usize>,
@@ -228,27 +230,8 @@ impl Rich {
         cells.peek().is_some() && cells.all(|c| has(&c.marks, mark))
     }
 
-    pub fn set(&mut self, range: Range<usize>, mark: Mark, on: bool) {
-        let text: Vec<char> = self.cells.iter().map(|c| c.shown).collect();
-        let mut word = Word::default();
-        for at in range {
-            let (cell, is_new) = (&mut self.cells[at], matches!(mark, Mark::Code(_)));
-            cell.marks.retain(|m| !m.is(mark));
-            let is_code = has(&cell.marks, Mark::Code(0));
-            if on {
-                cell.marks.push(mark);
-            }
-            // Signs mean nothing inside code; outside of it they need a backslash.
-            if is_new && !cell.shown.is_whitespace() && cell.shown != '\u{FFFC}' {
-                let is_sign = !on && !is_code && "`*_[]<~".contains(cell.shown) && !word.is_in_path(&text, at);
-                self.cells[at].raw = self.raw_of(self.cells[at].shown, is_sign);
-            }
-        }
-        self.keep_backslashes();
-    }
-
     /// Takes looks away from the ends of a run where their signs would not work: from spaces,
-    /// and from a sign such as a colon with a letter right outside.
+    /// from a sign such as a colon with a letter right outside, and from a backslash at the end.
     fn tidy(&mut self, before: Option<char>, after: Option<char>) {
         let kinds: Vec<Mark> = self.cells.iter().flat_map(|c| c.marks.iter().copied()).collect();
         for mark in LOOKS {
@@ -350,7 +333,11 @@ impl Rich {
         while start < end && stuck(shown(start), start.checked_sub(1).map_or(before, shown)) {
             start += 1;
         }
-        while end > start && stuck(shown(end - 1), if end < self.cells.len() { shown(end) } else { after }) {
+        let is_slash = |c: &&Cell| c.shown == '\\' && c.raw.is_none() && !has(&c.marks, Mark::Code(0));
+        let ends_in_slash = |end: usize| self.cells[..end].iter().rev().take_while(is_slash).count() % 2 == 1;
+        while end > start
+            && (ends_in_slash(end) || stuck(shown(end - 1), if end < self.cells.len() { shown(end) } else { after }))
+        {
             end -= 1;
         }
         for edge in [run.start..start, end..run.end] {
@@ -364,20 +351,22 @@ impl Rich {
     pub fn write(&mut self, beside: Beside<'_>) -> Written {
         self.tidy(beside.before, beside.after);
         self.drop_backslashes(beside.before);
-        let written = self.write_with(None);
-        if self.is_right(&written.text, beside) {
-            return written;
-        }
         // Italic text beside bold text can need the other sign.
-        let written = self.write_with(Some('_'));
-        if self.is_right(&written.text, beside) {
-            return written;
+        for emphasis in [None, Some('_')] {
+            let written = self.write_with(emphasis);
+            if self.is_right(&written.text, beside) {
+                return written;
+            }
         }
         // Rather plain than with signs that show.
         for cell in &mut self.cells {
             cell.marks.retain(|m| !m.is_tight());
         }
-        self.write_with(None)
+        let is_right = false;
+        Written {
+            is_right,
+            ..self.write_with(None)
+        }
     }
 
     /// True when the text means what this says.
@@ -418,6 +407,7 @@ impl Rich {
     fn write_with(&self, emphasis: Option<char>) -> Written {
         let mut written = Written {
             text: String::new(),
+            is_right: true,
             starts: Vec::with_capacity(self.cells.len()),
             ends: Vec::with_capacity(self.cells.len()),
         };

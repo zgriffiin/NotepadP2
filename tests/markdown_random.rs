@@ -103,6 +103,8 @@ struct Letters {
     in_table: bool,
     /// True after the last sign of a row, where the caret shows in the last cell.
     after_row: bool,
+    /// True before the first sign of a row, where the caret shows in the first cell.
+    before_row: bool,
     in_heading: bool,
     /// True when only signs and spaces are between the caret and a tab.
     before_tab: bool,
@@ -146,6 +148,7 @@ impl Letters {
             in_table,
             after_row: start.trim_end().ends_with('|')
                 && after.iter().take_while(|c| **c != '\n').all(|c| c.is_whitespace()),
+            before_row: start.trim().is_empty() && after.iter().find(|c| **c != ' ') == Some(&'|'),
             before_tab: after.iter().find(|c| c.is_alphabetic() || "\n\t".contains(**c)) == Some(&'\t'),
             in_heading: start.trim_start_matches([' ', '>', '-']).starts_with('#'),
             text,
@@ -186,7 +189,9 @@ fn moved_letters(what: usize, typed: &str, old: &Letters, new: &Letters) -> Opti
             is_same || (ends.0 == left(&before) && is_after(&after))
         }
         3 | 4 | 13 if typed == " " => ends.0 == left(&old.before) && is_after(&old.after),
-        3 | 4 | 13 => is_typed && (new.after == old.after || (old.selected && is_after(&old.after))),
+        3 | 4 | 13 => {
+            is_typed && (new.after == old.after || ((old.selected || old.before_row) && is_after(&old.after)))
+        }
         // A new row comes after the cells beside this one.
         7 | 9 if typed == "\n" && old.in_table => plain(&whole(new)) == plain(&(old.before.clone() + &old.after)),
         7 | 9 if typed == "\n" => {

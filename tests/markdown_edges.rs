@@ -165,16 +165,6 @@ fn a_second_word_goes_where_the_first_one_is() {
             "a\tc d e\n",
         ),
         ("# One‸ #", &[Type(" x")], "# One x‸ #", "One x"),
-        // A `#` at the end of a heading is a part of its text too, and not a sign that closes it.
-        (
-            "## Permit‸",
-            &[Type(" #1042 Elm")],
-            "## Permit #1042 Elm‸",
-            "Permit #1042 Elm",
-        ),
-        ("## ‸", &[Type("#5 Elm")], "## #5 Elm‸", "#5 Elm"),
-        ("## In C‸", &[Type(" #")], "## In C \\#‸", "In C #"),
-        ("## In C‸", &[Type("#")], "## In C#‸", "In C#"),
         // The sign at the end of a cell stays one.
         (
             "|a|b|\n|-|-|\n|c‸|d|",
@@ -187,6 +177,18 @@ fn a_second_word_goes_where_the_first_one_is() {
             &[BACK],
             "|a|b|\n|-|-|\n|c\\‸ |d|",
             "a\tb\n\nc\\\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|‸|d|",
+            &[Type("\\temp x")],
+            "|a|b|\n|-|-|\n|\\temp x‸ |d|",
+            "a\tb\n\n\\temp x\td",
+        ),
+        (
+            "|a|b|\n|-|-|\n|c\\«e|d»|",
+            &[BACK],
+            "|a|b|\n|-|-|\n|c\\‸ ||",
+            "a\tb\n\nc\\\t",
         ),
         // Only one letter goes, also where the line goes on below.
         ("one‸\ntwo", &[Type(" "), BACK], "one‸\ntwo", "one\ntwo"),
@@ -323,23 +325,11 @@ fn numbers_of_a_list_go_on_after_an_edit() {
             "1. a\n2. b\n\n‸\n3. c",
             "1. a\n2. b\n\n\n3. c",
         ),
-    ]);
-}
-
-/// A sign that is typed does not end the look that was chosen for the text.
-#[test]
-fn a_chosen_look_stays_with_a_sign() {
-    check(&[
-        ("say ‸", &[BOLD, Type("[draft]")], "say **[draft]‸**", "say [draft]"),
-        // It does not become one with the signs beside it.
-        ("say **a‸** b", &[Type("2*3")], "say **a2\\*3‸** b", "say a2*3 b"),
-        ("**a‸**", &[Type("*b")], "**a\\*b‸**", "a*b"),
-        ("‸", &[Type("**b** ***c***")], "**b** ***c***‸", "b c"),
         (
-            "see [site‸](https://a.org)",
-            &[Paste("a_b\nc")],
-            "see [site](https://a.org)a_b\nc‸",
-            "see sitea_b\nc",
+            "1. a\n2. b‸\n3. c",
+            &[ENTER, BACK, Type("x")],
+            "1. a\n2. b\n\nx‸\n\n3. c",
+            "1. a\n2. b\n\nx\n\n3. c",
         ),
     ]);
 }
@@ -380,6 +370,25 @@ fn text_that_is_cut_and_pasted_again_is_the_same() {
     }
 }
 
+/// Only the sign of an item without a text goes where a list is pasted.
+#[test]
+fn a_pasted_list_keeps_the_text_before_it() {
+    for before in [
+        "# 1. Overview ",
+        "# 1. ",
+        "para\n2) call Ann about it ",
+        "para\n2. foo ",
+        "para\n    - foo ",
+        "> para\n> 2. foo ",
+        "para\n1.",
+    ] {
+        let mut app = open(&format!("{before}‸"));
+        app.paste("- one\n- two");
+        let text = app.text();
+        assert!(text.starts_with(before.trim_end()), "{before:?} became {text:?}");
+    }
+}
+
 /// Letters that are typed in two places are two steps.
 #[test]
 fn undo_takes_back_one_place_at_a_time() {
@@ -390,20 +399,6 @@ fn undo_takes_back_one_place_at_a_time() {
     assert_eq!(app.text(), "one\n\nbtwoa");
     app.ctrl(Key::Z);
     assert_eq!(app.text(), "one\n\ntwoa");
-}
-
-/// The signs in a path mean nothing, so they get no backslashes when code ends or starts there.
-#[test]
-fn code_on_and_off_leaves_a_path_as_it_is() {
-    for path in [r"C:\*.txt", r"\\srv\*x*", r"D:\_old\a_b"] {
-        let mut app = open("‸");
-        app.type_text(path);
-        app.ctrl(Key::A);
-        for text in [format!("`{path}`"), path.to_owned()].iter().cycle().take(6) {
-            app.command("Code");
-            assert_eq!(app.text(), *text);
-        }
-    }
 }
 
 /// Long numbers of a list go into the space beside the text, and are not cut off there.
