@@ -198,7 +198,8 @@ begin
   InUse := False;
   Data := ExpandConstant('{userappdata}\NotepadP2\');
   if not DirExists(Data) then begin
-    Result := SaysTextIsKept;
+    { Not when the folder around it is gone too, such as one on a network drive that is offline. }
+    Result := SaysTextIsKept and DirExists(ExpandConstant('{userappdata}'));
     Exit;
   end;
   Result := CanWrite(Data);
