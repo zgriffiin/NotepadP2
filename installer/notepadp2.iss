@@ -198,6 +198,18 @@ begin
   Result := Result and InUse;
 end;
 
+{ "Update now" in NotepadP2 says so with /TEXTISKEPT (src/update). It knows better than CanKeepText, which
+  looks in the wrong folder when somebody else types the password of an admin. }
+function SaysTextIsKept: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/TEXTISKEPT') = 0 then
+      Result := True;
+end;
+
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can
   take 10 seconds when the disk is slow. Gives back why one is still open, or nothing. It asks
   again each second, because the first time can close only a window for choosing a file. }
@@ -208,7 +220,7 @@ begin
   Result := '';
   if CountOpen(Exe, False) = 0 then
     Exit;
-  if not CanKeepText then begin
+  if not SaysTextIsKept and not CanKeepText then begin
     Result := 'NotepadP2 may not be able to keep your latest text. Close NotepadP2 yourself. If it warns about ' +
       'your notes, save them to files first. Then try again.';
     Exit;

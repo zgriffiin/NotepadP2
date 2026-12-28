@@ -44,7 +44,7 @@ NotepadP2 is a Windows-only text editor in Rust with egui/eframe. What it must d
 
 Each release needs the owner's approval. The version is in `Cargo.toml`, `Cargo.lock` and `README.md` (the badge and the name of the setup).
 
-1. Merge the version, run the workflow "Installer" on `main`, and download its artifact. Never publish a setup built on the owner's PC, because it contains his Windows account name.
+1. Merge the version, run the workflow "Installer" on `main`, and download its artifact. Check that the run is of the reviewed commit. Never publish a setup built on the owner's PC, because it contains his Windows account name.
 2. `scripts/sign-release.ps1 -Setup <the setup>`. The owner types the password of the key: ask with `request_secret` (`delivery: "file"`), give it to the script on stdin, and delete the file.
 3. Publish `v<version>` with the setup, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig`, and put the checksum in the notes too. Without the signature, "Update now" does not work.
 4. `gh workflow run installer.yml -f update=true` updates an old version to the published one.

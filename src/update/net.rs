@@ -227,6 +227,9 @@ pub fn shell_open(target: &str, arguments: &str) -> Result<(), String> {
     if result as isize > 32 {
         Ok(())
     } else {
-        Err(format!("Windows could not start it (error {}).", result as isize))
+        Err(format!(
+            "Windows did not start the installer (error {}).",
+            result as isize
+        ))
     }
 }

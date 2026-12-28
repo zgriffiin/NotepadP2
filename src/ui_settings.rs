@@ -108,8 +108,11 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
     option(ui, "Check for updates", |ui| {
         if switch(ui, "Check for updates when NotepadP2 starts", now.update_check).clicked() {
             app.change_settings(|s| s.update_check = !now.update_check);
+            if now.update_check {
+                app.updates.dismiss();
+            }
         }
-        ui.label(RichText::new("On GitHub, each time NotepadP2 starts").color(p.text_weak));
+        ui.label(RichText::new("Each time NotepadP2 starts").color(p.text_weak));
     });
     ui.add_space(4.0);
     let builder = egui::UiBuilder::new().max_rect(corner);

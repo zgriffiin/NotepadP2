@@ -57,7 +57,8 @@ pub fn create_private_folder(path: &Path) -> std::io::Result<()> {
 
 /// Runs `start` only if the file at `path` still has the SHA-256 `expected`. The file is held
 /// open for reading with no sharing for writing or deleting until `start` has returned, so
-/// nothing can swap it between the check and the start of the program.
+/// nothing can swap it between the check and the start of the program. A setup for all users asks for
+/// admin rights itself, after that.
 pub fn start_if_unchanged(
     path: &Path,
     expected: &[u8; 32],

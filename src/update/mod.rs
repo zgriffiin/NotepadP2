@@ -54,6 +54,8 @@ pub struct Setup {
     url: String,
     sums_url: String,
     signature_url: String,
+    /// Windows asks for admin rights.
+    pub all_users: bool,
 }
 
 /// A downloaded setup that matched its checksum. It is checked again before it starts.
@@ -136,6 +138,7 @@ impl Outside {
                 sums_url: url("SHA256SUMS.txt")?,
                 signature_url: url("SHA256SUMS.txt.minisig")?,
                 name,
+                all_users: self.install == Install::AllUsers,
             })
         };
         Some(Found {
@@ -148,13 +151,18 @@ impl Outside {
     /// Downloads the setup into a new private folder, and checks it.
     pub fn download(&self, setup: &Setup) -> Result<Download, String> {
         let deadline = Instant::now() + DOWNLOAD_TIME;
-        let sums = (self.get)(&setup.sums_url, MAX_SUMS, deadline)?;
-        let signature = (self.get)(&setup.signature_url, MAX_SIGNATURE, deadline)?;
+        // Windows' own reasons are only codes here.
+        let get = |url: &str, limit| {
+            let failed = "The connection to GitHub failed. Check your internet connection, and then try again.";
+            (self.get)(url, limit, deadline).map_err(|_| failed.to_owned())
+        };
+        let sums = get(&setup.sums_url, MAX_SUMS)?;
+        let signature = get(&setup.signature_url, MAX_SIGNATURE)?;
         // No checksum is read before the signature of the list is checked.
         verify_signature(&self.key, &sums, &String::from_utf8_lossy(&signature))?;
         let expected = checksum_for(&String::from_utf8_lossy(&sums), &setup.name)
             .ok_or("The release has no checksum for the installer.")?;
-        let bytes = (self.get)(&setup.url, MAX_SETUP, deadline)?;
+        let bytes = get(&setup.url, MAX_SETUP)?;
         if net::sha256(&bytes)? != expected {
             return Err("The download is damaged. Try again later.".into());
         }
@@ -179,15 +187,17 @@ impl Outside {
     }
 
     /// Starts the setup, if the file is still the one that was checked. It updates without
-    /// questions, for the same users as before.
-    pub fn install(&self, download: &Download) -> Result<(), String> {
-        let arguments = if self.install == Install::AllUsers {
-            "/SILENT /NORESTART /ALLUSERS"
+    /// questions, for the same users as before. Without `keeps_text`, it checks first whether
+    /// NotepadP2 can keep its text.
+    pub fn install(&self, download: &Download, keeps_text: bool) -> Result<(), String> {
+        let users = if self.install == Install::AllUsers {
+            "/ALLUSERS"
         } else {
-            "/SILENT /NORESTART /CURRENTUSER"
+            "/CURRENTUSER"
         };
+        let kept = if keeps_text { " /TEXTISKEPT" } else { "" };
         files::start_if_unchanged(&download.path, &download.sha256, || {
-            (self.start)(&download.path, arguments)
+            (self.start)(&download.path, &format!("/SILENT /NORESTART {users}{kept}"))
         })
     }
 }

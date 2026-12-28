@@ -277,6 +277,26 @@ Wait-For 'the text typed before the update is in view again' { Test-Title 'Typed
 Check "the list of installed apps has the new version, $((Get-Uninstall 'HKCU').DisplayVersion)" ((Get-Uninstall 'HKCU').DisplayVersion -eq $version -and @(Get-Uninstall 'HKCU').Count -eq 1)
 Test-Registered 'after the update' 'HKCU' "$($copies.HKCU)\notepadp2.exe"
 
+# When somebody else types the password of an admin, setup runs as that account, and finds no open notes in
+# its own folder. A NotepadP2 with another folder looks the same to setup. "Update now" says that
+# the text is kept.
+$null = (Get-App).CloseMainWindow()
+Wait-For 'NotepadP2 is closed' { -not (Get-App) }
+$env:APPDATA = "$work\another account"
+Start-Process "$($copies.HKCU)\notepadp2.exe"
+$env:APPDATA = $appData
+Test-Running 'with the notes of another account' "$($copies.HKCU)\notepadp2.exe"
+Send-Text 'Typed in another account'
+Wait-For 'typing works there' { Test-Title 'Typed in another account' }
+$app = Get-App
+$run = Start-Program 'user-4-another-refused' $Setup '/SILENT /SUPPRESSMSGBOXES'
+Wait-For 'setup gives up when it does not find the notes' { $run.HasExited } 60
+Check "NotepadP2 was not closed (code $($run.ExitCode))" ($run.ExitCode -eq 7 -and -not $app.HasExited)
+Invoke-Setup 'user-4-another' $Setup '/SILENT /TEXTISKEPT'
+Check 'after "Update now", setup closes it' $app.HasExited
+Check 'the text is kept there' (Get-ChildItem "$work\another account\NotepadP2\session*\*.txt" | Select-String -SimpleMatch 'Typed in another account')
+Test-Running 'after that update' "$($copies.HKCU)\notepadp2.exe"
+
 Send-Text '^n'
 Send-Text 'Typed before uninstalling'
 Invoke-Setup 'user-5-uninstall' "$($copies.HKCU)\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'

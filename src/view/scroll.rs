@@ -43,7 +43,7 @@ impl View {
             Some(y) => {
                 let (top, bottom) = (
                     y + caret.top() - spare,
-                    y + caret.bottom() + spare.max(foot.min(height / 4.0)),
+                    y + caret.bottom() + spare.max(foot.min(height / 2.0)),
                 );
                 if top < 0.0 {
                     self.anchor.below += top;

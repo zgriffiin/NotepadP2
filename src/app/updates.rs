@@ -3,8 +3,17 @@
 
 use super::App;
 use super::files::Done;
+use crate::commands::{BASE, Command};
 use crate::update::{Download, Found, Outside};
 use std::sync::Arc;
+
+pub const COMMANDS: &[Command] = &[Command {
+    name: "Update NotepadP2",
+    words: "new version upgrade install",
+    when: |app| matches!(app.updates.state, State::Offered(_)),
+    run: |app, _| app.update_now(),
+    ..BASE
+}];
 
 #[derive(Default)]
 pub struct Updates {
@@ -25,7 +34,7 @@ pub(crate) enum State {
     /// Downloaded and checked. It starts when nothing prints, because the setup waits for that
     /// only a short time.
     Ready(Found, Download),
-    /// Windows starts the setup, and may ask for admin rights first.
+    /// Windows starts the setup.
     Starting(Found),
 }
 
@@ -44,12 +53,20 @@ impl Updates {
         }
     }
 
-    /// Offers the update again.
-    fn offer_again(&mut self) {
-        self.state = match std::mem::take(&mut self.state) {
-            State::Downloading(found) | State::Starting(found) => State::Offered(found),
-            state => state,
+    /// Offers the update again. A setup that was ready is given back.
+    fn offer_again(&mut self) -> Option<Download> {
+        let (state, download) = match std::mem::take(&mut self.state) {
+            State::Downloading(found) | State::Starting(found) => (State::Offered(found), None),
+            State::Ready(found, download) => (State::Offered(found), Some(download)),
+            state => (state, None),
         };
+        self.state = state;
+        download
+    }
+
+    /// True after "Update now", until the setup has started.
+    pub(crate) fn is_working(&self) -> bool {
+        !matches!(self.state, State::Nothing | State::Offered(_))
     }
 }
 
@@ -71,6 +88,7 @@ impl App {
         self.updates.is_checking
     }
 
+    /// Downloads the setup, or shows the release page when there is none for this copy.
     pub(crate) fn update_now(&mut self) {
         let Some(outside) = self.updates.outside.clone() else {
             return;
@@ -79,7 +97,7 @@ impl App {
             return;
         };
         let (found, Some(setup)) = (found.clone(), found.setup.clone()) else {
-            return;
+            return self.open_release_page();
         };
         self.updates.state = State::Downloading(found);
         self.updates.download += 1;
@@ -88,10 +106,20 @@ impl App {
             .start(move |reply| reply.send(Done::Update(News::Downloaded(id, outside.download(&setup)))));
     }
 
-    /// Stops waiting for the download. It ends on its own, and its file is deleted.
-    pub(crate) fn cancel_download(&mut self) {
+    pub(crate) fn open_release_page(&mut self) {
+        if let State::Offered(found) = &self.updates.state {
+            let page = found.page.clone();
+            self.open_link(&page);
+        }
+    }
+
+    /// Stops the update before the setup starts. A download ends on its own, and its file is
+    /// deleted.
+    pub(crate) fn cancel_update(&mut self) {
         self.updates.download += 1;
-        self.updates.offer_again();
+        if let Some(download) = self.updates.offer_again() {
+            self.files.start(|_| download.discard());
+        }
     }
 
     pub(super) fn take_update_news(&mut self, news: News) {
@@ -119,8 +147,9 @@ impl App {
                 }
             }
             News::Started(Ok(())) => {
-                self.updates.state = State::Nothing;
-                self.tell("The installer is starting…", false);
+                // The setup closes this window soon, unless the user refuses it admin rights.
+                self.updates.offer_again();
+                self.tell("The installer closes NotepadP2 and opens the new version.", false);
             }
             News::Started(Err(why)) => {
                 self.updates.offer_again();
@@ -139,8 +168,9 @@ impl App {
         };
         if let State::Ready(found, download) = std::mem::take(&mut self.updates.state) {
             self.updates.state = State::Starting(found);
+            let keeps_text = self.keeps_text();
             self.files.start(move |reply| {
-                let started = outside.install(&download);
+                let started = outside.install(&download, keeps_text);
                 if started.is_err() {
                     download.discard();
                 }

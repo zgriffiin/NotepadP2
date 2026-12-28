@@ -46,7 +46,8 @@ impl eframe::App for App {
         if !self.dialog_open() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.problems.is_empty() {
                 match &self.message {
-                    None => self.updates.dismiss(),
+                    None if ui_update::offers(self) => self.updates.dismiss(),
+                    None => {}
                     Some(_) => drop(self.message.take_if(|message| message.can_dismiss())),
                 }
             } else {
@@ -75,7 +76,9 @@ impl eframe::App for App {
                     wrap: self.settings.wrap,
                     line_numbers: self.settings.line_numbers,
                     blocked: self.dialog_open() && !(self.menu.is_some() && clicks),
-                    foot: if self.problem().is_some() {
+                    foot: if ui_update::shows(self) {
+                        ui_update::ROOM
+                    } else if self.problem().is_some() {
                         ui_problem::ROOM
                     } else {
                         0.0
@@ -132,7 +135,7 @@ fn messages(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let above = 20.0 + app.find.height;
     let height = problems(app, ctx, p, above);
     message(app, ctx, p, above + height);
-    ui_update::offer(app, ctx, p, above);
+    ui_update::update(app, ctx, p, above);
 }
 
 /// Shows `contents` in a frame that ends so far above the foot. Returns its height too.

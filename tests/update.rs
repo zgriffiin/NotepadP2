@@ -3,143 +3,25 @@
 //! internet and nothing is started.
 
 mod common;
+#[path = "update/world.rs"]
+mod world;
 
 use common::printer::{Answer, answer};
 use common::{TestApp, folder, start_in};
 use egui::Key;
-use notepadp2::app::App;
-use notepadp2::update::{Install, Outside};
-use std::collections::HashMap;
+use notepadp2::update::Install;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::mpsc::channel;
+use world::{DOWNLOADS, LATEST, OTHER_KEY, SETUP, SUMS, World, gate};
 
-/// A key made for this test. It signed the checksums below, with `minisign -S`.
-const KEY: &str = "untrusted comment: test\nU0ylxFxrrFcrkr0xtNDry7NjA/IJ7vGpMZhPUwv2oN6JIIVscL3QI+sX\n";
-const OTHER_KEY: &str = "untrusted comment: test\nU0xzEBeTplPedWSPd4OtYu56UCP/YqCcuQOB83iupaexspjc+x9pMt1g\n";
-const SIGNATURE: &str = include_str!("update/SHA256SUMS.txt.minisig");
-const SUMS: &str = "c739e08eaf56e5731aa7be20e30ee0578d382ef57d041bb7e026feea13b82c90  NotepadP2-setup-9.9.9.exe\n";
-const SETUP: &str = "a newer setup";
-
-const LATEST: &str = "https://api.github.com/repos/zgriffiin/NotepadP2/releases/latest";
-const DOWNLOADS: &str = "https://github.com/zgriffiin/NotepadP2/releases/download/";
-const OFFER: &str = "NotepadP2 9.9.9 is available. Updating closes NotepadP2 and opens it again with your notes and \
-                     unsaved changes.";
-const ONLY_PAGE: &str = "NotepadP2 9.9.9 is available on its release page.";
+const OFFER: &str = "NotepadP2 9.9.9 is available. Updating closes NotepadP2 and opens it again with all tabs, notes \
+                     and unsaved changes.";
+const ONLY_PAGE: &str = "NotepadP2 9.9.9 is available. Download the installer from the web page and run it. Your tabs, \
+                         notes and unsaved changes stay.";
+const DOWNLOADING: &str = "Downloading NotepadP2 9.9.9… When it is done, NotepadP2 closes and opens again.";
 const SWITCH: &str = "Check for updates when NotepadP2 starts";
-
-/// What is on GitHub, and what the app did.
-struct World {
-    pages: HashMap<String, Vec<u8>>,
-    /// The app with this key, version and installation looks for an update.
-    key: &'static str,
-    version: &'static str,
-    install: Install,
-    /// The download of the installer waits for a word from here.
-    gate: Option<Receiver<()>>,
-    /// Why Windows does not start the installer.
-    refuses: Option<&'static str>,
-}
-
-/// What a run of the app asked for and started.
-#[derive(Clone, Default)]
-struct Log {
-    asked: Arc<Mutex<Vec<String>>>,
-    /// The file name, the content and the arguments of each installer that was started.
-    started: Arc<Mutex<Vec<(String, String, String)>>>,
-    downloads: PathBuf,
-}
-
-impl World {
-    /// Version 9.9.9 is out.
-    fn new() -> Self {
-        let mut world = Self {
-            pages: HashMap::new(),
-            key: KEY,
-            version: "0.20.0",
-            install: Install::ThisUser,
-            gate: None,
-            refuses: None,
-        };
-        world.release("v9.9.9", DOWNLOADS);
-        for (name, content) in [
-            ("NotepadP2-setup-9.9.9.exe", SETUP),
-            ("SHA256SUMS.txt", SUMS),
-            ("SHA256SUMS.txt.minisig", SIGNATURE),
-        ] {
-            world.put(name, content);
-        }
-        world
-    }
-
-    fn put(&mut self, name: &str, content: &str) {
-        self.pages.insert(format!("{DOWNLOADS}v9.9.9/{name}"), content.into());
-    }
-
-    /// GitHub describes this tag as the latest release, with its files at `downloads`.
-    fn release(&mut self, tag: &str, downloads: &str) {
-        let version = tag.trim_start_matches('v');
-        let names = [
-            &format!("NotepadP2-setup-{version}.exe"),
-            "SHA256SUMS.txt",
-            "SHA256SUMS.txt.minisig",
-        ];
-        let assets = names.map(|n| format!(r#"{{"name":"{n}","browser_download_url":"{downloads}{tag}/{n}"}}"#));
-        let answer = format!(r#"{{"tag_name":"{tag}","assets":[{}]}}"#, assets.join(","));
-        self.pages.insert(LATEST.into(), answer.into());
-    }
-
-    /// Starts the app in this world.
-    fn start(self, data: PathBuf) -> (TestApp, Log) {
-        let log = Log {
-            downloads: folder(),
-            ..Log::default()
-        };
-        let (asked, started) = (log.asked.clone(), log.started.clone());
-        let (pages, refuses, gate) = (self.pages, self.refuses, self.gate.map(Mutex::new));
-        let outside = Outside {
-            version: self.version.into(),
-            install: self.install,
-            key: self.key.into(),
-            folder: Some(log.downloads.clone()),
-            get: Box::new(move |url, limit, _| {
-                asked.lock().unwrap().push(url.to_owned());
-                if let Some(gate) = gate.as_ref().filter(|_| url.ends_with(".exe")) {
-                    let _ = gate.lock().unwrap().recv();
-                }
-                let page = pages.get(url).filter(|page| page.len() <= limit);
-                page.cloned().ok_or_else(|| "The server answered 404.".into())
-            }),
-            start: Box::new(move |setup, arguments| {
-                if let Some(why) = refuses {
-                    return Err(why.into());
-                }
-                let name = setup.file_name().unwrap().to_string_lossy().into_owned();
-                let content = std::fs::read_to_string(setup).unwrap();
-                assert!(std::fs::write(setup, "another").is_err(), "nothing can change it now");
-                started.lock().unwrap().push((name, content, arguments.into()));
-                Ok(())
-            }),
-        };
-        let app = common::start_app(move |cc| App::new(cc, Vec::new(), Some(data)).with_updates(outside));
-        (app, log)
-    }
-}
-
-impl Log {
-    fn asked(&self) -> Vec<String> {
-        self.asked.lock().unwrap().clone()
-    }
-
-    fn has_started_nothing(&self) -> bool {
-        self.started.lock().unwrap().is_empty()
-    }
-
-    fn downloads(&self) -> usize {
-        std::fs::read_dir(&self.downloads).unwrap().count()
-    }
-}
 
 /// A data folder in which the user turned the check on in Settings.
 fn turned_on() -> PathBuf {
@@ -153,13 +35,6 @@ fn turned_on() -> PathBuf {
 /// Waits until the check has its answer. That shows on screen only when there is a new version.
 fn checked(app: &mut TestApp) {
     app.wait("the check", |app| !app.app().is_checking_for_updates());
-}
-
-/// Lets a download go on when it is dropped, or when it is told.
-fn gate(world: &mut World) -> Sender<()> {
-    let (open, gate) = channel();
-    world.gate = Some(gate);
-    open
 }
 
 #[test]
@@ -193,19 +68,23 @@ fn it_never_connects_until_the_user_turns_it_on() {
 fn update_now_starts_the_signed_installer_for_the_same_users() {
     let data = turned_on();
     for (install, arguments) in [
-        (Install::ThisUser, "/SILENT /NORESTART /CURRENTUSER"),
-        (Install::AllUsers, "/SILENT /NORESTART /ALLUSERS"),
+        (Install::ThisUser, "/SILENT /NORESTART /CURRENTUSER /TEXTISKEPT"),
+        (Install::AllUsers, "/SILENT /NORESTART /ALLUSERS /TEXTISKEPT"),
     ] {
         let mut world = World::new();
         world.install = install;
         let (mut app, log) = world.start(data.clone());
-        app.wait("the offer", |app| app.sees(OFFER));
-        app.click("Update now");
-        app.wait("the installer", |app| app.sees("The installer is starting…"));
+        app.wait("the offer", |app| app.sees("Update now"));
+        let rights = format!("{OFFER} Windows asks for administrator rights.");
+        assert_eq!(app.sees(&rights), install == Install::AllUsers);
+        app.command("Update NotepadP2");
+        let news = "The installer closes NotepadP2 and opens the new version.";
+        app.wait("the installer", |app| app.sees(news));
         let expected = ("NotepadP2-setup-9.9.9.exe".into(), SETUP.into(), arguments.into());
         assert_eq!(*log.started.lock().unwrap(), [expected]);
-        assert!(!app.sees("Update now"));
         assert_eq!(log.downloads(), 1);
+        // The installer did not close the app, because the user refused it admin rights.
+        app.wait("the offer comes back", |app| app.sees("Update now"));
         // The next start deletes the installer, which has done its work.
         std::fs::create_dir(log.downloads.join("other")).unwrap();
         let mut world = World::new();
@@ -234,9 +113,12 @@ fn an_installer_that_is_not_the_signed_one_never_starts() {
         ("The download is damaged. Try again later.", |w| {
             w.put("NotepadP2-setup-9.9.9.exe", "another program");
         }),
-        ("The server answered 404.", |w| {
-            w.pages.remove(&format!("{DOWNLOADS}v9.9.9/NotepadP2-setup-9.9.9.exe"));
-        }),
+        (
+            "The connection to GitHub failed. Check your internet connection, and then try again.",
+            |w| {
+                w.pages.remove(&format!("{DOWNLOADS}v9.9.9/NotepadP2-setup-9.9.9.exe"));
+            },
+        ),
         // The signed list of an older release, offered as a newer one.
         ("The release has no checksum for the installer.", |w| {
             w.release("v10.0.0", DOWNLOADS);
@@ -310,7 +192,7 @@ static PAGE: Mutex<String> = Mutex::new(String::new());
 #[test]
 fn the_offer_can_wait_and_shows_what_is_new() {
     let data = turned_on();
-    let (mut app, log) = World::new().start(data.clone());
+    let (mut app, _) = World::new().start(data.clone());
     app.app_mut()
         .set_show(|page| *PAGE.lock().unwrap() = page.to_string_lossy().into_owned());
     app.wait("the offer", |app| app.sees(OFFER));
@@ -321,20 +203,57 @@ fn the_offer_can_wait_and_shows_what_is_new() {
         "https://github.com/zgriffiin/NotepadP2/releases/tag/v9.9.9"
     );
     assert!(app.sees(OFFER));
-    app.type_text("Escape and the button take it away");
+    app.press(Key::Escape);
+    assert!(!app.sees(OFFER));
+    app.ctrl_shift(Key::P);
+    app.type_text("update");
+    assert!(!app.sees("Update NotepadP2"));
+    drop(app);
+
+    let (mut app, _) = World::new().start(data.clone());
+    app.wait("the offer comes back at the next start", |app| app.sees(OFFER));
+    app.ctrl(Key::Comma);
+    app.click(SWITCH);
+    assert!(!app.sees(OFFER), "turned off");
+    app.click(SWITCH);
+    drop(app);
+    let (mut app, log) = World::new().start(data);
+    app.wait("the offer", |app| app.sees(OFFER));
+    app.click("Not now");
+    assert!(!app.sees(OFFER) && log.has_started_nothing());
+}
+
+#[test]
+fn the_offer_waits_for_other_things_and_never_covers_what_is_typed() {
+    let (mut app, _) = World::new().start(turned_on());
+    app.wait("the offer", |app| app.sees(OFFER));
     app.app_mut().tell("Something else comes first.", true);
     app.settle();
     assert!(!app.sees(OFFER));
     app.press(Key::Escape);
     assert!(app.sees(OFFER));
-    app.press(Key::Escape);
+    // Escape closes the find panel, and does nothing to an offer that an error in the text hides.
+    app.ctrl(Key::F);
     assert!(!app.sees(OFFER));
-    drop(app);
-
-    let (mut app, _) = World::new().start(data);
-    app.wait("the offer comes back at the next start", |app| app.sees(OFFER));
-    app.click("Not now");
-    assert!(!app.sees(OFFER) && log.has_started_nothing());
+    app.press(Key::Escape);
+    assert!(app.sees(OFFER));
+    app.app_mut().open(vec![common::file("export.xml", "<a><b></a>")]);
+    app.wait("the file", |app| !app.app().is_busy());
+    app.checked();
+    app.settle();
+    assert!(!app.sees(OFFER));
+    app.press(Key::Escape);
+    app.ctrl(Key::N);
+    assert!(app.sees(OFFER));
+    // It never covers what is typed.
+    for size in [common::SIZE, egui::vec2(480.0, 320.0)] {
+        app.harness.set_size(size);
+        app.paste(&"A line\n".repeat(60));
+        app.settle();
+        let ime = app.harness.output().platform_output.ime;
+        let caret = ime.expect("the text has the keyboard").cursor_rect;
+        assert!(caret.bottom() < app.rect(OFFER).top(), "{caret:?} at {size:?}");
+    }
 }
 
 #[test]
@@ -344,9 +263,14 @@ fn a_download_can_be_cancelled_and_started_again() {
     let (mut app, log) = world.start(turned_on());
     app.wait("the offer", |app| app.sees(OFFER));
     app.click("Update now");
-    app.wait("the download", |app| app.sees("Downloading NotepadP2 9.9.9…"));
+    app.wait("the download", |app| app.sees(DOWNLOADING));
+    assert_ne!(
+        app.focused().as_deref(),
+        Some("Cancel"),
+        "Enter again does not cancel it"
+    );
     app.press(Key::Escape);
-    assert!(app.sees("Cancel"), "Escape does not cancel it");
+    assert!(app.sees("Cancel"), "nor does Escape");
     app.click("Cancel");
     assert!(app.sees(OFFER));
     open.send(()).unwrap();
@@ -362,12 +286,12 @@ fn a_download_can_be_cancelled_and_started_again() {
 #[test]
 fn a_refused_installer_leaves_the_app_as_it_was() {
     let mut world = World::new();
-    world.refuses = Some("Windows could not start it (error 5).");
+    world.refuses = Some("Windows did not start the installer (error 5).");
     let (mut app, log) = world.start(turned_on());
     app.type_text("My note");
     app.wait("the offer", |app| app.sees(OFFER));
     app.click("Update now");
-    let problem = "Couldn't start the update. Windows could not start it (error 5).";
+    let problem = "Couldn't start the update. Windows did not start the installer (error 5).";
     app.wait("the problem", |app| app.sees(problem));
     assert_eq!((app.text().as_str(), log.downloads()), ("My note", 0));
     app.click("Dismiss");
@@ -379,8 +303,9 @@ fn a_refused_installer_leaves_the_app_as_it_was() {
 #[test]
 fn it_waits_for_the_printer_and_then_checks_the_installer_again() {
     type Change = fn(&Path);
-    let cases: [(&str, Change); 4] = [
+    let cases: [(&str, Change); 5] = [
         ("", |_| {}),
+        ("cancelled", |_| {}),
         ("The downloaded file changed.", |setup| {
             std::fs::write(setup, "another program").unwrap();
         }),
@@ -421,6 +346,15 @@ fn it_waits_for_the_printer_and_then_checks_the_installer_again() {
         app.wait("the wait", |app| {
             app.sees("The update starts when printing is finished.")
         });
+        if why == "cancelled" {
+            app.click("Cancel");
+            app.wait("the file is deleted", |_| log.downloads() == 0);
+            assert!(app.sees(OFFER));
+            go.send(()).unwrap();
+            app.wait("the end", |app| !app.app().is_printing());
+            assert!(log.has_started_nothing());
+            continue;
+        }
         assert!(log.has_started_nothing());
         let folder = std::fs::read_dir(&log.downloads)
             .unwrap()
@@ -447,11 +381,10 @@ fn it_waits_for_the_printer_and_then_checks_the_installer_again() {
 #[test]
 #[ignore = "makes pictures to look at"]
 fn pictures() {
-    let data = turned_on();
     for theme in ["light", "dark"] {
         let mut world = World::new();
         let _open = gate(&mut world);
-        let (mut app, _) = world.start(data.clone());
+        let (mut app, _) = world.start(turned_on());
         app.wait("the offer", |app| app.sees(OFFER));
         app.command(&format!("Use the {theme} theme"));
         app.paste(&"A note with enough lines to fill the window.\n".repeat(60));
@@ -467,8 +400,9 @@ fn pictures() {
         app.picture(&format!("update-download-{theme}"));
         let mut world = World::new();
         world.install = Install::ByHand;
-        let (mut app, _) = world.start(data.clone());
+        let (mut app, _) = world.start(turned_on());
         app.wait("the offer", |app| app.sees(ONLY_PAGE));
+        app.command(&format!("Use the {theme} theme"));
         app.picture(&format!("update-page-{theme}"));
     }
 }

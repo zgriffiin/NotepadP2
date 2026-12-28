@@ -35,7 +35,7 @@ $texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://g
         if (-not $folder) { throw "The source of $package is missing" }
         $files = @(Get-ChildItem $folder -Recurse -File | Where-Object {
             $_.Extension -ne '.rs' -and ($_.Name -match 'licen[sc]e|copying|copyright|notice' -or ($_.Directory.Name -eq 'fonts' -and $_.Extension -eq '.txt')) })
-        if ((Get-Content "$folder\Cargo.toml" -Raw) -match '(?s)\nauthors = \[(.*?)\]') { $authors = "`r`nAuthors: " + ($Matches[1] -replace '["\r\n]' -replace ',\s*$').Trim() }
+        if ((Get-Content "$folder\Cargo.toml" -Raw -Encoding UTF8) -match '(?s)\nauthors = \[(.*?)\]') { $authors = "`r`nAuthors: " + ($Matches[1] -replace '["\r\n]' -replace ',\s*$').Trim() }
     }
     # Some packages name their license, but do not contain its text.
     if (-not $files) {
@@ -47,6 +47,9 @@ $texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://g
     "$('=' * 80)`r`n$package`r`nLicense: $license$authors`r`n$source`r`n"
     foreach ($file in $files) { "--- $($file.Name)`r`n`r`n$([IO.File]::ReadAllText($file.FullName) -replace '\r?\n', "`r`n")`r`n" }
 }
+# AccessKit's crates contain code from Chromium, and none of them includes its license.
+$texts += "$('=' * 80)`r`nCode from Chromium in the accesskit crates`r`nhttps://github.com/AccessKit/accesskit`r`n`r`n" +
+    ([IO.File]::ReadAllText("$root\installer\accesskit-LICENSE.chromium") -replace '\r?\n', "`r`n")
 [IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "NotepadP2 contains the software and fonts below. Where one offers a choice of licenses, NotepadP2 uses it under Apache-2.0, or else MIT.`r`n`r`n" + ($texts -join "`r`n"))
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
