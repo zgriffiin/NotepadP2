@@ -15,7 +15,10 @@ No account, no cloud, no toolbar to study.
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
 ![MIT license](https://img.shields.io/badge/license-MIT-2e9d6a)
 
-<img src="docs/screenshot.png" alt="NotepadP2 with a formatted Markdown document open and the list of tabs on the right" width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot.png" alt="NotepadP2 with a formatted Markdown document open and the list of tabs on the right" width="900">
+</picture>
 
 </div>
 
@@ -25,21 +28,35 @@ Many people keep a text editor open all day with dozens of tabs: notes that were
 
 | | |
 |---|---|
-| ⚡ **Fast** | The window opens at once, and typing and scrolling never wait, even in an XML file that is a single line of two million characters. |
+| ⚡ **Fast** | The window opens in a fraction of a second, and typing and scrolling stay smooth, even in an XML file that is a single line of two million characters. |
 | 🛡️ **Nothing is lost** | Close the app or restart the PC without saving anything. Every tab comes back with its text, saved or not. After a crash or a power cut, at most the last few seconds are missing. |
 | 🎯 **Calm** | Every command is in one searchable box. Press Ctrl+Shift+P and type what you want to do. |
 | 🔒 **Private** | Your text stays on your PC. NotepadP2 does not connect to the internet, has no account and sends no usage data. |
 
 ## Performance
 
-@@PERFORMANCE@@
+Measured with the release build on a work laptop with integrated Intel graphics:
+
+| | |
+|---|---|
+| Window on screen after launch, with 40 notes | **about 0.3 s** |
+| Typing a character in an XML file that is one line of two million characters | **about 1 ms** |
+| Typing a character in a log of 56 MB and 800,000 lines | **under 1 ms** |
+| Memory with 40 notes open | **about 55 MB** |
+| Memory with that 56 MB log open | **about 200 MB** |
+
+How NotepadP2 stays fast:
+
+- **Only the text in view is laid out and drawn**, so a large file scrolls like a small one.
+- **Slow work runs in the background.** Reading and saving files, searching, checking XML and JSON, and printing do not hold up the window.
+- **No browser inside.** NotepadP2 is one native program, written in Rust with egui.
 
 ## Features
 
 ### Tabs and notes
 
 - **Tabs come back** when you start the app: their order, pinned tabs, scroll position and all unsaved text.
-- **Notes need no file.** Press Ctrl+N and type. The first line becomes the name of the note.
+- **Notes need no file.** Click "New note" at the end of the tabs, or press Ctrl+N, and type. The first line becomes the name of the note.
 - **Closing a note does not ask.** "Reopen closed tab" (Ctrl+Shift+T) brings it back, for 30 days.
 - **Tabs are on the right**, where long names stay readable. Settings can move them to the top.
 - **Coming from Notepad++?** "Import tabs from Notepad++" brings your open tabs and unsaved notes with you. It only reads them, so Notepad++ stays as it was.
@@ -67,7 +84,7 @@ Many people keep a text editor open all day with dozens of tabs: notes that were
 
 - **Safe saving:** a failed save never damages the file. NotepadP2 keeps the encoding and line ends of a file as they are.
 - **Changes by other programs:** when another program changes an open file, the tab shows the new text. If you have unsaved changes, NotepadP2 asks which version to keep.
-- **Printing** (Ctrl+P) uses the Windows print dialog. Markdown prints formatted.
+- **Printing** (Ctrl+P) uses the Windows print dialog. Markdown prints formatted. The foot of each page shows the page number, the name of the file as well, or nothing, as you choose in Settings.
 - **Light and dark** themes, or as Windows is set.
 
 ## Keyboard shortcuts

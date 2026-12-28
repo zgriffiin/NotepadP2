@@ -61,6 +61,7 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "target\x86_64-pc-windows-msvc\release\notepadp2.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
+Source: "target\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"
 
 [Icons]
 Name: "{autoprograms}\NotepadP2"; Filename: "{app}\notepadp2.exe"
