@@ -184,19 +184,7 @@ Wait-For 'without OpenGL, a message says why NotepadP2 closed' { $app.Refresh();
 Save-Picture 'no-opengl'
 if (-not $app.HasExited) { Stop-Process -Id $app.Id; $app.WaitForExit() }
 
-# Mesa draws with the processor. Pinned, and checked by its hash. It becomes the OpenGL driver of
-# Windows, so the program folder stays exactly as setup makes it.
-$mesa = '26.2.8'
-Write-Host "Mesa $mesa"
-& curl.exe -sfL --retry 3 "https://github.com/pal1000/mesa-dist-win/releases/download/$mesa/mesa3d-$mesa-release-msvc.7z" -o "$work\mesa.7z"
-if ((Get-FileHash "$work\mesa.7z").Hash -ne 'e4d6da116961fc5ab94c0b94ec3717a2f1c6fb93571d39f7544a20bb56c13c53') { throw 'Mesa checksum mismatch' }
-& 7z.exe e -y "-o$work\mesa" "$work\mesa.7z" 'x64\libgallium_wgl.dll' 'x64\dxil.dll' | Out-Null
-Copy-Item "$work\mesa\libgallium_wgl.dll" "$env:SystemRoot\System32\mesadrv.dll"
-Copy-Item "$work\mesa\dxil.dll" "$env:SystemRoot\System32\dxil.dll" -ErrorAction SilentlyContinue
-$driver = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL'
-$null = New-Item -Force $driver
-$null = New-ItemProperty $driver -Name DLL -Value 'mesadrv.dll'
-foreach ($value in @{ DriverVersion = 1; Flags = 1; Version = 2 }.GetEnumerator()) { $null = New-ItemProperty $driver -Name $value.Key -Value $value.Value -PropertyType DWord }
+& "$PSScriptRoot\install-opengl.ps1" $work
 
 $policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 Write-Host "UAC: EnableLUA=$($policy.EnableLUA), ConsentPromptBehaviorAdmin=$($policy.ConsentPromptBehaviorAdmin)"
@@ -240,14 +228,18 @@ $denied = @{ 'new files' = $data, '(WD,AD)'; 'new notes' = "$data\session", '(WD
 foreach ($what in $denied.Keys) {
     $folder, $rights = $denied[$what]
     $null = icacls $folder /deny "$(whoami):$rights"
-    $run = Start-Program "user-4-denied-$what" $Setup '/SILENT /SUPPRESSMSGBOXES'
-    Wait-For "setup gives up when Windows denies $what" { $run.HasExited } 60
-    Test-Refused $run
-    Check 'NotepadP2 was not closed' (-not $app.HasExited)
+    # "Update now" also says that the text is kept. Setup believes that only about notes it cannot see.
+    $says = if ($what -eq 'all access to notes') { @('') } else { '', ' /TEXTISKEPT' }
+    foreach ($keeps in $says) {
+        $run = Start-Program "user-4-denied-$what$($keeps -replace ' /', '-')" $Setup "/SILENT /SUPPRESSMSGBOXES$keeps"
+        Wait-For "setup$keeps gives up when Windows denies $what" { $run.HasExited } 60
+        Test-Refused $run
+        Check 'NotepadP2 was not closed' (-not $app.HasExited)
+    }
     $null = icacls $folder /remove:d "$(whoami)"
     # Only where deleting is denied, setup cannot take its own test file, is-*.tmp, away.
     $left = @(Get-ChildItem $data -Recurse -Filter is-*.tmp)
-    Check "setup left $($left.Count) files" ($left.Count -eq [int]($what -eq 'deleting notes'))
+    Check "setup left $($left.Count) files" ($left.Count -eq $(if ($what -eq 'deleting notes') { $says.Count } else { 0 }))
     $left | Remove-Item
 }
 
@@ -288,6 +280,26 @@ Test-Running 'after the update' "$($copies.HKCU)\notepadp2.exe"
 Wait-For 'the text typed before the update is in view again' { Test-Title 'Typed before the update' }
 Check "the list of installed apps has the new version, $((Get-Uninstall 'HKCU').DisplayVersion)" ((Get-Uninstall 'HKCU').DisplayVersion -eq $version -and @(Get-Uninstall 'HKCU').Count -eq 1)
 Test-Registered 'after the update' 'HKCU' "$($copies.HKCU)\notepadp2.exe"
+
+# When somebody else types the password of an admin, setup runs as that account, and finds no open notes in
+# its own folder. A NotepadP2 with another folder looks the same to setup. "Update now" says that
+# the text is kept.
+$null = (Get-App).CloseMainWindow()
+Wait-For 'NotepadP2 is closed' { -not (Get-App) }
+$env:APPDATA = "$work\another account"
+Start-Process "$($copies.HKCU)\notepadp2.exe"
+$env:APPDATA = $appData
+Test-Running 'with the notes of another account' "$($copies.HKCU)\notepadp2.exe"
+Send-Text 'Typed in another account'
+Wait-For 'typing works there' { Test-Title 'Typed in another account' }
+$app = Get-App
+$run = Start-Program 'user-4-another-refused' $Setup '/SILENT /SUPPRESSMSGBOXES'
+Wait-For 'setup gives up when it does not find the notes' { $run.HasExited } 60
+Check "NotepadP2 was not closed (code $($run.ExitCode))" ($run.ExitCode -eq 7 -and -not $app.HasExited)
+Invoke-Setup 'user-4-another' $Setup '/SILENT /TEXTISKEPT'
+Check 'after "Update now", setup closes it' $app.HasExited
+Check 'the text is kept there' (Get-ChildItem "$work\another account\NotepadP2\session*\*.txt" | Select-String -SimpleMatch 'Typed in another account')
+Test-Running 'after that update' "$($copies.HKCU)\notepadp2.exe"
 
 Send-Text '^n'
 Send-Text 'Typed before uninstalling'

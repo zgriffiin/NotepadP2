@@ -20,6 +20,8 @@
 [Setup]
 ; Setup follows no link that a program without admin rights made. Needs Inno Setup 6.7.
 RedirectionGuard=yes
+; Two setups at once would get in each other's way.
+SetupMutex=NotepadP2-setup
 AppId={{60C78FA5-F787-43AE-BAFA-EBD48156E67A}
 AppName=NotepadP2
 AppVersion={#AppVersion}
@@ -172,9 +174,21 @@ begin
   end;
 end;
 
+{ "Update now" in NotepadP2 says so with /TEXTISKEPT (src/update). CanKeepText cannot see
+  it when somebody else types the password of an admin, because it then looks in that account's folder. }
+function SaysTextIsKept: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/TEXTISKEPT') = 0 then
+      Result := True;
+end;
+
 { Whether the open NotepadP2 surely keeps its text when it closes: it uses one of the folders "session",
   "session-2" and so on, and all of them can be written. If it uses none, it could not start one, or it
-  runs for another user than setup, whose notes setup cannot check. }
+  runs for another user than setup, whose notes setup cannot check. Then only NotepadP2 itself knows. }
 function CanKeepText: Boolean;
 var
   Data: String;
@@ -183,6 +197,11 @@ var
 begin
   InUse := False;
   Data := ExpandConstant('{userappdata}\NotepadP2\');
+  if not DirExists(Data) then begin
+    { Not when the folder around it is gone too, such as one on a network drive that is offline. }
+    Result := SaysTextIsKept and DirExists(ExpandConstant('{userappdata}'));
+    Exit;
+  end;
   Result := CanWrite(Data);
   if FindFirst(Data + 'session*', Found) then
     try
@@ -195,7 +214,7 @@ begin
     finally
       FindClose(Found);
     end;
-  Result := Result and InUse;
+  Result := Result and (InUse or SaysTextIsKept);
 end;
 
 { Closes the NotepadP2 windows that run Exe, and waits until they have kept their text, which can

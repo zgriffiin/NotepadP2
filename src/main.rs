@@ -6,6 +6,7 @@ use notepadp2::instance::{self, Launch};
 use notepadp2::notepad;
 use notepadp2::print;
 use notepadp2::store::Store;
+use notepadp2::update::Outside;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
@@ -41,7 +42,9 @@ fn main() -> eframe::Result {
         "NotepadP2",
         options,
         Box::new(move |cc| {
-            let mut app = App::new(cc, files, data).with_notepad(notepad::default_folder());
+            let mut app = App::new(cc, files, data)
+                .with_notepad(notepad::default_folder())
+                .with_updates(Outside::default());
             app.receive_files(inbox, &cc.egui_ctx);
             Ok(Box::new(app))
         }),

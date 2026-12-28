@@ -144,6 +144,7 @@ fn settings_apply_at_once() {
         "Print footer: File name and page",
         "Print footer: Page only",
         "Print footer: None",
+        "Check for updates when NotepadP2 starts",
     ] {
         assert!(window.contains_rect(app.rect(label)), "{label}");
     }

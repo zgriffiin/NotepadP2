@@ -77,7 +77,7 @@ pub fn start_beside(data: PathBuf, notepad: PathBuf) -> TestApp {
     start_app(move |cc| App::new(cc, Vec::new(), Some(data)).with_notepad(Some(notepad)))
 }
 
-fn start_app(app: impl FnOnce(&CreationContext<'_>) -> App) -> TestApp {
+pub fn start_app(app: impl FnOnce(&CreationContext<'_>) -> App) -> TestApp {
     let harness = Harness::builder()
         .with_size(SIZE)
         .with_step_dt(1.0 / 30.0)

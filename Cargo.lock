@@ -1637,6 +1637,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1742,13 +1748,14 @@ checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
 name = "notepadp2"
-version = "0.10.0"
+version = "0.20.0"
 dependencies = [
  "eframe",
  "egui",
  "egui-winit",
  "egui_kittest",
  "egui_system_font_provider",
+ "minisign-verify",
  "raw-window-handle",
  "regex",
  "rfd",

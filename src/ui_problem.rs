@@ -16,7 +16,11 @@ pub const ROOM: f32 = 100.0;
 /// `room` is the text area.
 pub fn problem(app: &mut App, ui: &Ui, room: Rect, p: &Palette) {
     // A message has the foot of the window to itself.
-    let Some(text) = app.problem().map(|p| p.text.clone()).filter(|_| !app.is_telling()) else {
+    let Some(text) = app
+        .problem()
+        .map(|p| p.text.clone())
+        .filter(|_| !app.is_telling() && !app.updates.is_working())
+    else {
         return;
     };
     let corner = room.right_bottom() - vec2(24.0, 14.0);

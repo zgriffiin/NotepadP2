@@ -3,8 +3,15 @@ name: Installer
 # Builds the setup wizard and proves it on a machine that is thrown away: install, open files,
 # update and uninstall (scripts/test-installer.ps1). Started by hand only, because it takes many
 # minutes: gh workflow run installer.yml --ref <branch>
+# With update=true it proves instead that "Update now" updates to the latest release
+# (scripts/test-update.ps1).
 on:
   workflow_dispatch:
+    inputs:
+      update:
+        description: Update an old version to the latest release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,23 +24,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - name: Give the program a version that is older than any release
+        if: inputs.update
+        shell: powershell
+        run: |
+          $version = (Select-String Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          foreach ($file in 'Cargo.toml', 'Cargo.lock') {
+              $text = [IO.File]::ReadAllText("$PWD\$file").Replace("name = `"notepadp2`"`nversion = `"$version`"", "name = `"notepadp2`"`nversion = `"0.0.1`"")
+              [IO.File]::WriteAllText("$PWD\$file", $text)
+          }
       - name: Build
         # Windows PowerShell 5.1, the same shell AGENTS.md documents.
         shell: powershell
         run: |
           ./scripts/build-installer.ps1
+          if ('${{ inputs.update }}' -eq 'true') { return }
           # A lower version to update from. One more byte tells its program from the real one.
           Add-Content target\x86_64-pc-windows-msvc\release\notepadp2.exe ([byte]0) -Encoding Byte
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DAppVersion=0.0.1 /Otarget\older installer\notepadp2.iss
           if ($LASTEXITCODE) { throw 'Inno Setup could not build the older installer' }
+      - name: Update to the latest release
+        if: inputs.update
+        shell: powershell
+        run: ./scripts/test-update.ps1 -Setup (Resolve-Path target\installer\*.exe) -Out target\proof
       - name: Install, open files, update and uninstall
+        if: ${{ !inputs.update }}
         shell: powershell
         run: ./scripts/test-installer.ps1 -Setup (Resolve-Path target\installer\*.exe) -OlderSetup (Resolve-Path target\older\*.exe) -Out target\proof
       - name: Keep the setup wizard, and the logs and pictures of the test
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: installer
+          name: ${{ inputs.update && 'update' || 'installer' }}
           path: |
             target/installer
             target/proof

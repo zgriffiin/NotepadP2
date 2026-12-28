@@ -1,6 +1,6 @@
 [package]
 name = "notepadp2"
-version = "0.10.0"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A fast, simple text editor for Windows that keeps your unsaved notes"
@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 egui = { version = "0.37", default-features = false }
+# Checks the publisher's signature of a release (src/update). No dependencies.
+minisign-verify = "=0.3.2"
 # Part of eframe. Maximizes the window before it shows, without a flash (src/window_place.rs).
 egui-winit = { version = "0.37", default-features = false }
 # Finds a Windows font for signs that the app's own fonts do not have, such as emoji and
@@ -31,10 +33,13 @@ unicode-segmentation = "1.13"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
+    "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

@@ -318,6 +318,11 @@ impl App {
         }
     }
 
+    /// True when closing the window loses no text.
+    pub(super) fn keeps_text(&self) -> bool {
+        self.session.slot.is_some() && self.store.problem().is_none()
+    }
+
     /// Tells the user when writing fails, once until it works again.
     fn tell_problem(&mut self) {
         let problem = self.store.problem();

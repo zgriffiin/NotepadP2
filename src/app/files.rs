@@ -1,7 +1,7 @@
 //! Opening and saving files. The disk work is done on threads, and their results are taken in
 //! at the start of a frame.
 
-use super::{App, Tab};
+use super::{App, Tab, updates};
 use crate::commands::{BASE, CTRL, CTRL_SHIFT, Command, key};
 use crate::diff;
 use crate::doc::{Document, Edit};
@@ -51,6 +51,7 @@ pub(super) enum Done {
     },
     /// A print job, by the name of its text, and how many pages it has.
     Printed(String, Result<usize, String>),
+    Update(updates::News),
     /// The file of a link, to open here, or why it does not open.
     Found(Result<Option<PathBuf>, String>),
 }
@@ -332,6 +333,7 @@ impl App {
                 edits,
             } => self.replace_version(tab, state, *loaded, edits),
             Done::Printed(name, result) => self.printed(&name, result),
+            Done::Update(news) => self.take_update_news(news),
             Done::Found(found) => self.link_found(found),
         }
     }

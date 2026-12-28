@@ -29,6 +29,8 @@ mod ui_notice;
 mod ui_problem;
 mod ui_settings;
 mod ui_tabs;
+mod ui_update;
+pub mod update;
 pub mod view;
 pub mod widgets;
 mod window_limit;

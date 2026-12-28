@@ -13,7 +13,7 @@ const NAMES: f32 = 138.0;
 pub const COMMANDS: &[Command] = &[Command {
     name: "Settings",
     keys: &[key(CTRL, Key::Comma)],
-    words: "options preferences theme dark light font text size wrap tabs line numbers print footer page number file name",
+    words: "options preferences theme dark light font text size wrap tabs line numbers print footer page number file name check for updates new version",
     run: |app, _| app.toggle(Front::Settings(false)),
     ..BASE
 }];
@@ -31,7 +31,11 @@ pub fn settings(app: &mut App, ctx: &egui::Context, p: &Palette) {
 
 /// Draws the window. Returns true when its close button was clicked.
 fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
-    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.spacing_mut().item_spacing.y = if ui.ctx().content_rect().height() < 420.0 {
+        1.0
+    } else {
+        4.0
+    };
     let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(32.0, 0.0), vec2(32.0, 32.0));
     row(ui, |ui| {
         ui.add_space(8.0);
@@ -101,6 +105,15 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
             app.change_settings(|s| s.print_footer = footer);
         }
     });
+    option(ui, "Check for updates", |ui| {
+        if switch(ui, "Check for updates when NotepadP2 starts", now.update_check).clicked() {
+            app.change_settings(|s| s.update_check = !now.update_check);
+            if now.update_check {
+                app.updates.dismiss();
+            }
+        }
+        ui.label(RichText::new("Each time NotepadP2 starts").color(p.text_weak));
+    });
     ui.add_space(4.0);
     let builder = egui::UiBuilder::new().max_rect(corner);
     ui.scope_builder(builder, |ui| icon_button(ui, icon::CLOSE, "Close settings").clicked())
@@ -108,7 +121,13 @@ fn contents(app: &mut App, ui: &mut Ui, first: bool, p: &Palette) -> bool {
 }
 
 fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    let size = vec2(ui.available_width(), 38.0);
+    // The smallest window shows all rows.
+    let height = if ui.ctx().content_rect().height() < 420.0 {
+        32.0
+    } else {
+        38.0
+    };
+    let size = vec2(ui.available_width(), height);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), contents);
 }
 
